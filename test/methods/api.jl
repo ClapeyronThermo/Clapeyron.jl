@@ -48,6 +48,42 @@
     #@test Clapeyron.x0_psat(model11, 100u"K") == Clapeyron.x0_psat(model11, 100)*u"Pa"
     #@test Clapeyron.x0_sat_pure(model11, 100u"K") == Clapeyron.x0_sat_pure(model11, 100).*(u"m^3",)
 
+    @testset "bubble/dew point units" begin
+        system_unit = PCSAFT(["methanol","cyclohexane"])
+        T_bubble = 313.15
+        p_bubble = 2e6
+        z_unit = [0.5,0.5]
+        z_mol = z_unit .* u"mol"
+
+        bp = bubble_pressure(system_unit,T_bubble,z_unit)
+        bp_u = bubble_pressure(system_unit,T_bubble,z_mol)
+        @test bp_u[1] ≈ bp[1]*u"Pa" rtol = 1E-6
+        @test bp_u[2] ≈ bp[2]*u"m^3" rtol = 1E-6
+        @test bp_u[3] ≈ bp[3]*u"m^3" rtol = 1E-6
+        @test bp_u[4] ≈ bp[4]
+
+        bt = bubble_temperature(system_unit,p_bubble,z_unit)
+        bt_u = bubble_temperature(system_unit,p_bubble*u"Pa",z_unit)
+        @test bt_u[1] ≈ bt[1]*u"K" rtol = 1E-6
+        @test bt_u[2] ≈ bt[2]*u"m^3" rtol = 1E-6
+        @test bt_u[3] ≈ bt[3]*u"m^3" rtol = 1E-6
+        @test bt_u[4] ≈ bt[4]
+
+        dp = dew_pressure(system_unit,T_bubble,z_unit)
+        dp_u = dew_pressure(system_unit,T_bubble*u"K",z_mol)
+        @test dp_u[1] ≈ dp[1]*u"Pa" rtol = 1E-6
+        @test dp_u[2] ≈ dp[2]*u"m^3" rtol = 1E-6
+        @test dp_u[3] ≈ dp[3]*u"m^3" rtol = 1E-6
+        @test dp_u[4] ≈ dp[4]
+
+        dt = dew_temperature(system_unit,p_bubble,z_unit)
+        dt_u = dew_temperature(system_unit,p_bubble*u"Pa",z_unit)
+        @test dt_u[1] ≈ dt[1]*u"K" rtol = 1E-6
+        @test dt_u[2] ≈ dt[2]*u"m^3" rtol = 1E-6
+        @test dt_u[3] ≈ dt[3]*u"m^3" rtol = 1E-6
+        @test dt_u[4] ≈ dt[4]
+    end
+
     # support for vol0
     modelgergCO2 = GERG2008(["carbon dioxide"])
     @test !isnan(only(Clapeyron.fugacity_coefficient(modelgergCO2, 1u"MPa", 300u"K"; phase=:stable, vol0=0.0023u"m^3")))
