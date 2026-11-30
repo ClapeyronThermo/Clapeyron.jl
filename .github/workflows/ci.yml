@@ -67,7 +67,7 @@ jobs:
         run: |
           julia --project -e '
             using Pkg
-            Pkg.develop(url="https://github.com/Garren-H/IFTDuals.jl", rev="master")
+            Pkg.add(;url="https://github.com/Garren-H/IFTDuals.jl", rev="master")
           '
 
       - name: Build package (instantiate & precompile)
