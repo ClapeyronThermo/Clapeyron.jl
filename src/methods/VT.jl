@@ -609,6 +609,7 @@ end
 export pressure
 export second_virial_coefficient,cross_second_virial,equivol_cross_second_virial
 @public temperature, pip
+@public second_virial_coefficient_impl
 
 const CLAPEYRON_PROPS = [:temperature, :volume, :pressure, :entropy, :internal_energy, :enthalpy, :gibbs_free_energy, :helmholtz_free_energy,
                     :entropy_res, :internal_energy_res, :enthalpy_res, :gibbs_free_energy_res, :helmholtz_free_energy_res,

@@ -796,3 +796,4 @@ export @newmodel, @f, @newmodelgc, @newmodelsimple, @newmodelsingleton
 @public @groups, @sites, @comps, @sum
 @public transform_params
 @public @registermodel
+@public init_model

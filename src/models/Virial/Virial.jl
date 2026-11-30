@@ -15,3 +15,5 @@ end
 include("EoSVirial/EoSVirial.jl")
 include("TsonopoulosVirial/TsonopoulosVirial.jl")
 include("AbbottVirial/AbbottVirial.jl")
+
+@public SecondVirialModel

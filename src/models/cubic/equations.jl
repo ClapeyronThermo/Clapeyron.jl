@@ -1025,3 +1025,4 @@ end
 
 export CubicModel
 @public ab_premixing
+@public cubic_ab

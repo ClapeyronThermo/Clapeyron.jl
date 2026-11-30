@@ -624,3 +624,4 @@ simple_volume(model,p,T,z) = volume_impl(model,p,T,z,:unknown,false,nothing)
 
 export volume
 @public volume_virial
+@public volume_impl
