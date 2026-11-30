@@ -32,6 +32,7 @@
                 :saturation_pressure_impl, :saturation_temperature_impl,
                 :tp_flash_impl, :second_virial_coefficient_impl,
                 :SecondVirialModel, :LiquidVolumeModel,
+                :VT_enthalpy, :VT_isobaric_heat_capacity,
             ]
             for name in documented_names
                 @test Base.ispublic(Clapeyron, name)
