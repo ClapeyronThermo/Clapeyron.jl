@@ -117,7 +117,6 @@ Returns a Tuple, containing:
  - Liquid molar composition at Dew Point
 """
 function dew_pressure(model::EoSModel,T,x;kwargs...)
-    moles_positivity(x)
     if keys(kwargs) == (:v0,)
         nt_kwargs = NamedTuple(kwargs)
         v0 = nt_kwargs.v0
@@ -135,7 +134,11 @@ end
 
 dew_pressure(model::EoSModel, T, y::Number, method::ThermodynamicMethod) = dew_pressure(model, T, [y], method)
 
-function dew_pressure(model::EoSModel, T, y::AbstractVector, method::ThermodynamicMethod)
+function dew_pressure(model::EoSModel, _T, _y::AbstractVector, method::ThermodynamicMethod)
+    output = nothing
+    UNIT_TYPE = unit_system(_T,_y,output,output)
+    T = ustrip(_T,temperature)
+    y = uzstrip(model,_y)
     moles_positivity(y)
     y = y/sum(y)
     T = float(T)
@@ -143,7 +146,7 @@ function dew_pressure(model::EoSModel, T, y::AbstractVector, method::Thermodynam
     _model_r,idx_r = index_reduction(model,y)
     if length(_model_r) == 1 && !is_pseudo_pure(model)
         (P_sat,v_l,v_v) = saturation_pressure(_model_r,T)
-        return (P_sat,v_l,v_v,Vector{eltype(y)}(y))
+        return with_output_unit(P_sat,(UNIT_TYPE,output),pressure),with_output_unit(v_l,(UNIT_TYPE,output),volume),with_output_unit(v_v,(UNIT_TYPE,output),volume),Vector{eltype(y)}(y)
     end
     y_r = y[idx_r]
     model_r = __tpflash_cache_model(_model_r,NaN,T,y,:vle)
@@ -169,11 +172,11 @@ p  = $(primalval(P_sat))
 vl = $(primalval(v_l))
 vv = $(primalval(v_v))
 x  = $(primalval(x))"
-        return (P_sat, v_l, v_v, x)
+        return with_output_unit(P_sat,(UNIT_TYPE,output),pressure),with_output_unit(v_l,(UNIT_TYPE,output),volume),with_output_unit(v_v,(UNIT_TYPE,output),volume),x
     else
         nan = zero(v_l)/zero(v_l)
         x = x*nan
-        return (nan,nan,nan,x)
+        return with_output_unit(nan,(UNIT_TYPE,output),pressure),with_output_unit(nan,(UNIT_TYPE,output),volume),with_output_unit(nan,(UNIT_TYPE,output),volume),x
     end
 end
 
@@ -309,7 +312,6 @@ Returns a Tuple, containing:
  - Liquid molar composition at Dew Point
 """
 function dew_temperature(model::EoSModel,p,x;kwargs...)
-    moles_positivity(x)
     if keys(kwargs) == (:v0,)
         nt_kwargs = NamedTuple(kwargs)
         v0 = nt_kwargs.v0
@@ -327,15 +329,18 @@ function dew_temperature(model::EoSModel,p,x;kwargs...)
 end
 
 function dew_temperature(model::EoSModel, p, x, T0::Number)
-    moles_positivity(x)
-    kwargs = (;T0)
+    kwargs = (;T0 = ustrip(T0,temperature))
     method = init_preferred_method(dew_temperature,model,kwargs)
     return dew_temperature(model,p,x,method)
 end
 
 dew_temperature(model::EoSModel, p, y::Number, method::ThermodynamicMethod) = dew_temperature(model, p, [y], method)
 
-function dew_temperature(model::EoSModel,p,y::AbstractVector,method::ThermodynamicMethod)
+function dew_temperature(model::EoSModel,_p,_y::AbstractVector,method::ThermodynamicMethod)
+    output = nothing
+    UNIT_TYPE = unit_system(_p,_y,output,output)
+    p = ustrip(_p,pressure)
+    y = uzstrip(model,_y)
     moles_positivity(y)
     y = y/sum(y)
     p = float(p)
@@ -343,7 +348,7 @@ function dew_temperature(model::EoSModel,p,y::AbstractVector,method::Thermodynam
     _model_r,idx_r = index_reduction(model,y)
     if length(_model_r) == 1 && !is_pseudo_pure(model)
         (T_sat,v_l,v_v) = saturation_temperature(_model_r,p)
-        return (T_sat,v_l,v_v,Vector{eltype(y)}(y))
+        return with_output_unit(T_sat,(UNIT_TYPE,output),temperature),with_output_unit(v_l,(UNIT_TYPE,output),volume),with_output_unit(v_v,(UNIT_TYPE,output),volume),Vector{eltype(y)}(y)
     end
     y_r = y[idx_r]
     model_r = __tpflash_cache_model(_model_r,p,NaN,y,:vle)
@@ -370,11 +375,11 @@ T  = $(primalval(T_sat))
 vl = $(primalval(v_l))
 vv = $(primalval(v_v))
 x  = $(primalval(x))"
-        return (T_sat, v_l, v_v, x)
+        return with_output_unit(T_sat,(UNIT_TYPE,output),temperature),with_output_unit(v_l,(UNIT_TYPE,output),volume),with_output_unit(v_v,(UNIT_TYPE,output),volume),x
     else
         nan = zero(v_l)/zero(v_l)
         x = x*nan
-        return (nan,nan,nan,x)
+        return with_output_unit(nan,(UNIT_TYPE,output),temperature),with_output_unit(nan,(UNIT_TYPE,output),volume),with_output_unit(nan,(UNIT_TYPE,output),volume),x
     end
 end
 
