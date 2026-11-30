@@ -82,3 +82,5 @@ include("LeeKeslerSat/LeeKeslerSat.jl")
 include("DIPPR101Sat/DIPPR101Sat.jl")
 include("AntoineSat/AntoineEqSat.jl")
 include("PolExpSat/PolExpSat.jl")
+
+@public SaturationModel, SaturationCorrelation

@@ -17,6 +17,7 @@ Concrete implementations are expected to subtype `AbstractEstimationModel` and
 
 module EstimationUtils
     using Roots: @set
+    using SciMLPublic: @public
 #mandatory API for AbstractEstimationModel
 
 """
@@ -268,6 +269,7 @@ export AbstractEstimationLoss,AbstractEstimationModel
 export set_eos_parameters!, get_eos_parameters, get_model, set_model, symbol_indices
 export lower_bounds, upper_bounds, initial_guess
 export objective_function
+@public parameter_length
 
 end #module
 

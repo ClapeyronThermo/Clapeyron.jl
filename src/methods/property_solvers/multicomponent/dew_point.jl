@@ -389,3 +389,5 @@ end
 function init_preferred_method(method::typeof(dew_temperature),model::EoSModel,kwargs)
     return ChemPotDewTemperature(;kwargs...)
 end
+
+@public DewPointMethod

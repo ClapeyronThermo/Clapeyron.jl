@@ -158,3 +158,4 @@ end
 
 export tp_flash
 @public tp_flash2
+@public TPFlashMethod

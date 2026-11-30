@@ -301,3 +301,5 @@ export bondvol_mix!,epsilon_assoc_mix!,dufal_mix!
 export ijab_zero_mix, ijab_zero_mix!
 export group_sum, group_sum!
 export group_pairmean, group_pairmean!
+
+@public mirror_pair, mirror_pair!

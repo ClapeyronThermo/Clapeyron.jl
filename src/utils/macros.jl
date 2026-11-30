@@ -795,3 +795,4 @@ export @newmodel, @f, @newmodelgc, @newmodelsimple, @newmodelsingleton
 @public default_asymmetricparams, default_gclocations, default_getparams_arguments, default_ignore_missing_singleparams, default_locations, default_references
 @public @groups, @sites, @comps, @sum
 @public transform_params
+@public @registermodel

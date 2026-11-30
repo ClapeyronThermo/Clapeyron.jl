@@ -704,3 +704,5 @@ end
 function init_preferred_method(method::typeof(bubble_temperature),model::EoSModel,kwargs)
     return ChemPotBubbleTemperature(;kwargs...)
 end
+
+@public BubblePointMethod
