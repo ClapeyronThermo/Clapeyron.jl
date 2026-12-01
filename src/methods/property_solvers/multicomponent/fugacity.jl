@@ -810,7 +810,7 @@ function _bubbledew_bounded_step!(x, dx, prop, model, z, in_equilibria, wbuf, ub
         clipped = true
     end
 
-    T = IS_TEMP ? prop/(Rgas(model)*(x[ip] + dx[ip])) : TT(prop)
+    T = IS_TEMP ? prop/(Rgas(model)*(x[ip+1] + dx[ip+1])) : TT(prop)
 
     # (2) reference-phase density upper bound
     ub = IS_TEMP ? 1/lb_volume(model, T, z) : ub_z
@@ -868,10 +868,10 @@ function bubbledew_rhovec(model,prop,z,rhoz0,rhovecw,prop_obj0,cache,in_equilibr
     wbuf = cache.scratch
     ub_z = IS_TEMP ? zero(TT) : 1/lb_volume(model,prop,z)
     θ = TT(0.999)
+    tol_dx = sqrt(TT(atol))     #largest relative step accepted as the last (unchecked) refinement
     clipped = false
 
     pz,pw = zero(TT),zero(TT)
-    F0 = zero(TT)
     converged = false
 
     if !IS_TEMP
@@ -882,34 +882,41 @@ function bubbledew_rhovec(model,prop,z,rhoz0,rhovecw,prop_obj0,cache,in_equilibr
       iters     Δp/RT            T                |F|∞             w"   
     end
 
-    for iter in 0:max_iters
+    for iter in 0:(max_iters - 1)
         pz,pw = rhovec_bubbledew_obj!(F,J,x,prop,model,z,in_equilibria,cache,calc_type)
-    
+
         Fnorm = norm(F,Inf)
         isfinite(Fnorm) || break
-        iter == 0 && (F0 = Fnorm)
 
-        small_F = Fnorm <= max(atol, rtol*F0)
+        small_F = Fnorm <= atol
         small_dx = iter > 0 && !clipped && all(i -> abs(dx[i]) <= rtol*abs(x[i]), eachindex(x))
-        if small_F || small_dx
-            converged = true
-            break
-        end
-        iter == max_iters && break
+        done = small_F || small_dx
+
         Fac = Solvers.unsafe_LU!(J,piv)
         ldiv!(Fac,F)                    #destroys J, stores J\F in F
         dx .= .-F
-        clipped = _bubbledew_bounded_step!(x,dx,prop,model,z,in_equilibria,wbuf,ub_z,θ,calc_type)
-        
-        #stop big jumps at the first iterations
-        if iter < 3
-            for i in eachindex(x)
-                dxi = dx[i]
-                xi = x[i]
-                new_dxi = clamp(dxi,-0.1*xi,0.1*xi)
-                if new_dxi != dxi
-                    dx[i] = new_dxi
-                    clipped = true
+
+        if done
+            #last step is not re-evaluated: take it only if it is a small refinement
+            #(also rejects NaN/Inf steps from a singular J), otherwise keep x as is
+            if all(i -> abs(dx[i]) <= tol_dx*abs(x[i]), eachindex(x))
+                _bubbledew_bounded_step!(x,dx,prop,model,z,in_equilibria,wbuf,ub_z,θ,calc_type)
+            else
+                dx .= zero(TT)
+            end
+        else
+            clipped = _bubbledew_bounded_step!(x,dx,prop,model,z,in_equilibria,wbuf,ub_z,θ,calc_type)
+
+            #stop big jumps at the first iterations (also helps leaving the trivial basin)
+            if iter < 3
+                for i in eachindex(x)
+                    dxi = dx[i]
+                    xi = x[i]
+                    new_dxi = clamp(dxi,-0.1*xi,0.1*xi)
+                    if new_dxi != dxi
+                        dx[i] = new_dxi
+                        clipped = true
+                    end
                 end
             end
         end
@@ -919,11 +926,19 @@ function bubbledew_rhovec(model,prop,z,rhoz0,rhovecw,prop_obj0,cache,in_equilibr
             if !IS_TEMP
                 @info "$(__pad_val(iter + 1,9)) $(__pad_val((pz - pw),16)) $(__pad_val(Fnorm,16)) $(repr(xnc ./ sum(xnc),context = :compact => true))"
             else
-                T_i = T = prop/(Rgas(model)*x[nc_actual + 2])
+                T_i = prop/(Rgas(model)*x[nc_actual + 2])
                 @info "$(__pad_val(iter + 1,9)) $(__pad_val((pz - pw),16)) $(__pad_val(T_i,16)) $(__pad_val(Fnorm,16)) $(repr(xnc ./ sum(xnc),context = :compact => true))"
             end
         end
+
+        if done
+            converged = true
+            break
+        end
     end
+
+    #a negative pressure in any phase is not a valid solution
+    !IS_TEMP && (converged &= pz > 0 && pw > 0)
 
     if !converged
         nan = TT(NaN)
@@ -953,4 +968,3 @@ function bubbledew_rhovec(model,prop,z,rhoz0,rhovecw,prop_obj0,cache,in_equilibr
     w ./= rhow
     return p,T,vz,vw,w
 end
-
