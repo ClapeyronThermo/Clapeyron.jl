@@ -494,7 +494,7 @@ function multiphase_RR_β!(F, x, z, _result, ss_cache, verbose)
         if isnan(β_result.V) && β_result.status != RRTrivial
             #try to save K? basically damping
             #lnKi[j] = log(xij / xnpj) -> xnp = x, xi = y
-            y, x = result.comps[1], result.comps[2]
+            y, x = result.compositions[1], result.compositions[2]
             K .= 0.5 * K .+ 0.5 * y ./ x
             β_result = rachfordrice(K, z; K_tol, verbose)
         end

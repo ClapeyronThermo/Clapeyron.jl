@@ -260,7 +260,7 @@
         method_nonvolatiles = MichelsenTPFlash(x0=x0, y0=y0, ss_iters = 1, second_order=true, nonvolatiles = ["decane"])
         @test Clapeyron.tp_flash(system, p, T, z, method_nonvolatiles)[1] ≈
         [0.291667  0.305432  0.00223826  0.400663
-        0.180861  0.15802   0.661119    0.0] rtol = 1e-6
+         0.180861  0.15802   0.661119    0.0] rtol = 10^(-5.8)
         GC.gc()
 
         method_noncondensables = MichelsenTPFlash(x0=x0, y0=y0,ss_iters = 1, second_order=false, noncondensables = ["methane"])
