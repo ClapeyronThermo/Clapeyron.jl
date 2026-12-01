@@ -187,3 +187,4 @@ end
 export SingleParam, SiteParam, PairParam, AssocParam, GroupParam
 export AssocOptions
 @public diagvalues
+@public ClapeyronParam

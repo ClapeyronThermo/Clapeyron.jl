@@ -43,6 +43,7 @@ using NLSolvers: NEqOptions
 #misc functions, useful for EoS, don't depend on models
 include("modules/eosfunctions/EoSFunctions.jl")
 using .EoSFunctions
+@public bmcs_hs, xlogx
 
 include("modules/fractions/Fractions.jl")
 import .Fractions

@@ -304,3 +304,5 @@ IFTDuals.promote_my_type(m::EoSModel) = eltype(m)
 IFTDuals.is_symm(::Type{STag{F1,V1}},::Type{ForwardDiff.Tag{F2,V2}}) where {F1,V1,F2,V2} = false
 IFTDuals.is_symm(::Type{ForwardDiff.Tag{F1,V1}},::Type{STag{F2,V2}}) where {F1,V1,F2,V2} = false
 IFTDuals.is_symm(::Type{STag{F1,V1}},::Type{STag{F2,V2}}) where {F1,V1,F2,V2} = F1 === F2
+
+@public ∂f, ∂f∂T, ∂f∂V, ∂2f, f_hess, ∂2p, p∂p∂V, p∂p∂2p

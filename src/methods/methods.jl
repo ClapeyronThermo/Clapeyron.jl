@@ -662,3 +662,4 @@ export get_l,set_l!
 @public is_vapour, is_liquid, is_solid, is_unknown
 @public is_lle, is_vle
 @public VT0, PT0, PT, VT, PS, PH, VT, TS, QT, QP
+@public @nan

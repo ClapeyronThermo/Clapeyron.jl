@@ -723,3 +723,4 @@ include("flash/flash_HSU.jl")
 
 export FlashResult, FlashData
 export numphases, is_active_phase, each_active_phase_index
+@public supports_reduction

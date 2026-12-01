@@ -216,3 +216,5 @@ function c_premixing(model::PatelTejaHeyen)
     end
     return c
 end
+
+@public PTHAlpha

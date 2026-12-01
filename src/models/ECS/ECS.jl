@@ -296,3 +296,4 @@ rgas_ratio(scaling::NoECSScaling,reference) = 1.0
 
 export ExtendedCorrespondingStates
 export ECS, shape_factors, inverse_shape_factors, NoECSScaling
+@public CorrespondingStatesModel, reference_model, scaling_model

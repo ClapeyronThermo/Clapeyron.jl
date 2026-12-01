@@ -1190,3 +1190,4 @@ end
 @public @assoc_loop
 @public getsites,assoc_matrix_solve,assoc_site_matrix,Δ,assoc_strength,X
 @public assoc_shape,assoc_pair_length,assoc_similar,assoc_options
+@public assoc_fractions
