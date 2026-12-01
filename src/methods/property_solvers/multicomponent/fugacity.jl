@@ -882,14 +882,14 @@ function bubbledew_rhovec(model,prop,z,rhoz0,rhovecw,prop_obj0,cache,in_equilibr
       iters     Δp/RT            T                |F|∞             w"   
     end
 
-    for iter in 0:(max_iters - 1)
+    for iter in 1:max_iters
         pz,pw = rhovec_bubbledew_obj!(F,J,x,prop,model,z,in_equilibria,cache,calc_type)
 
         Fnorm = norm(F,Inf)
         isfinite(Fnorm) || break
 
         small_F = Fnorm <= atol
-        small_dx = iter > 0 && !clipped && all(i -> abs(dx[i]) <= rtol*abs(x[i]), eachindex(x))
+        small_dx = iter > 1 && !clipped && all(i -> abs(dx[i]) <= rtol*abs(x[i]), eachindex(x))
         done = small_F || small_dx
 
         Fac = Solvers.unsafe_LU!(J,piv)
@@ -908,7 +908,7 @@ function bubbledew_rhovec(model,prop,z,rhoz0,rhovecw,prop_obj0,cache,in_equilibr
             clipped = _bubbledew_bounded_step!(x,dx,prop,model,z,in_equilibria,wbuf,ub_z,θ,calc_type)
 
             #stop big jumps at the first iterations (also helps leaving the trivial basin)
-            if iter < 3
+            if iter < 4
                 for i in eachindex(x)
                     dxi = dx[i]
                     xi = x[i]
@@ -924,10 +924,10 @@ function bubbledew_rhovec(model,prop,z,rhoz0,rhovecw,prop_obj0,cache,in_equilibr
 
         if verbose
             if !IS_TEMP
-                @info "$(__pad_val(iter + 1,9)) $(__pad_val((pz - pw),16)) $(__pad_val(Fnorm,16)) $(repr(xnc ./ sum(xnc),context = :compact => true))"
+                @info "$(__pad_val(iter,9)) $(__pad_val((pz - pw),16)) $(__pad_val(Fnorm,16)) $(repr(xnc ./ sum(xnc),context = :compact => true))"
             else
                 T_i = prop/(Rgas(model)*x[nc_actual + 2])
-                @info "$(__pad_val(iter + 1,9)) $(__pad_val((pz - pw),16)) $(__pad_val(T_i,16)) $(__pad_val(Fnorm,16)) $(repr(xnc ./ sum(xnc),context = :compact => true))"
+                @info "$(__pad_val(iter,9)) $(__pad_val((pz - pw),16)) $(__pad_val(T_i,16)) $(__pad_val(Fnorm,16)) $(repr(xnc ./ sum(xnc),context = :compact => true))"
             end
         end
 
