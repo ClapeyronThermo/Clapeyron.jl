@@ -241,6 +241,17 @@ function ChemPotBubbleTemperature(;vol0 = nothing,
         throw(error("invalid specification for bubble temperature"))
     end
 end
+#=
+function bubble_temperature_impl(model::EoSModel, T, x, method::ChemPotBubbleTemperature)
+    in_equilibria = comps_in_equilibria(component_list(model),method.nonvolatiles)
+    verbose = get_verbosity(method)
+    T0,vz0,vw0,w0 = bubble_temperature_init(model,p,x,method.vol0,method.T0,method.y0,volatiles,verbose)
+    w0 .= w0 ./ vw0
+    is_temp = Val{true}()
+    cache = ∂lnϕ_cache(model,p,T0,x,is_temp)
+    _,T,vz_res,vw_res,w = bubbledew_rhovec(model,T,x,1/vz0,w0,p0,cache,in_equilibria,method,is_temp)
+    return T,vz_res,vw_res,w
+end =#
 
 function bubble_temperature_impl(model::EoSModel,p,x,method::ChemPotBubbleTemperature)
     is_non_volatile = !isnothing(method.nonvolatiles)
