@@ -787,7 +787,7 @@ function assoc_matrix_solve_ad(Xsol::AbstractVector{V2}, K::AbstractMatrix{V2}, 
     end# (1 + ∑_{jb} K⁽ⁱᵃʲᵇ⁾X⁽ⁱᵃʲᵇ⁾ )⁻¹ = Xⁱᵃ for all iₐ, but rearranged.
     # f wrt X has polynomial form, which is easier (and more efficient) to differentiate compared to 1 ./ X
     negJ = _compute_negJ_X_and_factor(_get_Jbuff_and_piv(Jbuff_and_piv, K_primal)...,K_primal,Xsol_primal)
-    IFTObj = IFTDuals.IFTObject(Val(true),IFTDuals.IFTStruct(Xsol,similar(Xsol)), f!, negJ, IFTDuals.construct_BK_buff(Val(false),V2,negJ), Val(false)) # construct the IFTObject manually since we have efficient way to compute the jacobian.
+    IFTObj = IFTDuals.IFTObject(IFTDuals.check_if_mixed_tag(V2),IFTDuals.IFTStruct(Xsol,similar(Xsol)), f!, negJ, IFTDuals.construct_BK_buff(Val(false),V2,negJ), Val(false)) # construct the IFTObject manually since we have efficient way to compute the jacobian.
     return IFTDuals.ift(IFTObj,K;args_needs_promotion=false) # implicit AD
 end
 

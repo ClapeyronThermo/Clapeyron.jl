@@ -620,10 +620,8 @@ function xy_flash_ad(result,tup,tup_primal,spec1,spec2)
             return xy_flash_ad1(result,tup,tup_primal,spec1,spec2)
         end
 
-        function f(input,tups)
+        function f!(output,input,tups)
             model0,_val1,_val2,zbulk = tups
-            TT = Base.promote_eltype(model0,_val1,_val2,zbulk,input)
-            output = similar(input,TT)
             spec = FlashSpecifications(spec1,_val1,spec2,_val2)
             xy_flash_neq(output,model0,zbulk,np,input,spec,nothing)
             return output
@@ -632,7 +630,7 @@ function xy_flash_ad(result,tup,tup_primal,spec1,spec2)
         nc = length(model)
         λx = vcat(reduce(vcat,result.compositions),result.volumes,result.fractions,result.data.T)
         ∂spec = FlashSpecifications(spec1,val1,spec2,val2)
-        ∂x = __gradients_for_root_finders(λx,tup,tup_primal,f)
+        ∂x = __gradients_for_root_finders(λx,tup,tup_primal,f!;inplace=Val(true))
         ∂comps,∂β,∂volumes,∂T = xy_input_to_result(∂spec,∂x,np,nc,z)
 
         if spec1 == pressure

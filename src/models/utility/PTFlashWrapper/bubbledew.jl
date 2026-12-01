@@ -271,7 +271,7 @@ end
 
 const _RestrictedVLEModel = Union{PTFlashWrapper,RestrictedEquilibriaModel}
 
-function _activity_vle_residual(x, tups, sat0, _bubble, _temperature)
+function _activity_vle_residual!(F, x, tups, sat0, _bubble, _temperature)
     wrapper, fixed, z = tups
     model = wrapper.model
     γmodel = __γ_unwrap(model)
@@ -305,9 +305,9 @@ function _activity_vle_residual(x, tups, sat0, _bubble, _temperature)
             log(psᵢ/p) + vlᵢ*(p - psᵢ)/RT + VT_∑zlogϕ(gmi, vvᵢ, T, SA[1.0], psᵢ)
         end
     end
-    F1 = sum(w) - one(eltype(w))
-    F2 = logγ .+ log.(xliq) .+ Δd .- lnϕv .- log.(yvap)
-    return vcat(F1, F2)
+    F[1] = sum(w) - one(eltype(w))
+    F[2:end] .= logγ .+ log.(xliq) .+ Δd .- lnϕv .- log.(yvap)
+    return F
 end
 
 function _activity_bubbledew_ad(result, tup, λtup, _bubble, _temperature)
@@ -326,8 +326,8 @@ function _activity_bubbledew_ad(result, tup, λtup, _bubble, _temperature)
     xsol = vcat(ξ, w)
     _tup = (wrapper, fixed, z)
     _λtup = (λwrapper, λfixed, λz)
-    f(x, tups) = _activity_vle_residual(x, tups, sat0, _bubble, _temperature)
-    ∂x = __gradients_for_root_finders(xsol, _tup, _λtup, f)
+    f!(F, x, tups) = _activity_vle_residual!(F, x, tups, sat0, _bubble, _temperature)
+    ∂x = __gradients_for_root_finders(xsol, _tup, _λtup, f!; inplace=Val(true))
     ∂ξ = ∂x[1]
     ∂w = ∂x[2:end]
 
