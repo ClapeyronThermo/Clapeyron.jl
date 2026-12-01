@@ -75,6 +75,19 @@ function ChemPotDewPressure(;vol0 = nothing,
     end
 end
 
+
+function dew_pressure_impl(model::EoSModel, T, y, method::ChemPotDewPressure)
+    in_equilibria = comps_in_equilibria(component_list(model),method.noncondensables)
+    verbose = get_verbosity(method)
+    p0,vw0,vz0,w0 = dew_pressure_init(model,T,y,method.vol0,method.p0,method.x0,in_equilibria,verbose)
+    w0 .= w0 ./ vw0
+    is_temp = Val{false}()
+    cache = ∂lnϕ_cache(model,p0,T,y,is_temp)
+    p,_,vz_res,vw_res,w = bubbledew_rhovec(model,T,y,1/vz0,w0,p0,cache,in_equilibria,method,is_temp)
+    return p,vw_res,vz_res,w
+end
+
+#=
 function dew_pressure_impl(model::EoSModel, T, y,method::ChemPotDewPressure)
     is_non_condensable = !isnothing(method.noncondensables)
     condensables = comps_in_equilibria(component_list(model),method.noncondensables)
@@ -122,7 +135,7 @@ function Obj_dew_pressure(model::EoSModel,model_x, F, T, ηl, ηv, x, y, _view, 
     else
         return μp_equality2(model, model_x, F, Tspec(T), v, w, _view)
     end
-end
+end =#
 
 """
     ChemPotDewTemperature(kwargs...)
@@ -201,6 +214,7 @@ function ChemPotDewTemperature(;vol0 = nothing,
     end
 end
 
+#=
 function dew_temperature_impl(model::EoSModel,p,y,method::ChemPotDewTemperature)
     # is_non_condensable = !isnothing(method.noncondensables)
     condensables = comps_in_equilibria(component_list(model),method.noncondensables)
@@ -258,6 +272,17 @@ function Obj_dew_temperature(model::EoSModel,model_x, F, p, T, ηl, ηv, x, y, _
     else
         return μp_equality2(model, model_x, F, Pspec(p,T), v, w, _view)
     end
+end =#
+
+function dew_temperature_impl(model::EoSModel, p, y, method::ChemPotDewTemperature)
+    in_equilibria = comps_in_equilibria(component_list(model),method.noncondensables)
+    verbose = get_verbosity(method)
+    T0,vz0,vw0,w0 = bubble_temperature_init(model,p,y,method.vol0,method.T0,method.x0,in_equilibria,verbose)
+    w0 .= w0 ./ vw0
+    is_temp = Val{true}()
+    cache = ∂lnϕ_cache(model,p,T0,y,is_temp)
+    _,T,vz_res,vw_res,w = bubbledew_rhovec(model,p,y,1/vz0,w0,T0,cache,in_equilibria,method,is_temp)
+    return T,vw_res,vz_res,w
 end
 
 export ChemPotDewPressure, ChemPotDewTemperature

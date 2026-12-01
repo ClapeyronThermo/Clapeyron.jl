@@ -850,6 +850,7 @@ end
 
 function bubbledew_rhovec(model,prop,z,rhoz0,rhovecw,prop_obj0,cache,in_equilibria,method,calc_type::Val{IS_TEMP}) where IS_TEMP
     atol, rtol, max_iters = method.atol, method.rtol, method.max_iters
+    verbose = get_verbosity(method)
     nc = length(model)
     TT = eltype(cache.aux)
     nc_actual = count(in_equilibria)
@@ -872,6 +873,15 @@ function bubbledew_rhovec(model,prop,z,rhoz0,rhovecw,prop_obj0,cache,in_equilibr
     pz,pw = zero(TT),zero(TT)
     F0 = zero(TT)
     converged = false
+
+    if !IS_TEMP
+    verbose && @info "___________________________________________________________________________________
+      iters     Δp/RT            |F|∞             w"    
+    else
+    verbose && @info "___________________________________________________________________________________
+      iters     Δp/RT            T                |F|∞             w"   
+    end
+
     for iter in 0:max_iters
         pz,pw = rhovec_bubbledew_obj!(F,J,x,prop,model,z,in_equilibria,cache,calc_type)
     
@@ -904,6 +914,15 @@ function bubbledew_rhovec(model,prop,z,rhoz0,rhovecw,prop_obj0,cache,in_equilibr
             end
         end
         x .+= dx
+
+        if verbose
+            if !IS_TEMP
+                @info "$(__pad_val(iter + 1,9)) $(__pad_val((pz - pw),16)) $(__pad_val(Fnorm,16)) $(repr(xnc ./ sum(xnc),context = :compact => true))"
+            else
+                T_i = T = prop/(Rgas(model)*x[nc_actual + 2])
+                @info "$(__pad_val(iter + 1,9)) $(__pad_val((pz - pw),16)) $(__pad_val(T_i,16)) $(__pad_val(Fnorm,16)) $(repr(xnc ./ sum(xnc),context = :compact => true))"
+            end
+        end
     end
 
     if !converged
