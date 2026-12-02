@@ -675,6 +675,7 @@ function rhovec_bubbledew_obj!(F, J, x, prop, model, z, in_equilibria, cache, ca
     ip = nx + 1
     rhoz = x[ip]
     R = Rgas(model)
+    #x[ip+1] = τ = p/(R*T), with prop = p
     τ = IS_TEMP ? x[ip + 1] : zero(rhoz)
     T = IS_TEMP ? prop/(R*τ) : prop
     dTdτ = IS_TEMP ? -T/τ : zero(T)
@@ -759,18 +760,22 @@ function rhovec_bubbledew_obj!(F, J, x, prop, model, z, in_equilibria, cache, ca
     end
     IS_TEMP && J !== nothing && (J[ip, ip + 1] -= dpdTw*dTdτ)
 
+    #tangent plane distance of the incipient phase against the reference phase (mol/m³):
+    #D = (p̃z - p̃w) - Σ ρw_k F_k.  D = p̃z - p̃w at a solution (F = 0)
     D = ptot_z - ptot_w
     for k in 1:nx
         D -= x[k]*F[k]
     end
 
-    sz = sum(z)
-    ρzt = rhoz*sz
-    s = ρzt + ρt_w
+    s = max(rhoz, ρt_w)
     invs = 1/s
+    Δp_τ = IS_TEMP ? (ptot_z - τ) : zero(D)
+    F[ip] = D*invs
+    IS_TEMP && (F[ip + 1] = Δp_τ/rhoz)
 
     if J !== nothing
-        #row ip holds ∇(p̃z - p̃w); ∂D/∂ρw_k = -F_k, so only the ρz and τ columns need the correction
+        #∇D = ∇(p̃z - p̃w) - Σ ρw_k ∇F_k - F_k e_k; by Gibbs-Duhem, ∂D/∂ρw_k = -F_k
+        #Scale row ip by 1/s without differentiating s
         for col in ip:(ip + IS_TEMP)
             acc = J[ip, col]
             for k in 1:nx
@@ -779,35 +784,31 @@ function rhovec_bubbledew_obj!(F, J, x, prop, model, z, in_equilibria, cache, ca
             J[ip, col] = acc*invs
         end
         for k in 1:nx
-            J[ip, k] = -(F[k] + D*invs)*invs
+            J[ip, k] = -F[k]*invs
         end
-        J[ip, ip] -= D*sz*invs^2
-    end
-    F[ip] = D*invs
 
-    if IS_TEMP
-        Δp = ptot_z - τ
-        F[ip + 1] = Δp/ρzt
-        if J !== nothing
-            invρzt = 1/ρzt
-            J[ip + 1, ip] = az*invρzt - Δp*sz*invρzt^2
-            J[ip + 1, ip + 1] *= invρzt
+        if IS_TEMP
+            invρz = 1/rhoz
+            for col in axes(J, 2)
+                J[ip + 1, col] *= invρz
+            end
+            J[ip + 1, ip] -= Δp_τ*invρz^2
         end
     end
     return ptot_z, ptot_w
 end
-#applies the Newton step dx to x, respecting the bounds. dx is overwritten with the step actually applied.
+#the Newton step dx to x, respecting the bounds. dx is overwritten with the step actually applied.
 #the phase ordering of x (g = σ*(ρz*Σz - Σρw), g = 0 is the trivial solution) is also kept: g is linear in x,
 #so one scalar α keeps it above a fraction of its current value.
 #returns true if the step was truncated by any bound.
 #applies the Newton step dx to x, respecting the bounds. dx is overwritten with the step actually applied.
 #returns true if the step was truncated by any bound.
-function _bubbledew_bounded_step!(x, dx, prop, model, z, in_equilibria, wbuf, ub_z, θ, calc_type::Val{IS_TEMP}) where IS_TEMP
+function _bubbledew_bounded_step!(x, dx, prop, model, z, in_equilibria, rhovec_w, ub_z, calc_type::Val{IS_TEMP}) where IS_TEMP
     nx = count(in_equilibria)
     ip = nx + 1
     TT = eltype(x)
     clipped = false
-
+    θ = TT(0.999)
     # (1) positivity: one scalar α preserves the Newton direction
     if any(i -> x[i] + dx[i] <= 0, eachindex(x))
         a = Solvers.positive_linesearch(x, dx)
@@ -827,21 +828,21 @@ function _bubbledew_bounded_step!(x, dx, prop, model, z, in_equilibria, wbuf, ub
     # (3) incipient-phase total density upper bound
     k = 0
     ρtw = zero(TT)
-    @inbounds for i in eachindex(wbuf)
+    @inbounds for i in eachindex(rhovec_w)
         if in_equilibria[i]
             k += 1
-            wbuf[i] = x[k] + dx[k]
+            rhovec_w[i] = x[k] + dx[k]
             ρtw += x[k] + dx[k]
         else
-            wbuf[i] = zero(TT)
+            rhovec_w[i] = zero(TT)
         end
     end
     if ρtw > 0
-        ρmax_w = ρtw / lb_volume(model, T, wbuf)
+        ρmax_w = ρtw / lb_volume(model, T, rhovec_w)
         if ρtw > θ*ρmax_w
             c = (θ*ρmax_w)/ρtw
             k = 0
-            @inbounds for i in eachindex(wbuf)
+            @inbounds for i in eachindex(rhovec)
                 if in_equilibria[i]
                     k += 1
                     dx[k] = c*(x[k] + dx[k]) - x[k]
@@ -870,7 +871,6 @@ function bubbledew_rhovec(model,prop,z,rhoz0,rhovecw,prop_obj0,cache,in_equilibr
     IS_TEMP && (x[nc_actual + 2] = prop/(Rgas(model)*prop_obj0))   #τ0 = p/(R*T0)
     piv = Vector{Int}(undef,nx)
 
-    wbuf = cache.scratch
     ub_z = IS_TEMP ? zero(TT) : 1/lb_volume(model,prop,z)
     θ = TT(0.999)
     tol_dx = sqrt(TT(atol))     #largest relative step accepted as the last (unchecked) refinement
@@ -887,14 +887,14 @@ function bubbledew_rhovec(model,prop,z,rhoz0,rhovecw,prop_obj0,cache,in_equilibr
       iters     Δp/RT            T                |F|∞             w"   
     end
 
-    for iter in 0:(max_iters - 1)
+    for iter in 1:max_iters
         pz,pw = rhovec_bubbledew_obj!(F,J,x,prop,model,z,in_equilibria,cache,calc_type)
 
         Fnorm = norm(F,Inf)
         isfinite(Fnorm) || break
 
         small_F = Fnorm <= atol
-        small_dx = iter > 0 && !clipped && all(i -> abs(dx[i]) <= rtol*abs(x[i]), eachindex(x))
+        small_dx = iter > 1 && !clipped && all(i -> abs(dx[i]) <= rtol*abs(x[i]), eachindex(x))
         done = small_F || small_dx
 
         rmul!(J, Diagonal(x))               #J̃ = J*diag(x)
@@ -906,7 +906,7 @@ function bubbledew_rhovec(model,prop,z,rhoz0,rhovecw,prop_obj0,cache,in_equilibr
             #last step is not re-evaluated: take it only if it is a small refinement
             #(also rejects NaN/Inf steps from a singular J), otherwise keep x as is
             if all(i -> abs(dx[i]) <= tol_dx*abs(x[i]), eachindex(x))
-                _bubbledew_bounded_step!(x,dx,prop,model,z,in_equilibria,wbuf,ub_z,θ,calc_type)
+                _bubbledew_bounded_step!(x,dx,prop,model,z,in_equilibria,cache.scratch,ub_z,calc_type)
             else
                 dx .= zero(TT)
             end
@@ -924,16 +924,16 @@ function bubbledew_rhovec(model,prop,z,rhoz0,rhovecw,prop_obj0,cache,in_equilibr
                     end
                 end
             end
-            clipped |= _bubbledew_bounded_step!(x,dx,prop,model,z,in_equilibria,wbuf,ub_z,θ,calc_type)
+            clipped |= _bubbledew_bounded_step!(x,dx,prop,model,z,in_equilibria,cache.scratch,ub_z,calc_type)
         end
         x .+= dx
 
         if verbose
             if !IS_TEMP
-                @info "$(__pad_val(iter + 1,9)) $(__pad_val((pz - pw),16)) $(__pad_val(Fnorm,16)) $(repr(xnc ./ sum(xnc),context = :compact => true))"
+                @info "$(__pad_val(iter,9)) $(__pad_val((pz - pw),16)) $(__pad_val(Fnorm,16)) $(repr(xnc ./ sum(xnc),context = :compact => true))"
             else
                 T_i = prop/(Rgas(model)*x[nc_actual + 2])
-                @info "$(__pad_val(iter + 1,9)) $(__pad_val((pz - pw),16)) $(__pad_val(T_i,16)) $(__pad_val(Fnorm,16)) $(repr(xnc ./ sum(xnc),context = :compact => true))"
+                @info "$(__pad_val(iter,9)) $(__pad_val((pz - pw),16)) $(__pad_val(T_i,16)) $(__pad_val(Fnorm,16)) $(repr(xnc ./ sum(xnc),context = :compact => true))"
             end
         end
 
