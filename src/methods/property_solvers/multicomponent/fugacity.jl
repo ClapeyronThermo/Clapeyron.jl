@@ -656,6 +656,11 @@ function _fug_OF_neq(modelx,modely,prop,z,_view,data,cache)
     return NEqProblem(obj, inplace = true)
 end
 
+#Residuals of the rhovec bubble/dew system. unknowns: x = [ρw (equilibrium components); ρz; τ = p/(R*T) if IS_TEMP]
+#  F[1:nx]  : isofugacity, ln(f_z/f_w)
+#  F[nx+1]  : tangent plane distance of w against z, D/s, D = (p̃z - p̃w) - Σ ρw_k F_k  (D = p̃z - p̃w at a solution)
+#  F[nx+2]  : (p̃z - τ)/(ρz*Σz), only if IS_TEMP
+#s = ρz*Σz + Σρw is a smooth surrogate of the largest phase density. J is the exact Jacobian of the scaled residuals.
 function rhovec_bubbledew_obj!(F, J, x, prop, model, z, in_equilibria, cache, calc_type::Val{IS_TEMP}) where IS_TEMP
     if (F === nothing && J === nothing)
         TT = eltype(cache.aux)
@@ -670,7 +675,6 @@ function rhovec_bubbledew_obj!(F, J, x, prop, model, z, in_equilibria, cache, ca
     ip = nx + 1
     rhoz = x[ip]
     R = Rgas(model)
-    #x[ip+1] = τ = p/(R*T), with prop = p
     τ = IS_TEMP ? x[ip + 1] : zero(rhoz)
     T = IS_TEMP ? prop/(R*τ) : prop
     dTdτ = IS_TEMP ? -T/τ : zero(T)
@@ -743,11 +747,6 @@ function rhovec_bubbledew_obj!(F, J, x, prop, model, z, in_equilibria, cache, ca
         k += 1
         F[k] -= log(ρ[i]) + μw[i]
         if J !== nothing
-            ai = one(ptot_w)
-            for m in 1:nc
-                ai += Hw[i, m]*ρ[m]
-            end
-            J[ip, k] = -ai
             l = 0
             for j in 1:nc
                 in_equilibria[j] || continue
@@ -760,41 +759,47 @@ function rhovec_bubbledew_obj!(F, J, x, prop, model, z, in_equilibria, cache, ca
     end
     IS_TEMP && J !== nothing && (J[ip, ip + 1] -= dpdTw*dTdτ)
 
-    #tangent plane distance of the incipient phase against the reference phase (mol/m³):
-    #D = (p̃z - p̃w) - Σ ρw_k F_k.  D = p̃z - p̃w at a solution (F = 0)
     D = ptot_z - ptot_w
     for k in 1:nx
         D -= x[k]*F[k]
     end
+
+    sz = sum(z)
+    ρzt = rhoz*sz
+    s = ρzt + ρt_w
+    invs = 1/s
+
     if J !== nothing
-        #∇D = ∇(p̃z - p̃w) - Σ ρw_k ∇F_k - F_k e_k  (row ip still holds ∇(p̃z - p̃w))
-        for col in axes(J, 2)
+        #row ip holds ∇(p̃z - p̃w); ∂D/∂ρw_k = -F_k, so only the ρz and τ columns need the correction
+        for col in ip:(ip + IS_TEMP)
             acc = J[ip, col]
             for k in 1:nx
                 acc -= x[k]*J[k, col]
             end
-            J[ip, col] = acc
+            J[ip, col] = acc*invs
         end
         for k in 1:nx
-            J[ip, k] -= F[k]
+            J[ip, k] = -(F[k] + D*invs)*invs
         end
+        J[ip, ip] -= D*sz*invs^2
     end
+    F[ip] = D*invs
 
-    #TPD row (and the p̃z = τ row), scaled by 1/rhoz (dimensionless)
-    F[ip] = D/rhoz
-    IS_TEMP && (F[ip + 1] = (ptot_z - τ)/rhoz)
-    if J !== nothing
-        invρz = 1/rhoz
-        for j in axes(J, 2)
-            J[ip, j] *= invρz
-            IS_TEMP && (J[ip + 1, j] *= invρz)
+    if IS_TEMP
+        Δp = ptot_z - τ
+        F[ip + 1] = Δp/ρzt
+        if J !== nothing
+            invρzt = 1/ρzt
+            J[ip + 1, ip] = az*invρzt - Δp*sz*invρzt^2
+            J[ip + 1, ip + 1] *= invρzt
         end
-        J[ip, ip] -= D*invρz^2
-        IS_TEMP && (J[ip + 1, ip] -= (ptot_z - τ)*invρz^2)
     end
     return ptot_z, ptot_w
 end
-
+#applies the Newton step dx to x, respecting the bounds. dx is overwritten with the step actually applied.
+#the phase ordering of x (g = σ*(ρz*Σz - Σρw), g = 0 is the trivial solution) is also kept: g is linear in x,
+#so one scalar α keeps it above a fraction of its current value.
+#returns true if the step was truncated by any bound.
 #applies the Newton step dx to x, respecting the bounds. dx is overwritten with the step actually applied.
 #returns true if the step was truncated by any bound.
 function _bubbledew_bounded_step!(x, dx, prop, model, z, in_equilibria, wbuf, ub_z, θ, calc_type::Val{IS_TEMP}) where IS_TEMP
@@ -882,19 +887,20 @@ function bubbledew_rhovec(model,prop,z,rhoz0,rhovecw,prop_obj0,cache,in_equilibr
       iters     Δp/RT            T                |F|∞             w"   
     end
 
-    for iter in 1:max_iters
+    for iter in 0:(max_iters - 1)
         pz,pw = rhovec_bubbledew_obj!(F,J,x,prop,model,z,in_equilibria,cache,calc_type)
 
         Fnorm = norm(F,Inf)
         isfinite(Fnorm) || break
 
         small_F = Fnorm <= atol
-        small_dx = iter > 1 && !clipped && all(i -> abs(dx[i]) <= rtol*abs(x[i]), eachindex(x))
+        small_dx = iter > 0 && !clipped && all(i -> abs(dx[i]) <= rtol*abs(x[i]), eachindex(x))
         done = small_F || small_dx
 
+        rmul!(J, Diagonal(x))               #J̃ = J*diag(x)
         Fac = Solvers.unsafe_LU!(J,piv)
-        ldiv!(Fac,F)                    #destroys J, stores J\F in F
-        dx .= .-F
+        ldiv!(Fac,F)                        #F ← J̃\F = -u
+        @. dx = -F*x                        #dx = x∘u
 
         if done
             #last step is not re-evaluated: take it only if it is a small refinement
@@ -905,9 +911,8 @@ function bubbledew_rhovec(model,prop,z,rhoz0,rhovecw,prop_obj0,cache,in_equilibr
                 dx .= zero(TT)
             end
         else
-            clipped = _bubbledew_bounded_step!(x,dx,prop,model,z,in_equilibria,wbuf,ub_z,θ,calc_type)
-
             #stop big jumps at the first iterations (also helps leaving the trivial basin)
+            clipped = false
             if iter < 4
                 for i in eachindex(x)
                     dxi = dx[i]
@@ -919,15 +924,16 @@ function bubbledew_rhovec(model,prop,z,rhoz0,rhovecw,prop_obj0,cache,in_equilibr
                     end
                 end
             end
+            clipped |= _bubbledew_bounded_step!(x,dx,prop,model,z,in_equilibria,wbuf,ub_z,θ,calc_type)
         end
         x .+= dx
 
         if verbose
             if !IS_TEMP
-                @info "$(__pad_val(iter,9)) $(__pad_val((pz - pw),16)) $(__pad_val(Fnorm,16)) $(repr(xnc ./ sum(xnc),context = :compact => true))"
+                @info "$(__pad_val(iter + 1,9)) $(__pad_val((pz - pw),16)) $(__pad_val(Fnorm,16)) $(repr(xnc ./ sum(xnc),context = :compact => true))"
             else
                 T_i = prop/(Rgas(model)*x[nc_actual + 2])
-                @info "$(__pad_val(iter,9)) $(__pad_val((pz - pw),16)) $(__pad_val(T_i,16)) $(__pad_val(Fnorm,16)) $(repr(xnc ./ sum(xnc),context = :compact => true))"
+                @info "$(__pad_val(iter + 1,9)) $(__pad_val((pz - pw),16)) $(__pad_val(T_i,16)) $(__pad_val(Fnorm,16)) $(repr(xnc ./ sum(xnc),context = :compact => true))"
             end
         end
 
