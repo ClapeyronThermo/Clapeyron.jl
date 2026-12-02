@@ -161,7 +161,7 @@ function cosmosac_solve(PW,max_iters,atol)
     if eltype(PW) <: ForwardDiff.Dual
         PW_primal = nested_pvalue(PW)
         Γ = cosmosac_solve(PW_primal,max_iters,atol)
-        return __gradients_for_root_finders(Γ,PW,PW_primal,cosmosac_residual)
+        return __gradients_for_root_finders(Γ,PW,PW_primal,cosmosac_residual!; inplace=Val(true))
     end
     Γ0 = ones(eltype(PW),size(PW,1))
     function f!(Γnew,Γold)
@@ -188,8 +188,8 @@ end
 
 # A polynomial residual avoids differentiating the fixed-point iteration, including
 # its convergence criterion. IFTDuals reconstructs all nested Dual derivatives.
-function cosmosac_residual(Γ,PW)
-    residual = PW * Γ
+function cosmosac_residual!(residual,Γ,PW)
+    mul!(residual,PW,Γ)
     residual .*= Γ
     residual .-= one(eltype(residual))
     return residual

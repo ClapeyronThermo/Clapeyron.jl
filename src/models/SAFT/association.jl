@@ -606,14 +606,16 @@ function assoc_matrix_solve(K::AbstractMatrix{T}, α, atol ,rtol, max_iters, imp
     #length(X0) == 4 && return __assoc_matrix_solve_static(Val{4}(), K, X0, α, atol ,rtol, max_iters)
     #length(X0) == 5 && return __assoc_matrix_solve_static(Val{5}(), K, X0, α, atol ,rtol, max_iters)
 
-    if implicit_ad && K[1] isa ForwardDiff.Dual
+    if implicit_ad && T <: ForwardDiff.Dual
         K_primal = nested_pvalue(K) # solve on primalval
 
-        Xsol = assoc_matrix_solve_general(K_primal, nested_pvalue.(X0), n, α, atol ,rtol, max_iters)
-        return assoc_matrix_solve_ad(Xsol, K, K_primal) # implicit AD
+        Xsol, (H,piv) = assoc_matrix_solve_general(K_primal, nested_pvalue(X0), n, α, atol ,rtol, max_iters) # return jac as well
+        X0 .= Xsol # X0 isa a Dual of appropriate type, while Xsol is the primal solution. 
+        return assoc_matrix_solve_ad(X0, K, Xsol, K_primal, (H, piv)) # implicit AD
     else
         #Propagate AD through solver
-        return assoc_matrix_solve_general(K, X0, n, α, atol ,rtol, max_iters)
+        Xsol = assoc_matrix_solve_general(K, X0, n, α, atol ,rtol, max_iters)[1]
+        return Xsol
     end
 end
 
@@ -725,14 +727,14 @@ function assoc_matrix_solve_general(K::AbstractMatrix{T}, X0, n, α, atol ,rtol,
         converged,finite = Solvers.convergence(Xsol,X0,atol,rtol)
         if converged
             finite || (Xsol .= NaN)
-            return Xsol
+            return Xsol, (nothing, nothing)
         end
         X0 .= Xsol
        # @show Xsol
     end
     if converged
         !finite && (Xsol .= NaN)
-        return Xsol
+        return Xsol, (nothing,nothing)
     end
     H = Matrix{T}(undef,n,n)
     H .= 0
@@ -769,34 +771,38 @@ function assoc_matrix_solve_general(K::AbstractMatrix{T}, X0, n, α, atol ,rtol,
         #@show converged,finite
         if converged
             finite || (Xsol .= NaN)
-            return Xsol
+            return Xsol, (H,piv)
         end
     end
 
     converged || (Xsol .= NaN)
-    return Xsol
+    return Xsol, (H,piv)
 end
 
-function assoc_matrix_solve_ad(Xsol::X, K::KT, K_primal::KP)::Vector{V2} where {V1,V2,X<:AbstractVector{V1},KT<:AbstractMatrix{V2},KP<:AbstractMatrix{V1}}
-    N = Val(length(Xsol))
-    f(X_::XX_,tups_::Tuple{KK_,Val{N_}}) where {V1_,V2_,N_,XX_<:AbstractVector{V1_},KK_<:AbstractMatrix{V2_}} = begin
-        TT = promote_type(V1_,V2_)
-        _1 = one(TT)
-        K_ = tups_[1]
-        #itt = (@inbounds begin
-        #            ki = @view K_[i,:]
-        #            dot(ki,X_) * X_[i] + X_[i] - _1
-        #        end
-        #        for i in 1:N_) # Generator for inefficient code below
-        #tmp = SVector{N_,TT}(itt)
-        tmp = K_ * X_ # K * X, allocates initial Vector{TT} buffer=#
-        tmp .*= X_ # (K * X) .* X
-        tmp .+= X_ # (K * X) .* X .+ X
-        tmp .-= _1 # (K * X) .* X .+ X .- 1
-        tmp
+function assoc_matrix_solve_ad(Xsol::AbstractVector{V2}, K::AbstractMatrix{V2}, Xsol_primal::AbstractVector{V1}, K_primal::AbstractMatrix{V1}, Jbuff_and_piv::Union{Tuple{Matrix{V1},Vector{LinearAlgebra.BlasInt}},Tuple{Nothing,Nothing}}) where {V1<:Number,V2<:ForwardDiff.Dual}
+    f!(F,X,K) = begin
+        KX = mul!(F,K,X)
+        @. F = X * KX + X - 1         
+        F
     end# (1 + ∑_{jb} K⁽ⁱᵃʲᵇ⁾X⁽ⁱᵃʲᵇ⁾ )⁻¹ = Xⁱᵃ for all iₐ, but rearranged.
     # f wrt X has polynomial form, which is easier (and more efficient) to differentiate compared to 1 ./ X
-    return __gradients_for_root_finders(Xsol,(K,N),(K_primal,N),f) # implicit AD
+    negJ = _compute_negJ_X_and_factor(_get_Jbuff_and_piv(Jbuff_and_piv, K_primal)...,K_primal,Xsol_primal)
+    IFTObj = IFTDuals.IFTObject(IFTDuals.check_if_mixed_tag(V2),IFTDuals.IFTStruct(Xsol,similar(Xsol)), f!, negJ, IFTDuals.construct_BK_buff(Val(false),V2,negJ), Val(false)) # construct the IFTObject manually since we have efficient way to compute the jacobian.
+    return IFTDuals.ift(IFTObj,K;args_needs_promotion=false) # implicit AD
+end
+
+_get_Jbuff_and_piv(::Tuple{Nothing,Nothing}, K::AbstractMatrix{V}) where V<:Number = (similar(K), Vector{LinearAlgebra.BlasInt}(undef,size(K,1)))
+_get_Jbuff_and_piv(Jbuff_and_piv::Tuple{Matrix{V},Vector{LinearAlgebra.BlasInt}},::AbstractMatrix{V}) where V<:Number = Jbuff_and_piv
+function _compute_negJ_X_and_factor(J::Matrix{V},piv::Vector{LinearAlgebra.BlasInt},K::AbstractMatrix{V},X::AbstractVector{V}) where V<:Number
+    # jacobian of f! is Diagonal(X) * K + Diagonal(X*K) + I, computed below and negated
+    # neg jacobian is Diagonal(-X) * K + Diagonal((-X)*K) - I, so we negate X first instead of negating afterwards. 
+    @. X = -X # computes negative jacobian
+    mul!(J,Diagonal(X),K)
+    @inbounds for i in eachindex(X)
+        J[i,i] += dot(view(K,i,:),X) - 1
+    end 
+    negJ = Solvers.unsafe_LU!(J,piv)
+    return negJ
 end
 
 #=
@@ -1168,7 +1174,7 @@ function recombine_assoc!(model,σ)
     return model
 end
 
-function assoc_matrix_solve_pure(K,idx,options)
+function assoc_matrix_solve_pure(K::AbstractMatrix{T},idx,options) where T
     n = LinearAlgebra.checksquare(K) #size
     #initialization procedure:
     j = length(idx) - 1

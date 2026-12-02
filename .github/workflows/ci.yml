@@ -63,6 +63,13 @@ jobs:
       - name: Cache Julia artifacts
         uses: julia-actions/cache@v3
 
+      - name: Develop IFTDuals from master
+        run: |
+          julia --project -e '
+            using Pkg
+            Pkg.add(;url="https://github.com/Garren-H/IFTDuals.jl", rev="master")
+          '
+
       - name: Build package (instantiate & precompile)
         uses: julia-actions/julia-buildpkg@latest
 
