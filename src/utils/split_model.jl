@@ -513,6 +513,8 @@ function split_pure_model(model)
     if is_splittable(model)
         splitter = default_splitter(model)
         return split_pure_model(model,splitter)
+    elseif isone(length(model))
+        return [model]
     else
         throw(ArgumentError("$model is not splittable, try passing an explicit splitter argument (`split_pure_model(value,splitter)`)"))
     end
@@ -529,3 +531,5 @@ __get_pure_model_vec(vec_of_models,splitter::AbstractVector{<:Integer}) = vec_of
 
 export split_model, split_model_binaries
 @public split_pure_model
+@public is_splittable
+@public each_split_model

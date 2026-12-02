@@ -89,3 +89,4 @@ end
 colnames(x) = Tables.columnnames(x)
 
 export ParamTable
+@public cleartemp!

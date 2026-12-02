@@ -805,3 +805,5 @@ function packed_zeros!(T,bsizes)
     offsets = Compressed4DMatrices.offsets_from_bsizes!(bsizes)
     return PackedVofV(offsets,values)
 end
+
+@public Compressed4DMatrix

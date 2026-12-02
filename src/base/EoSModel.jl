@@ -374,3 +374,4 @@ end
 
 export EoSModel, eos, has_groups, has_sites, Rgas, eos_res
 @public a_res, component_list, is_idealmodel, component_charges
+@public idealmodel, cite, doi

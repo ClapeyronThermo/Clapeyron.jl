@@ -881,3 +881,4 @@ function dpdT_saturation(model1::EoSModel,model2::EoSModel,v1,v2,T,w1,w2)
 end
 
 @public lb_volume,p_scale,T_scale,x0_volume_gas,x0_volume_liquid,x0_volume,x0_sat_pure
+@public x0_volume_solid,x0_psat,x0_saturation_temperature,x0_crit_pure

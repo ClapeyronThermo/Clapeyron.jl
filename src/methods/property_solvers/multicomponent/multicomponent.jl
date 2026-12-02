@@ -277,7 +277,7 @@ function near_candidate_fractions(n,k = 0.5*minimum(n))
 end
 
 function bubbledew_pressure_ad_v(result,tup,λtup,_bubble)
-    f(x,tups) = begin
+    f!(F,x,tups) = begin
         model,T,z = tups
         vl = x[1]
         vv = x[2]
@@ -290,14 +290,13 @@ function bubbledew_pressure_ad_v(result,tup,λtup,_bubble)
         lnfl,pl = lnf(model,vl,T,_x)
         lnfv,pv = lnf(model,vv,T,_y)
         
-        F1 = pl - pv
-        F2 = sum(w) - 1.0 # can exclude this restriction, but would then need additional logic to parse w (excluding one component)
-        F3 = lnfl - lnfv + log.(_x) - log.(_y)
-        res = vcat(F1,F2,F3) # can probably be efficient with preallocation and @view but requires the common Dual type between tups and x, otherwise __gradients_for_root_finders will have the incorrect Dual type
-        return res
+        F[1] = pl - pv
+        F[2] = sum(w) - 1.0 # can exclude this restriction, but would then need additional logic to parse w (excluding one component)
+        F[3:end] .= (lnfl - lnfv) .+ log.(_x) - log.(_y)
+        return F
     end
     λx = vcat(result[2],result[3],result[4])
-    ∂x = __gradients_for_root_finders(λx,tup,λtup,f)
+    ∂x = __gradients_for_root_finders(λx,tup,λtup,f!;inplace=Val(true))
     ∂vl,∂vv = ∂x[1],∂x[2]
     ∂model,∂T,∂z = tup
     ∂p = _bubble ? pressure(∂model,∂vl,∂T,∂z) : pressure(∂model,∂vv,∂T,∂z)
@@ -306,7 +305,7 @@ function bubbledew_pressure_ad_v(result,tup,λtup,_bubble)
 end
 
 function bubbledew_temperature_ad_v(result,tup,λtup,_bubble)
-    f(x,tups) = begin
+    f!(F,x,tups) = begin
         model,p,z = tups
         T = x[1]
         vl = x[2]
@@ -319,14 +318,14 @@ function bubbledew_temperature_ad_v(result,tup,λtup,_bubble)
         end
         lnfl,pl = lnf(model,vl,T,_x)
         lnfv,pv = lnf(model,vv,T,_y)
-        F1 = pl - p
-        F2 = pv - p
-        F3 = sum(w) - 1.0 # can exclude this restriction, but would then need additional logic to parse w (excluding one component)
-        F4 = lnfl - lnfv + log.(_x) - log.(_y)
-        vcat(F1,F2,F3,F4) # can probably be efficient with preallocation and @view but requires the common Dual type between tups and x, otherwise __gradients_for_root_finders will have the incorrect Dual type
+        F[1] = pl - p
+        F[2] = pv - p
+        F[3] = sum(w) - 1.0 # can exclude this restriction, but would then need additional logic to parse w (excluding one component)
+        F[4:end] .= (lnfl - lnfv) .+ log.(_x) - log.(_y)
+        F
     end
     λx = vcat(result[1],result[2],result[3],result[4])
-    ∂x = __gradients_for_root_finders(λx,tup,λtup,f)
+    ∂x = __gradients_for_root_finders(λx,tup,λtup,f!;inplace=Val(true))
     ∂T,∂vl,∂vv = ∂x[1:3]
     ∂w = ∂x[4:end]
     return ∂T,∂vl,∂vv,∂w
@@ -376,6 +375,8 @@ include("krichevskii_parameter.jl")
 include("solids/sle_solubility.jl")
 include("solids/slle_solubility.jl")
 include("solids/eutectic_point.jl")
+include("convex_envelope.jl")
+include("tp_flash/CEMtp_flash.jl")
 
 export bubble_pressure,    dew_pressure,    LLE_pressure,    azeotrope_pressure, VLLE_pressure
 export bubble_temperature, dew_temperature, LLE_temperature, azeotrope_temperature, VLLE_temperature

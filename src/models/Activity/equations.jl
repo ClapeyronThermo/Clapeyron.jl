@@ -588,3 +588,4 @@ function gE_rt_FH(z,qp)
 end
 
 export LLE
+@public excess_gibbs_free_energy, lnγ_impl!

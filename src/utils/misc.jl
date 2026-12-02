@@ -192,6 +192,8 @@ end
 
 @inline ineutral_iterator(Z) = Iterators.filter(iszero ∘ Base.Fix1(Base.getindex,Z), 1:length(Z))
 
+@public doi2bib
+
 #=
 @inline comps_iterator(model::EoSModel) = comps_iterator(length(model))
 @inline iions_iterator(model::EoSModel) = iions_iterator(component_charges(model))

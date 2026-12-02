@@ -56,8 +56,8 @@ function saturation_temperature_corr_ad(λT,tup,tup_primal)
         model,p = tups
         return first(saturation_pressure_impl(model,T,SaturationCorrelation())) - p
     end
-    ∂T,∂vl,∂vv = __gradients_for_root_finders(λT,tup,tup_primal,f)
-    return ∂T,∂vl,∂vv
+    ∂T = __gradients_for_root_finders(λT,tup,tup_primal,f)
+    return ∂T
 end
 
 function saturation_temperature_ad(__model::SaturationModel,result,tup,tup_primal)
@@ -82,3 +82,5 @@ include("LeeKeslerSat/LeeKeslerSat.jl")
 include("DIPPR101Sat/DIPPR101Sat.jl")
 include("AntoineSat/AntoineEqSat.jl")
 include("PolExpSat/PolExpSat.jl")
+
+@public SaturationModel, SaturationCorrelation

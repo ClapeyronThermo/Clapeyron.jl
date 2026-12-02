@@ -435,3 +435,4 @@ include("ISElectrolyte.jl")
 include("stability.jl")
 
 export molality_to_composition
+@public auto_binary_salts

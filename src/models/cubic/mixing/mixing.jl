@@ -74,3 +74,5 @@ include("LCVM.jl")
 include("WS.jl")
 include("modWS.jl")
 include("gEr.jl")
+
+@public mixing_rule

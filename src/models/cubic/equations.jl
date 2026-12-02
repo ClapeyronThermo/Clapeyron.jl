@@ -1024,3 +1024,5 @@ function CubicModel(cubicmodel::Type{T},params,components;
 end
 
 export CubicModel
+@public ab_premixing
+@public cubic_ab
