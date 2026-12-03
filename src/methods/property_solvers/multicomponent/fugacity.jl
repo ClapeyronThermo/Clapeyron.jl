@@ -268,6 +268,7 @@ function _fug_OF_ss(modelx::EoSModel,modely::EoSModel,p,T,x,y,vol0,_view,data::F
     _bubble_or_lle = FugEnum.is_bubble(method) || is_lle(method)
     _pressure = FugEnum.is_pressure(method)
     tol_stability = abs2(cbrt(tol_xy))
+    phasex,phasey = FugEnum.phases(method)
 
     lnK,K,w,w_old,w_calc,w_restart,_,Hϕx,Hϕy,u = cache
 
@@ -306,8 +307,8 @@ function _fug_OF_ss(modelx::EoSModel,modely::EoSModel,p,T,x,y,vol0,_view,data::F
         for i in 1:itmax_ss
             error < tol_xy && break
             ss_count +=1
-            lnϕx, volx = modified_lnϕ(modelx, p, T, _x, Hϕx, phase=:liquid, vol0=volx)
-            lnϕy, voly = modified_lnϕ(modely, p, T, _y, Hϕy, phase=:vapour, vol0=voly)
+            lnϕx, volx = modified_lnϕ(modelx, p, T, _x, Hϕx, phase = phasex, vol0=volx)
+            lnϕy, voly = modified_lnϕ(modely, p, T, _y, Hϕy, phase = phasey, vol0=voly)
             if isnan(volx) || isnan(voly)
                 break
             end
@@ -367,8 +368,8 @@ function _fug_OF_ss(modelx::EoSModel,modely::EoSModel,p,T,x,y,vol0,_view,data::F
         OF = sum(w_calc) - 1.0
 
         if _pressure && second_order
-            ∂lnϕ∂Px, volx = ∂lnϕ∂P(modelx, p, T, _x, Hϕx, phase=:liquid, vol0=volx)
-            ∂lnϕ∂Py, voly = ∂lnϕ∂P(modely, p, T, _y, Hϕy, phase=:vapour, vol0=voly)
+            ∂lnϕ∂Px, volx = ∂lnϕ∂P(modelx, p, T, _x, Hϕx, phase=phasex, vol0=volx)
+            ∂lnϕ∂Py, voly = ∂lnϕ∂P(modely, p, T, _y, Hϕy, phase=phasey, vol0=voly)
             if _bubble_or_lle
                 _∂lnϕ∂Px = view(∂lnϕ∂Px, _view)
                 ∂OF = @sum(w[i]*(_∂lnϕ∂Px[i] - ∂lnϕ∂Py[i]))
@@ -377,8 +378,8 @@ function _fug_OF_ss(modelx::EoSModel,modely::EoSModel,p,T,x,y,vol0,_view,data::F
                 ∂OF = @sum(w[i]*(∂lnϕ∂Px[i] - _∂lnϕ∂Py[i]))
             end
         elseif !_pressure && second_order
-            ∂lnϕ∂Tx, volx = ∂lnϕ∂T(modelx, p, T, _x, Hϕx, phase=:liquid, vol0=volx)
-            ∂lnϕ∂Ty, voly = ∂lnϕ∂T(modely, p, T, _y, Hϕy, phase=:vapour, vol0=voly)
+            ∂lnϕ∂Tx, volx = ∂lnϕ∂T(modelx, p, T, _x, Hϕx, phase=phasex, vol0=volx)
+            ∂lnϕ∂Ty, voly = ∂lnϕ∂T(modely, p, T, _y, Hϕy, phase=phasey, vol0=voly)
             if _bubble_or_lle
                 _∂lnϕ∂Tx = view(∂lnϕ∂Tx,_view)
                 ∂OF = @sum(w_calc[i]*(_∂lnϕ∂Tx[i] - ∂lnϕ∂Ty[i]))
@@ -842,7 +843,7 @@ function _bubbledew_bounded_step!(x, dx, prop, model, z, in_equilibria, rhovec_w
         if ρtw > θ*ρmax_w
             c = (θ*ρmax_w)/ρtw
             k = 0
-            @inbounds for i in eachindex(rhovec)
+            @inbounds for i in eachindex(rhovec_w)
                 if in_equilibria[i]
                     k += 1
                     dx[k] = c*(x[k] + dx[k]) - x[k]
@@ -941,12 +942,14 @@ function bubbledew_rhovec(model,prop,z,rhoz0,rhovecw,prop_obj0,cache,in_equilibr
         x_old .= x
         #xcopy = copy(x)
         if Fnorm > Fnorm_old
+            #TODO: one interesting strategy that one could try would be that, if the Fnorm is increasing
+            # try instead to minimize the TPD until we have a negative one.
             α,Fnorm,success = Solvers.backtracking_linesearch!(__F!,F,x_old,dx,Fnorm_old,x)
             if !success
                 if 0.0 <= α <= 1.0
                     x .= x_old .+ α .* 0.25 .* dx
                 else
-                    x .= x_old .* 0.5 .* dx
+                    x .= 0.75 .* x_old .+ 0.25 .* x
                 end
             end
             #dd = norm(xcopy - x)
@@ -970,8 +973,17 @@ function bubbledew_rhovec(model,prop,z,rhoz0,rhovecw,prop_obj0,cache,in_equilibr
         end
     end
 
+
+    verbose && @info "___________________________________________________________________________________"
+
+
     #a negative pressure in any phase is not a valid solution
-    !IS_TEMP && (converged &= pz > 0 && pw > 0)
+    positive_pressures = pz > 0 && pw > 0
+    converged = converged && positive_pressures
+
+    if !positive_pressures
+        verbose && @info "procedure failed to converge to a positive pressure."
+    end
 
     if !converged
         nan = TT(NaN)

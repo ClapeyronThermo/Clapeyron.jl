@@ -15,24 +15,39 @@ end
 function backtracking_linesearch!(Θ::THETA,F,X,d,Θ0,Xnew,α = 1.0;tol = 1e-10, decay = 0.5, ignore = nothing) where THETA
     done = false
     Θx = Θ0
-    while !done
+    Θold = Θx
+    decreasing = false
+    it = 0
+    α0 = α
+    function set_Xnew!(a)
         if ignore === nothing
-            Xnew .= X .+ α .* d
+            @. Xnew = X + a * d
         else
             for i in eachindex(X)
-                if !ignore[i]
-                    Xnew[i] = X[i] + α * d[i]
-                end
+                Xnew[i] = ignore[i] ? X[i] : X[i] + a * d[i]
             end
         end
+        return nothing
+    end
+
+    while !done
+        it += 1
+        set_Xnew!(α)
+        Θold = Θx
         Θx = Θ(F,Xnew)
+        
+        decreasing = decreasing || Θx < Θold
         if Θx <= Θ0
             done = true
         elseif abs(Θx - Θ0) < tol
             done = true
+        elseif !decreasing && it > 5
+            set_Xnew!(α0)
+            Θx = Θ(F,Xnew)
+            return α0,Θx,false
         else
             if α < tol || !isfinite(Θx)
-                return one(α),Θx,false
+                return α0,Θx,false
             end
             α *= decay
         end
