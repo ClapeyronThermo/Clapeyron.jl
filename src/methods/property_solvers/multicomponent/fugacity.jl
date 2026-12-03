@@ -655,3 +655,349 @@ function _fug_OF_neq(modelx,modely,prop,z,_view,data,cache)
     obj = NLSolvers.VectorObjective(f!,j!,fj!,nothing)
     return NEqProblem(obj, inplace = true)
 end
+
+#Residuals of the rhovec bubble/dew system. unknowns: x = [ρw (equilibrium components); ρz; τ = p/(R*T) if IS_TEMP]
+#  F[1:nx]  : isofugacity, ln(f_z/f_w)
+#  F[nx+1]  : tangent plane distance of w against z, D/s, D = (p̃z - p̃w) - Σ ρw_k F_k  (D = p̃z - p̃w at a solution)
+#  F[nx+2]  : (p̃z - τ)/(ρz*Σz), only if IS_TEMP
+#s = ρz*Σz + Σρw is a smooth surrogate of the largest phase density. J is the exact Jacobian of the scaled residuals.
+function rhovec_bubbledew_obj!(F, J, x, prop, model, z, in_equilibria, cache, calc_type::Val{IS_TEMP}) where IS_TEMP
+    if (F === nothing && J === nothing)
+        TT = eltype(cache.aux)
+        return TT(NaN),TT(NaN)
+    end
+    if J !== nothing && F === nothing
+        throw(ArgumentError("the TPD row needs the isofugacity residuals: pass F when J is requested"))
+    end
+
+    nc = length(model)
+    nx = count(in_equilibria)
+    ip = nx + 1
+    rhoz = x[ip]
+    R = Rgas(model)
+    #x[ip+1] = τ = p/(R*T), with prop = p
+    τ = IS_TEMP ? x[ip + 1] : zero(rhoz)
+    T = IS_TEMP ? prop/(R*τ) : prop
+    dTdτ = IS_TEMP ? -T/τ : zero(T)
+    if IS_TEMP && J !== nothing && length(cache.aux) < nc + 1
+        throw(ArgumentError("a ∂lnϕ_cache with Val{true} is needed to differentiate with respect to T"))
+    end
+
+    hess_fn = IS_TEMP ? __μprT_hess : __μpr_hess
+    J === nothing || fill!(J, zero(eltype(J)))
+    ρ = @view cache.aux[1:nc]
+
+    #reference phase: ρ = rhoz*z
+    @. ρ = rhoz*z
+    if J === nothing
+        μz, pz_res = __μpr(model, T, ρ, cache)
+    else
+        μz, pz_res, Hz, dpdTz = hess_fn(model, T, ρ, cache)
+    end
+    ptot_z = sum(ρ) + pz_res
+
+    k = 0
+    az = zero(ptot_z)
+    for i in 1:nc
+        if J !== nothing
+            hz = zero(az)
+            for m in 1:nc
+                hz += Hz[i, m]*z[m]
+            end
+            az += z[i]*(1 + rhoz*hz)
+        end
+        in_equilibria[i] || continue
+        k += 1
+        F[k] = log(ρ[i]) + μz[i]
+        if J !== nothing
+            J[k, ip] = 1/rhoz + hz
+            IS_TEMP && (J[k, ip + 1] = Hz[i, nc + 1]*dTdτ)
+        end
+    end
+    if J !== nothing
+        J[ip, ip] = az
+        if IS_TEMP
+            J[ip, ip + 1] = dpdTz*dTdτ
+            J[ip + 1, ip] = az
+            J[ip + 1, ip + 1] = dpdTz*dTdτ - 1
+        end
+    end
+
+    #incipient phase: decompress x into ρ
+    k = 0
+    ρt_w = zero(eltype(ρ))
+    for i in 1:nc
+        if in_equilibria[i]
+            k += 1
+            ρ[i] = x[k]
+            ρt_w += x[k]
+        else
+            ρ[i] = zero(eltype(ρ))
+        end
+    end
+    if J === nothing
+        μw, pw_res = __μpr(model, T, ρ, cache)
+    else
+        μw, pw_res, Hw, dpdTw = hess_fn(model, T, ρ, cache)
+    end
+    ptot_w = ρt_w + pw_res
+
+    k = 0
+    for i in 1:nc
+        in_equilibria[i] || continue
+        k += 1
+        F[k] -= log(ρ[i]) + μw[i]
+        if J !== nothing
+            l = 0
+            for j in 1:nc
+                in_equilibria[j] || continue
+                l += 1
+                J[k, l] = -Hw[i, j]
+            end
+            J[k, k] -= 1/ρ[i]
+            IS_TEMP && (J[k, ip + 1] -= Hw[i, nc + 1]*dTdτ)
+        end
+    end
+    IS_TEMP && J !== nothing && (J[ip, ip + 1] -= dpdTw*dTdτ)
+
+    #tangent plane distance of the incipient phase against the reference phase (mol/m³):
+    #D = (p̃z - p̃w) - Σ ρw_k F_k.  D = p̃z - p̃w at a solution (F = 0)
+    D = ptot_z - ptot_w
+    for k in 1:nx
+        D -= x[k]*F[k]
+    end
+
+    s = max(rhoz, ρt_w)
+    invs = 1/s
+    Δp_τ = IS_TEMP ? (ptot_z - τ) : zero(D)
+    F[ip] = D*invs
+    IS_TEMP && (F[ip + 1] = Δp_τ/rhoz)
+
+    if J !== nothing
+        #∇D = ∇(p̃z - p̃w) - Σ ρw_k ∇F_k - F_k e_k; by Gibbs-Duhem, ∂D/∂ρw_k = -F_k
+        #Scale row ip by 1/s without differentiating s
+        for col in ip:(ip + IS_TEMP)
+            acc = J[ip, col]
+            for k in 1:nx
+                acc -= x[k]*J[k, col]
+            end
+            J[ip, col] = acc*invs
+        end
+        for k in 1:nx
+            J[ip, k] = -F[k]*invs
+        end
+
+        if IS_TEMP
+            invρz = 1/rhoz
+            for col in axes(J, 2)
+                J[ip + 1, col] *= invρz
+            end
+            J[ip + 1, ip] -= Δp_τ*invρz^2
+        end
+    end
+    return ptot_z, ptot_w
+end
+#the Newton step dx to x, respecting the bounds. dx is overwritten with the step actually applied.
+#the phase ordering of x (g = σ*(ρz*Σz - Σρw), g = 0 is the trivial solution) is also kept: g is linear in x,
+#so one scalar α keeps it above a fraction of its current value.
+#returns true if the step was truncated by any bound.
+#applies the Newton step dx to x, respecting the bounds. dx is overwritten with the step actually applied.
+#returns true if the step was truncated by any bound.
+function _bubbledew_bounded_step!(x, dx, prop, model, z, in_equilibria, rhovec_w, ub_z, calc_type::Val{IS_TEMP}) where IS_TEMP
+    nx = count(in_equilibria)
+    ip = nx + 1
+    TT = eltype(x)
+    clipped = false
+    θ = TT(0.999)
+    # (1) positivity: one scalar α preserves the Newton direction
+    if any(i -> x[i] + dx[i] <= 0, eachindex(x))
+        a = Solvers.positive_linesearch(x, dx)
+        dx .*= a
+        clipped = true
+    end
+
+    T = IS_TEMP ? prop/(Rgas(model)*(x[ip+1] + dx[ip+1])) : TT(prop)
+
+    # (2) reference-phase density upper bound
+    ub = IS_TEMP ? 1/lb_volume(model, T, z) : ub_z
+    if x[ip] + dx[ip] > θ*ub
+        dx[ip] = θ*ub - x[ip]
+        clipped = true
+    end
+
+    # (3) incipient-phase total density upper bound
+    k = 0
+    ρtw = zero(TT)
+    @inbounds for i in eachindex(rhovec_w)
+        if in_equilibria[i]
+            k += 1
+            rhovec_w[i] = x[k] + dx[k]
+            ρtw += x[k] + dx[k]
+        else
+            rhovec_w[i] = zero(TT)
+        end
+    end
+    if ρtw > 0
+        ρmax_w = ρtw / lb_volume(model, T, rhovec_w)
+        if ρtw > θ*ρmax_w
+            c = (θ*ρmax_w)/ρtw
+            k = 0
+            @inbounds for i in eachindex(rhovec)
+                if in_equilibria[i]
+                    k += 1
+                    dx[k] = c*(x[k] + dx[k]) - x[k]
+                end
+            end
+            clipped = true
+        end
+    end
+    return clipped
+end
+
+function bubbledew_rhovec(model,prop,z,rhoz0,rhovecw,prop_obj0,cache,in_equilibria,method,calc_type::Val{IS_TEMP}) where IS_TEMP
+    atol, rtol, max_iters = method.atol, method.rtol, method.max_iters
+    verbose = get_verbosity(method)
+    nc = length(model)
+    TT = eltype(cache.aux)
+    nc_actual = count(in_equilibria)
+    nx = nc_actual + 1 + IS_TEMP
+    F = similar(rhovecw,TT,nx)
+    J = similar(rhovecw,TT,(nx,nx))
+    x = similar(F)
+    dx = similar(F)
+    x_old = similar(F)
+    xnc = @view x[1:nc_actual]
+    xnc .= @view rhovecw[in_equilibria]
+    x[nc_actual + 1] = rhoz0
+    IS_TEMP && (x[nc_actual + 2] = prop/(Rgas(model)*prop_obj0))   #τ0 = p/(R*T0)
+    piv = Vector{Int}(undef,nx)
+
+    ub_z = IS_TEMP ? zero(TT) : 1/lb_volume(model,prop,z)
+    tol_dx = sqrt(TT(atol))     #largest relative step accepted as the last (unchecked) refinement
+    clipped = false
+
+    pz,pw = zero(TT),zero(TT)
+    converged = false
+    Fnorm_old,Fnorm = TT(Inf),TT(Inf)
+
+    function __F!(_F,_x)
+        rhovec_bubbledew_obj!(_F,nothing,_x,prop,model,z,in_equilibria,cache,calc_type)
+        return norm(_F,Inf)
+    end
+
+    if !IS_TEMP
+    verbose && @info "___________________________________________________________________________________
+      iters     Δp/RT            |F|∞             w"    
+    else
+    verbose && @info "___________________________________________________________________________________
+      iters     Δp/RT            T                |F|∞             w"   
+    end
+
+    for iter in 1:max_iters
+        pz,pw = rhovec_bubbledew_obj!(F,J,x,prop,model,z,in_equilibria,cache,calc_type)
+
+        Fnorm_old,Fnorm = Fnorm,norm(F,Inf)
+        isfinite(Fnorm) || break
+
+        small_F = Fnorm <= atol
+        small_dx = iter > 1 && !clipped && all(i -> abs(dx[i]) <= rtol*abs(x[i]), eachindex(x))
+        done = small_F || small_dx
+
+        rmul!(J, Diagonal(x))               #J̃ = J*diag(x)
+        Fac = Solvers.unsafe_LU!(J,piv)
+        ldiv!(Fac,F)                        #F ← J̃\F = -u
+        @. dx = -F*x                        #dx = x∘u
+
+        if done
+            #last step is not re-evaluated: take it only if it is a small refinement
+            #(also rejects NaN/Inf steps from a singular J), otherwise keep x as is
+            if all(i -> abs(dx[i]) <= tol_dx*abs(x[i]), eachindex(x))
+                _bubbledew_bounded_step!(x,dx,prop,model,z,in_equilibria,cache.scratch,ub_z,calc_type)
+            else
+                dx .= zero(TT)
+            end
+        else
+            #stop big jumps at the first iterations (also helps leaving the trivial basin)
+            clipped = false
+            if iter < 4
+                for i in eachindex(x)
+                    dxi = dx[i]
+                    xi = x[i]
+                    new_dxi = clamp(dxi,-0.1*xi,0.1*xi)
+                    if new_dxi != dxi
+                        dx[i] = new_dxi
+                        clipped = true
+                    end
+                end
+            end
+
+            clipped |= _bubbledew_bounded_step!(x,dx,prop,model,z,in_equilibria,cache.scratch,ub_z,calc_type)
+        end
+
+        if clipped
+            Fnorm = __F!(F,x)
+        end
+
+        x_old .= x
+        #xcopy = copy(x)
+        if Fnorm > Fnorm_old
+            α,Fnorm,success = Solvers.backtracking_linesearch!(__F!,F,x_old,dx,Fnorm_old,x)
+            if !success
+                if 0.0 <= α <= 1.0
+                    x .= x_old .+ α .* 0.25 .* dx
+                else
+                    x .= x_old .* 0.5 .* dx
+                end
+            end
+            #dd = norm(xcopy - x)
+            #@show dd
+        else
+            x .+= dx
+        end
+
+        if verbose
+            if !IS_TEMP
+                @info "$(__pad_val(iter,9)) $(__pad_val((pz - pw),16)) $(__pad_val(Fnorm,16)) $(repr(xnc ./ sum(xnc),context = :compact => true))"
+            else
+                T_i = prop/(Rgas(model)*x[nc_actual + 2])
+                @info "$(__pad_val(iter,9)) $(__pad_val((pz - pw),16)) $(__pad_val(T_i,16)) $(__pad_val(Fnorm,16)) $(repr(xnc ./ sum(xnc),context = :compact => true))"
+            end
+        end
+
+        if done
+            converged = true
+            break
+        end
+    end
+
+    #a negative pressure in any phase is not a valid solution
+    !IS_TEMP && (converged &= pz > 0 && pw > 0)
+
+    if !converged
+        nan = TT(NaN)
+        resize!(F,nc)
+        F .= nan
+        return nan,nan,nan,nan,F
+    end
+
+    rhoz = x[nc_actual + 1]
+    if IS_TEMP
+        T = prop/(Rgas(model)*x[nc_actual + 2])
+        p = TT(prop)
+    else
+        T = TT(prop)
+        p = sqrt(pz*pw)*Rgas(model)*T
+    end
+
+    vz = sum(z)/rhoz
+    rhow = sum(xnc)
+    vw = 1/rhow
+
+    resize!(F,nc)
+    F .= 0
+    Fnc = @view F[in_equilibria]
+    w = F
+    Fnc .= xnc
+    w ./= rhow
+    return p,T,vz,vw,w
+end

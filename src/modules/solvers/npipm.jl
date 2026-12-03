@@ -12,7 +12,7 @@ function positive_linesearch(v, δ, α0 = 1.0 ; τ = 1.0, decay = 0.5, tol = 1e-
     return α*decay
 end
 
-function backtracking_linesearch!(Θ,F,X,d,Θ0,Xnew,α = 1.0;tol = 1e-10, decay = 0.5, ignore = nothing)
+function backtracking_linesearch!(Θ::THETA,F,X,d,Θ0,Xnew,α = 1.0;tol = 1e-10, decay = 0.5, ignore = nothing) where THETA
     done = false
     Θx = Θ0
     while !done
@@ -32,7 +32,7 @@ function backtracking_linesearch!(Θ,F,X,d,Θ0,Xnew,α = 1.0;tol = 1e-10, decay 
             done = true
         else
             if α < tol || !isfinite(Θx)
-                return zero(α)/zero(α),Θx
+                return one(α),Θx,false
             end
             α *= decay
         end

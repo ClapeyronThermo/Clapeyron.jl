@@ -75,53 +75,15 @@ function ChemPotDewPressure(;vol0 = nothing,
     end
 end
 
-function dew_pressure_impl(model::EoSModel, T, y,method::ChemPotDewPressure)
-    is_non_condensable = !isnothing(method.noncondensables)
-    condensables = comps_in_equilibria(component_list(model),method.noncondensables)
-    model_x,_ = index_reduction(model,condensables)
-    p0,vl,vv,x0 = dew_pressure_init(model,T,y,method.vol0,method.p0,method.x0,condensables,method.verbose)
-    x0 = x0[condensables]
-
-    ηl0 = is_non_condensable ? η_from_v(model_x,vl,T,x0) : η_from_v(model,vl,T,x0)
-    ηv0 = η_from_v(model,vv,T,y)
-    idx_max = argmax(x0)
-
-    v0 = Vector{eltype(x0)}(undef, 2+length(x0)-1)
-    v0[1],v0[2] = ηl0,ηv0
-
-    lb = similar(v0)
-    ub = similar(v0)
-    lb .= -Inf
-    ub .= Inf
-    ub[3:end] .= 1.0
-    lb[3:end] .= 0.0
-
-    copy_without_pivot!(view(v0, 3:lastindex(v0)), x0, idx_max) #select component with highest fraction as pivot
-    f! = let model=model, model_x=model_x, T=T, y=y, condensables=condensables, idx_max=idx_max
-        (F,z) -> Obj_dew_pressure(model, model_x, F, T, z[1], z[2], @view(z[3:end]), y, condensables, idx_max)
-    end
-    sol, converged = _bubbledew_chempot_solve(f!, v0, lb, ub, method, Val(min(length(v0), 8)))
-
-    !converged && (sol .= NaN)
-    x_r = FractionVector(@view(sol[3:end]),idx_max)
-    v_l = v_from_η(model,model_x,sol[1],T,x_r)
-    v_v = v_from_η(model,sol[2],T,y)
-    P_sat = pressure(model,v_v,T,y)
-    x = index_expansion(x_r,condensables)
-    return (P_sat, v_l, v_v, x)
-end
-
-function Obj_dew_pressure(model::EoSModel,model_x, F, T, ηl, ηv, x, y, _view, xx_i)
-    xx = FractionVector(x,xx_i)
-    vl = v_from_η(model_x,ηl,T,xx)
-    vv = v_from_η(model,ηv,T,y)
-    v = (vv,vl)
-    w = (y,xx)
-    if all(_view)
-        return μp_equality2(model, nothing, F, Tspec(T), v, w, _view)
-    else
-        return μp_equality2(model, model_x, F, Tspec(T), v, w, _view)
-    end
+function dew_pressure_impl(model::EoSModel, T, y, method::ChemPotDewPressure)
+    in_equilibria = comps_in_equilibria(component_list(model),method.noncondensables)
+    verbose = get_verbosity(method)
+    p0,vw0,vz0,w0 = dew_pressure_init(model,T,y,method.vol0,method.p0,method.x0,in_equilibria,verbose)
+    rhovecw = w0 ./ vw0
+    is_temp = Val{false}()
+    cache = ∂lnϕ_cache(model,p0,T,y,is_temp)
+    p,_,vz_res,vw_res,w = bubbledew_rhovec(model,T,y,sum(y)/vz0,rhovecw,p0,cache,in_equilibria,method,is_temp)
+    return p,vw_res,vz_res,w
 end
 
 """
@@ -201,63 +163,15 @@ function ChemPotDewTemperature(;vol0 = nothing,
     end
 end
 
-function dew_temperature_impl(model::EoSModel,p,y,method::ChemPotDewTemperature)
-    # is_non_condensable = !isnothing(method.noncondensables)
-    condensables = comps_in_equilibria(component_list(model),method.noncondensables)
-    model_x,_ = index_reduction(model,condensables)
-    T0,vl,vv,x0 = dew_temperature_init(model,p,y,method.vol0,method.T0,method.x0,condensables,method.verbose)
-    x0 = x0[condensables]
-
-    # if is_non_condensable
-    #     ηl0 = η_from_v(model_x,vl,T0,x0)
-    # else
-    #     ηl0 = η_from_v(model,vl,T0,x0)
-    # end
-
-    ηl = η_from_v(model,model_x,vl,T0,x0)
-    ηv = η_from_v(model,vv,T0,y)
-    idx_max = argmax(x0)
-
-    v0 = Vector{eltype(x0)}(undef, 3+length(x0)-1)
-    v0[1],v0[2],v0[3] = T0,ηl,ηv
-
-    lb = similar(v0)
-    ub = similar(v0)
-    lb .= -Inf
-    ub .= Inf
-    ub[4:end] .= 1.0
-    lb[4:end] .= 0.0
-    lb[1] = 0.0
-    η_ub = log(Rgas(model)*10*T0/p)
-    ub[2:3] .= η_ub
-    ub[1] = 100*T0
-
-    copy_without_pivot!(view(v0, 4:lastindex(v0)), x0, idx_max) #select component with highest fraction as pivot
-    f! = let model=model, model_x=model_x, p=p, y=y, condensables=condensables, idx_max=idx_max
-        (F,z) -> Obj_dew_temperature(model, model_x, F, p, z[1], z[2], z[3], @view(z[4:end]), y, condensables, idx_max)
-    end
-    sol, converged = _bubbledew_chempot_solve(f!, v0, lb, ub, method, Val(min(length(v0), 8)))
-
-    !converged && (sol .= NaN)
-    T   = sol[1]
-    x_r = FractionVector(@view(sol[4:end]),idx_max)
-    v_l = v_from_η(model,model_x,sol[2],T,x_r)
-    v_v = v_from_η(model,sol[3],T,y)
-    x = index_expansion(x_r,condensables)
-    return T, v_l, v_v, x
-end
-
-function Obj_dew_temperature(model::EoSModel,model_x, F, p, T, ηl, ηv, x, y, _view,xx_i)
-    vv = v_from_η(model,ηv,T,y)
-    xx = FractionVector(x,xx_i)
-    w = (y,xx)
-    vl = v_from_η(model_x,ηl,T,xx)
-    v = (vv,vl)
-    if all(_view)
-        return μp_equality2(model, nothing, F, Pspec(p,T), v, w, _view)
-    else
-        return μp_equality2(model, model_x, F, Pspec(p,T), v, w, _view)
-    end
+function dew_temperature_impl(model::EoSModel, p, y, method::ChemPotDewTemperature)
+    in_equilibria = comps_in_equilibria(component_list(model),method.noncondensables)
+    verbose = get_verbosity(method)
+    T0,vw0,vz0,w0 = dew_temperature_init(model,p,y,method.vol0,method.T0,method.x0,in_equilibria,verbose)
+    rhovecw = w0 ./ vw0
+    is_temp = Val{true}()
+    cache = ∂lnϕ_cache(model,p,T0,y,is_temp)
+    _,T,vz_res,vw_res,w = bubbledew_rhovec(model,p,y,sum(y)/vz0,rhovecw,T0,cache,in_equilibria,method,is_temp)
+    return T,vw_res,vz_res,w
 end
 
 export ChemPotDewPressure, ChemPotDewTemperature

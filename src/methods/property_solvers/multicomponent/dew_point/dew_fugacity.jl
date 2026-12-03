@@ -33,6 +33,7 @@ struct FugDewPressure{T} <: DewPointMethod
     tol_p::Float64
     tol_of::Float64
     second_order::Bool
+    verbose::Bool
 end
 
 function Solvers.primalval(method::FugDewPressure{T}) where T
@@ -56,35 +57,36 @@ function FugDewPressure(;vol0 = nothing,
                                 tol_x = 1e-8,
                                 tol_p = 1e-8,
                                 tol_of = 1e-8,
-                                second_order = true)
+                                second_order = true,
+                                verbose = false,)
 
 
     if p0 == x0 == vol0 === nothing
-        return FugDewPressure{Nothing}(vol0,p0,x0,noncondensables,f_limit,atol,rtol,max_iters,itmax_newton,itmax_ss,tol_x,tol_p,tol_of,second_order)
+        return FugDewPressure{Nothing}(vol0,p0,x0,noncondensables,f_limit,atol,rtol,max_iters,itmax_newton,itmax_ss,tol_x,tol_p,tol_of,second_order,verbose)
     elseif (p0 == x0 === nothing) && !isnothing(vol0)
         vl,vv = promote(vol0[1],vol0[2])
-        return FugDewPressure{typeof(vl)}((vl,vv),p0,x0,noncondensables,f_limit,atol,rtol,max_iters,itmax_newton,itmax_ss,tol_x,tol_p,tol_of,second_order)
+        return FugDewPressure{typeof(vl)}((vl,vv),p0,x0,noncondensables,f_limit,atol,rtol,max_iters,itmax_newton,itmax_ss,tol_x,tol_p,tol_of,second_order,verbose)
     elseif (vol0 == x0 === nothing) && !isnothing(p0)
         p0 = float(p0)
-        return FugDewPressure{typeof(p0)}(vol0,p0,x0,noncondensables,f_limit,atol,rtol,max_iters,itmax_newton,itmax_ss,tol_x,tol_p,tol_of,second_order)
+        return FugDewPressure{typeof(p0)}(vol0,p0,x0,noncondensables,f_limit,atol,rtol,max_iters,itmax_newton,itmax_ss,tol_x,tol_p,tol_of,second_order,verbose)
     elseif (p0 == vol0 === nothing) && !isnothing(x0)
         T = eltype(x0)
-        return FugDewPressure{T}(vol0,p0,x0,noncondensables,f_limit,atol,rtol,max_iters,itmax_newton,itmax_ss,tol_x,tol_p,tol_of,second_order)
+        return FugDewPressure{T}(vol0,p0,x0,noncondensables,f_limit,atol,rtol,max_iters,itmax_newton,itmax_ss,tol_x,tol_p,tol_of,second_order,verbose)
     elseif !isnothing(vol0) && !isnothing(p0) && !isnothing(x0)
         vl,vv,p0,_ = promote(vol0[1],vol0[2],p0,first(x0))
         T = eltype(vl)
         x0 = convert(Vector{T},x0)
-        return FugDewPressure{T}((vl,vv),p0,x0,noncondensables,f_limit,atol,rtol,max_iters,itmax_newton,itmax_ss,tol_x,tol_p,tol_of,second_order)
+        return FugDewPressure{T}((vl,vv),p0,x0,noncondensables,f_limit,atol,rtol,max_iters,itmax_newton,itmax_ss,tol_x,tol_p,tol_of,second_order,verbose)
     elseif !isnothing(vol0) && !isnothing(x0)
         vl,vv,_ = promote(vol0[1],vol0[2],first(x0))
         T = eltype(vl)
         x0 = convert(Vector{T},x0)
-        return FugDewPressure{T}((vl,vv),p0,x0,noncondensables,f_limit,atol,rtol,max_iters,itmax_newton,itmax_ss,tol_x,tol_p,tol_of,second_order)
+        return FugDewPressure{T}((vl,vv),p0,x0,noncondensables,f_limit,atol,rtol,max_iters,itmax_newton,itmax_ss,tol_x,tol_p,tol_of,second_order,verbose)
     elseif  !isnothing(p0) && !isnothing(x0)
         p0,_ = promote(p0,first(x0))
         T = eltype(p0)
         x0 = convert(Vector{T},x0)
-        return FugDewPressure{T}(vol0,p0,x0,noncondensables,f_limit,atol,rtol,max_iters,itmax_newton,itmax_ss,tol_x,tol_p,tol_of,second_order)
+        return FugDewPressure{T}(vol0,p0,x0,noncondensables,f_limit,atol,rtol,max_iters,itmax_newton,itmax_ss,tol_x,tol_p,tol_of,second_order,verbose)
     else
         throw(error("invalid specification for dew pressure"))
     end
@@ -101,9 +103,10 @@ end
 
 function dew_pressure_impl(model::EoSModel, T, y ,method::FugDewPressure)
     noncondensables = method.noncondensables
+    verbose = get_verbosity(method)
     condensables = comps_in_equilibria(component_list(model),noncondensables)
     _vol0,_p0,_x0 = method.vol0,method.p0,method.x0
-    p0,volx,voly,x0 = dew_pressure_init(model,T,y,_vol0,_p0,_x0,condensables)
+    p0,volx,voly,x0 = dew_pressure_init(model,T,y,_vol0,_p0,_x0,condensables,verbose)
     vol0 = (volx,voly)
     model_x,_ = index_reduction(model,condensables)
     x0 = x0[condensables]
@@ -116,7 +119,7 @@ function dew_pressure_impl(model::EoSModel, T, y ,method::FugDewPressure)
                 method.tol_x,
                 method.tol_of,
                 method.second_order,
-                false)
+                verbose)
     
     cache = fug_bubbledew_cache(model_x,model,p0,T,x0,y,Val{false}())
 
@@ -203,6 +206,7 @@ struct FugDewTemperature{T} <: DewPointMethod
     tol_T::Float64
     tol_of::Float64
     second_order::Bool
+    verbose::Bool
 end
 
 function Solvers.primalval(method::FugDewTemperature{T}) where T
@@ -226,34 +230,35 @@ function FugDewTemperature(;vol0 = nothing,
     tol_x = 1e-8,
     tol_T = 1e-8,
     tol_of = 1e-8,
-    second_order = true)
+    second_order = true,
+    verbose = false,)
 
     if T0 == x0 == vol0 === nothing
-        return FugDewTemperature{Nothing}(vol0,T0,x0,noncondensables,f_limit,atol,rtol,max_iters,itmax_newton,itmax_ss,tol_x,tol_T,tol_of,second_order)
+        return FugDewTemperature{Nothing}(vol0,T0,x0,noncondensables,f_limit,atol,rtol,max_iters,itmax_newton,itmax_ss,tol_x,tol_T,tol_of,second_order,verbose)
     elseif (T0 == x0 === nothing) && !isnothing(vol0)
         vl,vv = promote(vol0[1],vol0[2])
-        return FugDewTemperature{typeof(vl)}((vl,vv),T0,x0,noncondensables,f_limit,atol,rtol,max_iters,itmax_newton,itmax_ss,tol_x,tol_T,tol_of,second_order)
+        return FugDewTemperature{typeof(vl)}((vl,vv),T0,x0,noncondensables,f_limit,atol,rtol,max_iters,itmax_newton,itmax_ss,tol_x,tol_T,tol_of,second_order,verbose)
     elseif (vol0 == x0 === nothing) && !isnothing(T0)
         T0 = float(T0)
-        return FugDewTemperature{typeof(T0)}(vol0,T0,x0,noncondensables,f_limit,atol,rtol,max_iters,itmax_newton,itmax_ss,tol_x,tol_T,tol_of,second_order)
+        return FugDewTemperature{typeof(T0)}(vol0,T0,x0,noncondensables,f_limit,atol,rtol,max_iters,itmax_newton,itmax_ss,tol_x,tol_T,tol_of,second_order,verbose)
     elseif (T0 == vol0 === nothing) && !isnothing(x0)
         T = eltype(x0)
-        return FugDewTemperature{T}(vol0,T0,x0,noncondensables,f_limit,atol,rtol,max_iters,itmax_newton,itmax_ss,tol_x,tol_T,tol_of,second_order)
+        return FugDewTemperature{T}(vol0,T0,x0,noncondensables,f_limit,atol,rtol,max_iters,itmax_newton,itmax_ss,tol_x,tol_T,tol_of,second_order,verbose)
     elseif !isnothing(vol0) && !isnothing(T0) && !isnothing(x0)
         vl,vv,T0,_ = promote(vol0[1],vol0[2],T0,first(x0))
         T = eltype(vl)
         x0 = convert(Vector{T},x0)
-        return FugDewTemperature{T}((vl,vv),T0,x0,noncondensables,f_limit,atol,rtol,max_iters,itmax_newton,itmax_ss,tol_x,tol_T,tol_of,second_order)
+        return FugDewTemperature{T}((vl,vv),T0,x0,noncondensables,f_limit,atol,rtol,max_iters,itmax_newton,itmax_ss,tol_x,tol_T,tol_of,second_order,verbose)
     elseif !isnothing(vol0) && !isnothing(x0)
         vl,vv,_ = promote(vol0[1],vol0[2],first(x0))
         T = eltype(vl)
         x0 = convert(Vector{T},x0)
-        return FugDewTemperature{T}((vl,vv),T0,x0,noncondensables,f_limit,atol,rtol,max_iters,itmax_newton,itmax_ss,tol_x,tol_T,tol_of,second_order)
+        return FugDewTemperature{T}((vl,vv),T0,x0,noncondensables,f_limit,atol,rtol,max_iters,itmax_newton,itmax_ss,tol_x,tol_T,tol_of,second_order,verbose)
     elseif  !isnothing(T0) && !isnothing(x0)
         T0,_ = promote(T0,first(x0))
         T = eltype(T0)
         x0 = convert(Vector{T},x0)
-        return FugDewTemperature{T}(vol0,T0,x0,noncondensables,f_limit,atol,rtol,max_iters,itmax_newton,itmax_ss,tol_x,tol_T,tol_of,second_order)
+        return FugDewTemperature{T}(vol0,T0,x0,noncondensables,f_limit,atol,rtol,max_iters,itmax_newton,itmax_ss,tol_x,tol_T,tol_of,second_order,verbose)
     else
         throw(error("invalid specification for bubble temperature"))
     end
@@ -270,9 +275,10 @@ end
 
 function dew_temperature_impl(model::EoSModel, p, y, method::FugDewTemperature)
     noncondensables = method.noncondensables
+    verbose = get_verbosity(method)
     condensables = comps_in_equilibria(component_list(model),noncondensables)
     _vol0,_T0,_x0 = method.vol0,method.T0,method.x0
-    T0,volx,voly,x0 = dew_temperature_init(model,p,y,_vol0,_T0,_x0,condensables)
+    T0,volx,voly,x0 = dew_temperature_init(model,p,y,_vol0,_T0,_x0,condensables,verbose)
     model_x,_ = index_reduction(model,condensables)
     vol0 = (volx,voly)
     x0 = x0[condensables]
@@ -285,7 +291,7 @@ function dew_temperature_impl(model::EoSModel, p, y, method::FugDewTemperature)
                 method.tol_x,
                 method.tol_of,
                 method.second_order,
-                false)
+                verbose)
     
     cache = fug_bubbledew_cache(model_x,model,p,T0,x0,y,Val{true}())
 

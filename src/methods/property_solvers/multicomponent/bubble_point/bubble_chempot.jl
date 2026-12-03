@@ -77,65 +77,16 @@ function ChemPotBubblePressure(;vol0 = nothing,
     end
 end
 
-function _bubbledew_chempot_solve(f!, v0::Vector{T}, lb::Vector{T}, ub::Vector{T}, method, ::Val{N}) where {T,N}
-    # Function barrier to specialize Chunk{N}, keeping Solvers.nlsolve type-stable and preventing the N-dependent result r from escaping into bubble_pressure_impl.
-    r = Solvers.nlsolve(f!, v0,
-        LineSearch(Newton2(v0), BoundedLineSearch(lb, ub)),
-        NLSolvers.NEqOptions(method),
-        ForwardDiff.Chunk{N}()
-    )
-    sol = Solvers.x_sol(r)::Vector{T}
-    converged = __check_convergence(r)::Bool
-
-    if method.verbose
-        r_str = repr("text/plain",r)
-        @info "$r_str"
-    end
-
-    return sol, converged
+function bubble_pressure_impl(model::EoSModel, T, x, method::ChemPotBubblePressure)
+    in_equilibria = comps_in_equilibria(component_list(model),method.nonvolatiles)
+    verbose = get_verbosity(method)
+    p0,vz0,vw0,w0 = bubble_pressure_init(model,T,x,method.vol0,method.p0,method.y0,in_equilibria,verbose)
+    rhovecw = w0 ./ vw0
+    is_temp = Val{false}()
+    cache = ∂lnϕ_cache(model,p0,T,x,is_temp)
+    p,_,vz_res,vw_res,w = bubbledew_rhovec(model,T,x,sum(x)/vz0,rhovecw,p0,cache,in_equilibria,method,is_temp)
+    return p,vz_res,vw_res,w
 end
-
-function bubble_pressure_impl(model::EoSModel, T, x,method::ChemPotBubblePressure)
-    volatiles = comps_in_equilibria(component_list(model),method.nonvolatiles)
-    _,vl,vv,y0 = bubble_pressure_init(model,T,x,method.vol0,method.p0,method.y0,volatiles,method.verbose)
-    is_non_volatile = !isnothing(method.nonvolatiles)
-    model_y,_ = index_reduction(model,volatiles)
-    y0 = y0[volatiles]
-
-    ηl = η_from_v(model, vl, T, x)
-    if is_non_volatile
-        ηv = η_from_v(model_y, vv, T, y0)
-    else
-        ηv = η_from_v(model, vv, T, y0)
-    end
-
-    # select component with highest fraction as pivot
-    idx_max = argmax(y0)
-    v0 = Vector{eltype(y0)}(undef, 2 + length(y0) - 1)
-    v0[1],v0[2] = ηl,ηv
-
-    lb = similar(v0)
-    ub = similar(v0)
-    lb .= -Inf
-    ub .= Inf
-    ub[3:end] .= 1.0
-    lb[3:end] .= 0.0
-
-    copy_without_pivot!(view(v0, 3:lastindex(v0)), y0, idx_max)
-    f! = let model = model, model_y = model_y, T=T, x=x, volatiles=volatiles, idx_max=idx_max
-        (F,z) -> Obj_bubble_pressure(model, model_y, F, T, z[1], z[2], x, @view(z[3:end]), volatiles, idx_max)
-    end
-    sol, converged = _bubbledew_chempot_solve(f!, v0, lb, ub, method, Val(min(length(v0), 8)))
-
-    !converged && (sol .= NaN)
-    v_l = v_from_η(model,sol[1],T,x)
-    y_r = FractionVector(@view(sol[3:end]),idx_max)
-    v_v = v_from_η(model,model_y,sol[2],T,y_r)
-    y_sol = index_expansion(y_r,volatiles)
-    P_sat = pressure(model,v_l,T,x)
-    return (P_sat, v_l, v_v, y_sol)
-end
-
 
 function Obj_bubble_pressure(model::EoSModel, model_y, F, T, ηl, ηv, x, y, _view,yy_i)
     v_l = v_from_η(model,ηl,T,x)
@@ -232,67 +183,15 @@ function ChemPotBubbleTemperature(;vol0 = nothing,
     end
 end
 
-function bubble_temperature_impl(model::EoSModel,p,x,method::ChemPotBubbleTemperature)
-    is_non_volatile = !isnothing(method.nonvolatiles)
-    volatiles = comps_in_equilibria(component_list(model),method.nonvolatiles)
-    model_y,_ = index_reduction(model,volatiles)
-    T0,vl,vv,y0 = bubble_temperature_init(model,p,x,method.vol0,method.T0,method.y0,volatiles,method.verbose)
-    y0 = y0[volatiles]
-
-    ηl = η_from_v(model, vl, T0, x)
-    if is_non_volatile
-        ηv = η_from_v(model_y, vv, T0, y0)
-    else
-        ηv = η_from_v(model, vv, T0, y0)
-    end
-
-    # select component with highest fraction as pivot
-    idx_max = argmax(y0)
-    v0 = Vector{eltype(y0)}(undef, 3 + length(y0) - 1)
-    v0[1],v0[2],v0[3] = T0,ηl,ηv
-    copy_without_pivot!(view(v0, 4:lastindex(v0)), y0, idx_max)
-
-    lb = similar(v0)
-    ub = similar(v0)
-    lb .= -Inf
-    ub .= Inf
-    ub[4:end] .= 1.0
-    lb[4:end] .= 0.0
-    lb[1] = 0.0
-    η_ub = log(Rgas(model)*10*T0/p)
-    ub[2:3] .= η_ub
-    ub[1] = 100*T0
-
-    f! = let model = model, model_y = model_y, p=p, x=x, volatiles=volatiles, idx_max=idx_max
-        (F,z) -> Obj_bubble_temperature(model, model_y, F, p, z[1], z[2], z[3], x, @view(z[4:end]), volatiles, idx_max)
-    end
-    sol, converged = _bubbledew_chempot_solve(f!, v0, lb, ub, method, Val(min(length(v0), 8)))
-
-    !converged && (sol .= NaN)
-    T = sol[1]
-    y_r = FractionVector(@view(sol[4:end]), idx_max)
-    v_l = v_from_η(model, sol[2], T, x)
-    v_v = v_from_η(model, model_y, sol[3], T, y_r)
-    y = index_expansion(y_r,volatiles)
-    return T, v_l, v_v, y
-end
-
-function Obj_bubble_temperature(model::EoSModel, model_y, F, p, T, ηl, ηv, x, y, _view, yy_i)
-    yy = FractionVector(y,yy_i)
-    vl = v_from_η(model, ηl, T, x)
-    vv = v_from_η(model_y, ηv, T, yy)
-    v = (vl,vv)
-    w = (x,yy)
-    if isnothing(_view) || all(_view)
-        return μp_equality2(model, nothing, F, Pspec(p,T), v, w, _view)
-    else
-        return μp_equality2(model, model_y, F, Pspec(p,T), v, w, _view)
-    end
-end
-
-#used by LLE_temperature
-function Obj_bubble_temperature(model::EoSModel, F, p, T, ηl, ηv, x, y)
-    return Obj_bubble_temperature(model,model, F, p, T, ηl, ηv, x, y,nothing,length(model))
+function bubble_temperature_impl(model::EoSModel, p, x, method::ChemPotBubbleTemperature)
+    in_equilibria = comps_in_equilibria(component_list(model),method.nonvolatiles)
+    verbose = get_verbosity(method)
+    T0,vz0,vw0,w0 = bubble_temperature_init(model,p,x,method.vol0,method.T0,method.y0,in_equilibria,verbose)
+    rhovecw = w0 ./ vw0
+    is_temp = Val{true}()
+    cache = ∂lnϕ_cache(model,p,T0,x,is_temp)
+    _,T,vz_res,vw_res,w = bubbledew_rhovec(model,p,x,sum(x)/vz0,rhovecw,T0,cache,in_equilibria,method,is_temp)
+    return T,vz_res,vw_res,w
 end
 
 export ChemPotBubblePressure, ChemPotBubbleTemperature
