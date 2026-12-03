@@ -865,6 +865,7 @@ function bubbledew_rhovec(model,prop,z,rhoz0,rhovecw,prop_obj0,cache,in_equilibr
     J = similar(rhovecw,TT,(nx,nx))
     x = similar(F)
     dx = similar(F)
+    x_old = similar(F)
     xnc = @view x[1:nc_actual]
     xnc .= @view rhovecw[in_equilibria]
     x[nc_actual + 1] = rhoz0
@@ -872,12 +873,17 @@ function bubbledew_rhovec(model,prop,z,rhoz0,rhovecw,prop_obj0,cache,in_equilibr
     piv = Vector{Int}(undef,nx)
 
     ub_z = IS_TEMP ? zero(TT) : 1/lb_volume(model,prop,z)
-    θ = TT(0.999)
     tol_dx = sqrt(TT(atol))     #largest relative step accepted as the last (unchecked) refinement
     clipped = false
 
     pz,pw = zero(TT),zero(TT)
     converged = false
+    Fnorm_old,Fnorm = TT(Inf),TT(Inf)
+
+    function __F!(_F,_x)
+        rhovec_bubbledew_obj!(_F,nothing,_x,prop,model,z,in_equilibria,cache,calc_type)
+        return norm(_F,Inf)
+    end
 
     if !IS_TEMP
     verbose && @info "___________________________________________________________________________________
@@ -890,7 +896,7 @@ function bubbledew_rhovec(model,prop,z,rhoz0,rhovecw,prop_obj0,cache,in_equilibr
     for iter in 1:max_iters
         pz,pw = rhovec_bubbledew_obj!(F,J,x,prop,model,z,in_equilibria,cache,calc_type)
 
-        Fnorm = norm(F,Inf)
+        Fnorm_old,Fnorm = Fnorm,norm(F,Inf)
         isfinite(Fnorm) || break
 
         small_F = Fnorm <= atol
@@ -924,9 +930,30 @@ function bubbledew_rhovec(model,prop,z,rhoz0,rhovecw,prop_obj0,cache,in_equilibr
                     end
                 end
             end
+
             clipped |= _bubbledew_bounded_step!(x,dx,prop,model,z,in_equilibria,cache.scratch,ub_z,calc_type)
         end
-        x .+= dx
+
+        if clipped
+            Fnorm = __F!(F,x)
+        end
+
+        x_old .= x
+        #xcopy = copy(x)
+        if Fnorm > Fnorm_old
+            α,Fnorm,success = Solvers.backtracking_linesearch!(__F!,F,x_old,dx,Fnorm_old,x)
+            if !success
+                if 0.0 <= α <= 1.0
+                    x .= x_old .+ α .* 0.25 .* dx
+                else
+                    x .= x_old .* 0.5 .* dx
+                end
+            end
+            #dd = norm(xcopy - x)
+            #@show dd
+        else
+            x .+= dx
+        end
 
         if verbose
             if !IS_TEMP
