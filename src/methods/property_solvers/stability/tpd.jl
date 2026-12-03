@@ -65,12 +65,14 @@ function tpd_obj!(G,H,model,p,T,α,di,phase,cache)
     second_order = !isnothing(H)
     W,dtpd,_,_,vcache,Hϕ = cache
     W .= α .* α .* 0.25
+    ∑W = sum(W)
     nc = length(di)
-    volw0 = vcache[]
+    volw0 = ∑W*vcache[]
     if !second_order
         lnϕw, volw = modified_lnϕ(model, p, T, W, Hϕ; phase=phase, vol0=volw0)
     else
         lnϕw, ∂lnϕ∂nw, volw = modified_∂lnϕ∂n(model, p, T, W, Hϕ; phase=phase, vol0=volw0)
+        dtpd .= log.(W) .+ lnϕw .- di
         #=
         from thermopack:
         We see that ln Wi + lnφ(W) − di will be zero at the solution of the tangent plane minimisation.
@@ -80,13 +82,14 @@ function tpd_obj!(G,H,model,p,T,α,di,phase,cache)
             sqrt_Wi = 0.5*α[i]
             for j in 1:nc
                 sqrt_Wj = 0.5*α[j]
-                δij = Int(i == j)
-                H[i,j] = δij + sqrt_Wi*sqrt_Wj*∂lnϕ∂nw[i,j]# + 0.5*αi*dtpd[i]
+                H[i,j] = sqrt_Wi*sqrt_Wj*∂lnϕ∂nw[i,j] + 0.5*dtpd[i]
             end
+            #H[i,i] += δij
+            H[i,i] += 1
         end
     end
-    vcache[] = volw
-    dtpd .= log.(W) .+ lnϕw .- di
+    vcache[] = volw/∑W
+    
     if !isnothing(G)
         G .= dtpd .*  α .* 0.5
     end
@@ -114,7 +117,7 @@ function tpd_obj(model, p, T, di, phase, cache = tpd_cache(model,p,T,di), break_
         return ∇²f
     end
     function fgh(∇f, ∇²f, α)
-        fx = fx = tpd_obj!(∇f,∇²f,model,p,T,α,di,phase,cache)
+        fx = tpd_obj!(∇f,∇²f,model,p,T,α,di,phase,cache)
         return fx, ∇f, ∇²f
     end
 
