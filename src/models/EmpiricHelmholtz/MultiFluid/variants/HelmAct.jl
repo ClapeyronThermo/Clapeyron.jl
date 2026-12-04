@@ -12,10 +12,11 @@
 
 ## input Parameters
 
-- CoolProp JSON pure fluid files
+  - CoolProp JSON pure fluid files
 
 ## Input Models
-- `activity`: activity model.
+
+  - `activity`: activity model.
 
 ## Description
 
@@ -33,9 +34,8 @@ b = 1/1.17ρref
 where `gᴱᵣ` is the residual part of the excess Gibbs energy obtained from an activity model.
 
 ## References
-1. Jäger, A., Breitkopf, C., & Richter, M. (2021). The representation of cross second virial coefficients by multifluid mixture models and other equations of state. Industrial & Engineering Chemistry Research, 60(25), 9286–9295. [doi:10.1021/acs.iecr.1c01186](https://doi.org/10.1021/acs.iecr.1c01186)
 
-
+ 1. Jäger, A., Breitkopf, C., & Richter, M. (2021). The representation of cross second virial coefficients by multifluid mixture models and other equations of state. Industrial & Engineering Chemistry Research, 60(25), 9286–9295. [doi:10.1021/acs.iecr.1c01186](https://doi.org/10.1021/acs.iecr.1c01186)
 """
 function HelmAct(components;
     pure_userlocations = String[],
@@ -48,8 +48,7 @@ function HelmAct(components;
     Rgas = R̄,
     reference_state = nothing,
     verbose = false)
-
-    init_activity = init_model(activity,components,activity_userlocations,verbose)
+    init_activity = init_model(activity, components, activity_userlocations, verbose)
     if has_groups(init_activity)
         components = init_activity.groups.components
     else
@@ -67,7 +66,7 @@ function HelmAct(components;
         verbose = verbose,
         idealmodel = idealmodel,
         ideal_userlocations = ideal_userlocations,
-        )
+    )
 end
 
 export HelmAct
