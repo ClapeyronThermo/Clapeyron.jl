@@ -82,7 +82,7 @@ function tpd_obj!(G,H,model,p,T,α,di,phase,cache)
             sqrt_Wi = 0.5*α[i]
             for j in 1:nc
                 sqrt_Wj = 0.5*α[j]
-                H[i,j] = sqrt_Wi*sqrt_Wj*∂lnϕ∂nw[i,j] + 0.5*dtpd[i]
+                H[i,j] = sqrt_Wi*sqrt_Wj*∂lnϕ∂nw[i,j] #+ 0.5*dtpd[i]
             end
             #H[i,i] += δij
             H[i,i] += 1
@@ -93,8 +93,16 @@ function tpd_obj!(G,H,model,p,T,α,di,phase,cache)
     if !isnothing(G)
         G .= dtpd .*  α .* 0.5
     end
+    
+    #fx = 1.0 + @sum(W[i]*(log(W[i]) + lnϕw[i] - di[i] - 1.0))
+    fx = one(eltype(dtpd))
+    for i in 1:nc
+        Wi = W[i]
+        if Wi > 0
+            fx += W[i]*(dtpd[i] - 1.0)
+        end
+    end
     dtpd .= lnϕw #for later
-    fx = 1.0 + @sum(W[i]*(log(W[i]) + lnϕw[i] - di[i] - 1.0))
     return fx
 end
 
@@ -226,11 +234,16 @@ function tpd_optimization(model,p,T,z,w0,di,cache = tpd_cache(model,p,T,z,K0),ph
     opt_options = OptimizationOptions(f_abstol = 1e-12,f_reltol = 1e-10,maxiter = 100)
     res = Solvers.optimize(prob, α0, LineSearch(Newton2(α0),Solvers.BoundedLineSearch(lb,ub)), opt_options)
     α = Solvers.x_sol(res)
+    tpd_obj!(nothing,nothing,model,p,T,α,dzz,phasew,cache)  # refresh lnϕ (x2) and vcache at x_sol
     w .= α .* α .* 0.25
     S = sum(w)
-    w ./= sum(w)
-    _,tpd,_ = __tpd_ss_update!(w,model,di,z,lnϕw_cache,phasew)
+    w ./= S
     vw = vcache[]/S
+
+    tpd = zero(eltype(w))
+    for i in eachindex(w)
+        w[i] > 0 && (tpd += w[i]*(log(w[i]) + lnϕw_cache[i] - dzz[i]))
+    end
     return w,tpd,vw
 end
 
