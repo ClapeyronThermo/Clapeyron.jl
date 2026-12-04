@@ -1,8 +1,8 @@
 align_assignment    = true
 align_conditional	= false
-align_matrix	    = true
+align_matrix	    = false
 align_pair_arrow	= true
-align_struct_field	= true
+align_struct_field	= false
 always_for_in	    = "nothing" 
 always_use_return   = false
 annotate_untyped_fields_with_any = false
@@ -34,5 +34,5 @@ v2_stable_multiline_strings = false
 variable_call_indent = []
 whitespace_in_kwargs = false
 whitespace_ops_in_indices = true
-whitespace_typedefs = false
+whitespace_typedefs = true
 yas_style_nesting = true
