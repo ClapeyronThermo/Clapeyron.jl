@@ -26,17 +26,26 @@ function fma_evalpoly(x::T1,pol::NTuple{N,T2}) where {T1,N,T2}
     return fx
 end
 
-function show_pairs(io,keys,vals=nothing,separator="",f_print = print;quote_string = true,pair_separator = '\n',prekey = ifelse(pair_separator === '\n'," ",""))
+function show_pairs(io,keys,vals=nothing,separator="",f_print = print;quote_string = true,pair_separator = '\n',prekey = ifelse(pair_separator === '\n'," ",""),max_pairs = nothing)
     if isempty(keys)
         return nothing
     end
     if vals === nothing #useful for printing only keys
         vals = Iterators.repeated("")
     end
-    i = 0
-    for (k,v) in zip(keys,vals)
-        i += 1
-        if i > 1
+    n = max_pairs === nothing ? 0 : length(keys)
+    truncate = max_pairs !== nothing && n > max_pairs
+    head = truncate ? div(max_pairs,2) : 0
+    tail = truncate ? max_pairs - head : 0
+    printed = 0
+    for (i,(k,v)) in enumerate(zip(keys,vals))
+        if truncate && i == head + 1
+            printed > 0 && print(io,pair_separator)
+            print(io,prekey,'⋮')
+            printed += 1
+        end
+        truncate && head < i <= n - tail && continue
+        if printed > 0
             print(io,pair_separator)
         end
         if quote_string
@@ -46,6 +55,7 @@ function show_pairs(io,keys,vals=nothing,separator="",f_print = print;quote_stri
             print(io,prekey,k,separator)
         end
         f_print(io,v)
+        printed += 1
     end
 end
 
