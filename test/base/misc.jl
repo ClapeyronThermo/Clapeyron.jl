@@ -165,6 +165,45 @@
         @test repr("text/plain",noparam1) == "NoTranslation()"
         @test repr(simple1) == "PRAlpha(\"propane\")"
         @test repr("text/plain",simple1) == "PRAlpha with 1 component:\n \"propane\"\nContains parameters: acentricfactor"
+
+        small_limited_io = IOBuffer()
+        show(IOContext(small_limited_io,:limit => true),MIME"text/plain"(),model2)
+        @test String(take!(small_limited_io)) == repr("text/plain",model2)
+
+        components12 = ["c$i" for i in 1:12]
+        large_pr = PR(components12;userlocations = (Tc = fill(300.0,12),Pc = fill(5e6,12),Mw = fill(16.0,12),acentricfactor = fill(0.1,12)))
+        limited_io = IOBuffer()
+        show(IOContext(limited_io,:limit => true),MIME"text/plain"(),large_pr)
+        limited_lines = split(String(take!(limited_io)),'\n')
+        @test " \"c1\"" in limited_lines
+        @test " \"c5\"" in limited_lines
+        @test " ⋮" in limited_lines
+        @test " \"c8\"" in limited_lines
+        @test " \"c12\"" in limited_lines
+        @test !(" \"c6\"" in limited_lines)
+        @test !(" \"c7\"" in limited_lines)
+
+        unlimited_io = IOBuffer()
+        show(unlimited_io,MIME"text/plain"(),large_pr)
+        unlimited_text = String(take!(unlimited_io))
+        @test occursin(" \"c6\"\n",unlimited_text)
+        @test !occursin('⋮',unlimited_text)
+        compact_text = repr(large_pr)
+        @test occursin("\"c6\"",compact_text)
+        @test occursin("\"c12\"",compact_text)
+        @test !occursin('⋮',compact_text)
+
+        large_gc = SAFTgammaMie([("c$i",["CH3" => 1]) for i in 1:12])
+        limited_gc_io = IOBuffer()
+        show(IOContext(limited_gc_io,:limit => true),MIME"text/plain"(),large_gc)
+        limited_gc_lines = split(String(take!(limited_gc_io)),'\n')
+        @test any(startswith(" \"c1\":"),limited_gc_lines)
+        @test any(startswith(" \"c5\":"),limited_gc_lines)
+        @test " ⋮" in limited_gc_lines
+        @test any(startswith(" \"c8\":"),limited_gc_lines)
+        @test any(startswith(" \"c12\":"),limited_gc_lines)
+        @test !any(startswith(" \"c6\":"),limited_gc_lines)
+        @test !any(startswith(" \"c7\":"),limited_gc_lines)
     end
 
     @testset "Clapeyron Param show" begin
