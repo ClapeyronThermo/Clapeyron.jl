@@ -65,12 +65,14 @@ function tpd_obj!(G,H,model,p,T,α,di,phase,cache)
     second_order = !isnothing(H)
     W,dtpd,_,_,vcache,Hϕ = cache
     W .= α .* α .* 0.25
+    ∑W = sum(W)
     nc = length(di)
-    volw0 = vcache[]
+    volw0 = ∑W*vcache[]
     if !second_order
         lnϕw, volw = modified_lnϕ(model, p, T, W, Hϕ; phase=phase, vol0=volw0)
     else
         lnϕw, ∂lnϕ∂nw, volw = modified_∂lnϕ∂n(model, p, T, W, Hϕ; phase=phase, vol0=volw0)
+        dtpd .= log.(W) .+ lnϕw .- di
         #=
         from thermopack:
         We see that ln Wi + lnφ(W) − di will be zero at the solution of the tangent plane minimisation.
@@ -80,18 +82,27 @@ function tpd_obj!(G,H,model,p,T,α,di,phase,cache)
             sqrt_Wi = 0.5*α[i]
             for j in 1:nc
                 sqrt_Wj = 0.5*α[j]
-                δij = Int(i == j)
-                H[i,j] = δij + sqrt_Wi*sqrt_Wj*∂lnϕ∂nw[i,j]# + 0.5*αi*dtpd[i]
+                H[i,j] = sqrt_Wi*sqrt_Wj*∂lnϕ∂nw[i,j] #+ 0.5*dtpd[i]
             end
+            #H[i,i] += δij
+            H[i,i] += 1
         end
     end
-    vcache[] = volw
-    dtpd .= log.(W) .+ lnϕw .- di
+    vcache[] = volw/∑W
+    
     if !isnothing(G)
         G .= dtpd .*  α .* 0.5
     end
+    
+    #fx = 1.0 + @sum(W[i]*(log(W[i]) + lnϕw[i] - di[i] - 1.0))
+    fx = one(eltype(dtpd))
+    for i in 1:nc
+        Wi = W[i]
+        if Wi > 0
+            fx += W[i]*(dtpd[i] - 1.0)
+        end
+    end
     dtpd .= lnϕw #for later
-    fx = 1.0 + @sum(W[i]*(log(W[i]) + lnϕw[i] - di[i] - 1.0))
     return fx
 end
 
@@ -114,7 +125,7 @@ function tpd_obj(model, p, T, di, phase, cache = tpd_cache(model,p,T,di), break_
         return ∇²f
     end
     function fgh(∇f, ∇²f, α)
-        fx = fx = tpd_obj!(∇f,∇²f,model,p,T,α,di,phase,cache)
+        fx = tpd_obj!(∇f,∇²f,model,p,T,α,di,phase,cache)
         return fx, ∇f, ∇²f
     end
 
@@ -223,11 +234,16 @@ function tpd_optimization(model,p,T,z,w0,di,cache = tpd_cache(model,p,T,z,K0),ph
     opt_options = OptimizationOptions(f_abstol = 1e-12,f_reltol = 1e-10,maxiter = 100)
     res = Solvers.optimize(prob, α0, LineSearch(Newton2(α0),Solvers.BoundedLineSearch(lb,ub)), opt_options)
     α = Solvers.x_sol(res)
+    tpd_obj!(nothing,nothing,model,p,T,α,dzz,phasew,cache)  # refresh lnϕ (x2) and vcache at x_sol
     w .= α .* α .* 0.25
     S = sum(w)
-    w ./= sum(w)
-    _,tpd,_ = __tpd_ss_update!(w,model,di,z,lnϕw_cache,phasew)
+    w ./= S
     vw = vcache[]/S
+
+    tpd = zero(eltype(w))
+    for i in eachindex(w)
+        w[i] > 0 && (tpd += w[i]*(log(w[i]) + lnϕw_cache[i] - dzz[i]))
+    end
     return w,tpd,vw
 end
 

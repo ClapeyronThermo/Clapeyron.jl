@@ -288,3 +288,5 @@ function assoc_mix!(data::AbstractDict,components,assoc_options::AssocOptions)
     end
     return data
 end
+
+@public assoc_mix

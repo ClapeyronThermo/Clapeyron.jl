@@ -243,3 +243,6 @@ end
 function init_preferred_method(method::typeof(saturation_temperature),model::EoSModel,kwargs)
     return AntoineSaturation(;kwargs...)
 end
+
+@public SaturationMethod
+@public saturation_pressure_impl, saturation_temperature_impl

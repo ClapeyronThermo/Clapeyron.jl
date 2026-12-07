@@ -7,3 +7,5 @@ include("DIPPR105Liquid/DIPPR105Liquid.jl")
 include("PolExpLiquid/PolExpLiquid.jl")
 include("GrenkeElliott/GrenkeElliottWater.jl")
 include("HoltenWater/HoltenWater.jl")
+
+@public LiquidVolumeModel

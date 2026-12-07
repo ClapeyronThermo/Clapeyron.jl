@@ -445,7 +445,11 @@ end
 
 bubble_pressure(model::EoSModel, T, x::Number, method::ThermodynamicMethod) = bubble_pressure(model, T, [x], method)
 
-function bubble_pressure(model::EoSModel, T, x::AbstractVector, method::ThermodynamicMethod)
+function bubble_pressure(model::EoSModel, _T, _x::AbstractVector, method::ThermodynamicMethod)
+    output = nothing
+    UNIT_TYPE = unit_system(_T,_x,output,output)
+    T = ustrip(_T,temperature)
+    x = uzstrip(model,_x)
     method = _select_volume_pressure_method(method, model, T, x)
     moles_positivity(x)
     x = x/sum(x)
@@ -454,7 +458,7 @@ function bubble_pressure(model::EoSModel, T, x::AbstractVector, method::Thermody
     _model_r,idx_r = index_reduction(model,x)
     if length(_model_r)==1 && !is_pseudo_pure(model)
         (P_sat,v_l,v_v) = saturation_pressure(_model_r,T)
-        return (P_sat,v_l,v_v,Vector{eltype(x)}(x))
+        return with_output_unit(P_sat,(UNIT_TYPE,output),pressure),with_output_unit(v_l,(UNIT_TYPE,output),volume),with_output_unit(v_v,(UNIT_TYPE,output),volume),Vector{eltype(x)}(x)
     end
     x_r = x[idx_r]
     model_r = __tpflash_cache_model(_model_r,NaN,T,x,:vle)
@@ -483,11 +487,11 @@ p  = $(primalval(P_sat))
 vl = $(primalval(v_l))
 vv = $(primalval(v_v))
 y  = $(primalval(y))"
-        return (P_sat, v_l, v_v, y)
+        return with_output_unit(P_sat,(UNIT_TYPE,output),pressure),with_output_unit(v_l,(UNIT_TYPE,output),volume),with_output_unit(v_v,(UNIT_TYPE,output),volume),y
     else
         nan = zero(v_l)/zero(v_l)
         y = y*nan
-        return (nan,nan,nan,y)
+        return with_output_unit(nan,(UNIT_TYPE,output),pressure),with_output_unit(nan,(UNIT_TYPE,output),volume),with_output_unit(nan,(UNIT_TYPE,output),volume),y
     end
 end
 
@@ -621,7 +625,6 @@ Returns a tuple, containing:
 By default, uses equality of chemical potentials, via [`ChemPotBubbleTemperature`](@ref)
 """
 function bubble_temperature(model::EoSModel,p,x;kwargs...)
-    moles_positivity(x)
     if keys(kwargs) == (:v0,)
         nt_kwargs = NamedTuple(kwargs)
         v0 = nt_kwargs.v0
@@ -639,15 +642,18 @@ function bubble_temperature(model::EoSModel,p,x;kwargs...)
 end
 
 function bubble_temperature(model::EoSModel, p, x, T0::Number)
-   moles_positivity(x)
-    kwargs = (;T0)
+    kwargs = (;T0 = ustrip(T0,temperature))
     method = init_preferred_method(bubble_temperature,model,kwargs)
     return bubble_temperature(model,p,x,method)
 end
 
 bubble_temperature(model::EoSModel, p, x::Number, method::ThermodynamicMethod) = bubble_temperature(model, p, [x], method)
 
-function bubble_temperature(model::EoSModel, p, x::AbstractVector, method::ThermodynamicMethod)
+function bubble_temperature(model::EoSModel, _p, _x::AbstractVector, method::ThermodynamicMethod)
+    output = nothing
+    UNIT_TYPE = unit_system(_p,_x,output,output)
+    p = ustrip(_p,pressure)
+    x = uzstrip(model,_x)
     moles_positivity(x)
     x = x/sum(x)
     p = float(p)
@@ -655,7 +661,7 @@ function bubble_temperature(model::EoSModel, p, x::AbstractVector, method::Therm
     _model_r,idx_r = index_reduction(model,x)
     if length(_model_r) == 1 && !is_pseudo_pure(model)
         (T_sat,v_l,v_v) = saturation_temperature(_model_r,p)
-        return (T_sat,v_l,v_v,Vector{eltype(x)}(x))
+        return with_output_unit(T_sat,(UNIT_TYPE,output),temperature),with_output_unit(v_l,(UNIT_TYPE,output),volume),with_output_unit(v_v,(UNIT_TYPE,output),volume),Vector{eltype(x)}(x)
     end
     x_r = x[idx_r]
     model_r = __tpflash_cache_model(_model_r,p,NaN,x,:vle)
@@ -682,11 +688,11 @@ T  = $(primalval(T_sat))
 vl = $(primalval(v_l))
 vv = $(primalval(v_v))
 y  = $(primalval(y))"
-        return (T_sat, v_l, v_v, y)
+        return with_output_unit(T_sat,(UNIT_TYPE,output),temperature),with_output_unit(v_l,(UNIT_TYPE,output),volume),with_output_unit(v_v,(UNIT_TYPE,output),volume),y
     else
         nan = zero(v_l)/zero(v_l)
         y = y*nan
-        return (nan,nan,nan,y)
+        return with_output_unit(nan,(UNIT_TYPE,output),temperature),with_output_unit(nan,(UNIT_TYPE,output),volume),with_output_unit(nan,(UNIT_TYPE,output),volume),y
     end
 end
 
@@ -705,3 +711,5 @@ end
 function init_preferred_method(method::typeof(bubble_temperature),model::EoSModel,kwargs)
     return ChemPotBubbleTemperature(;kwargs...)
 end
+
+@public BubblePointMethod

@@ -1,4 +1,4 @@
-using Clapeyron, ForwardDiff, LinearAlgebra, NLSolvers, Test
+using Clapeyron, ForwardDiff, LinearAlgebra, NLSolvers, Test, Unitful
 const VPR = Clapeyron
 
 function pr_volume_case(model, T, x, ::Val{S}) where S
@@ -18,7 +18,7 @@ function pr_volume_case(model, T, x, ::Val{S}) where S
         if bubble
             return VPR.Obj_bubble_pressure(model, model, F, T, q[1], q[2], x, free, active, pivot)
         end
-        return VPR.Obj_dew_pressure(model, model, F, T, q[1], q[2], free, x, active, pivot)
+        return VPR.Obj_bubble_pressure(model, model, F, T, q[2], q[1], x, free, active, pivot)
     end
     return public_call, stock, opt, f!, z, pivot, active
 end
@@ -118,6 +118,12 @@ function pr_volume_route_tests(model, side::Val{S}) where S
         @test isequal(pub(model, 295., z, opt), pub(model, 295., z, m)) ||
             pr_volume_close(pub(model, 295., z, opt), pub(model, 295., z, m))
     end
+    dimensional = pub(model, 295.0u"K", x, opt)
+    scalar = pub(model, 295.0, x, opt)
+    @test ustrip(u"Pa", dimensional[1]) ≈ scalar[1]
+    @test ustrip(u"m^3", dimensional[2]) ≈ scalar[2]
+    @test ustrip(u"m^3", dimensional[3]) ≈ scalar[3]
+    @test dimensional[4] ≈ scalar[4]
     dstock = ForwardDiff.derivative(T -> pub(model, T, x, m)[1], 295.)
     dopt = ForwardDiff.derivative(T -> pub(model, T, x, opt)[1], 295.)
     @test isfinite(dstock) && isequal(dstock, dopt)
@@ -152,12 +158,14 @@ function pr_volume_route_tests(model, side::Val{S}) where S
     target = copy(q); target[1] += 0.04
     inconsistent!(F, z) = (F .= z .- target)
     lb = [-Inf; -Inf; zeros(length(q)-2)]; ub = [Inf; Inf; ones(length(q)-2)]
-    @test VPR._pr_volume_try(inconsistent!, model, 295., x, q, lb, ub, m, trues(3), i,
-                             bubble, Val(3)) === nothing
+    rejected = VPR._pr_volume_try(inconsistent!, model, 295., x, q, lb, ub, m, trues(3), i,
+                                  bubble, Val(3))
+    @test rejected === nothing
     @test q == snapshot
-    candidate, ok = VPR._volume_pressure_solve(VPR._PRVolumeJacobian(), inconsistent!,
-        q, lb, ub, m, model, 295., x, trues(3), i, side)
-    @test ok && isapprox(candidate, target; rtol=1e-10)
+    reject_trial(f!, model, T, z, seed, rest...) = (fill!(seed, NaN); nothing)
+    stock_impl = bubble ? VPR.bubble_pressure_impl : VPR.dew_pressure_impl
+    @test isequal(VPR._pr_volume_pressure(model, 295., x, m, side, reject_trial),
+                  stock_impl(model, 295., x, m))
 end
 
 @testset "Private exact PR fixed-T volume Jacobian" begin

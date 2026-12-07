@@ -7,7 +7,6 @@ struct _PRVolumeDewPressure{M<:ChemPotDewPressure} <: DewPointMethod
     base::M
 end
 
-struct _PRVolumeJacobian end
 const _PRVolumePressure = Union{_PRVolumeBubblePressure,_PRVolumeDewPressure}
 
 _pr_volume_no_exclusions(m::ChemPotBubblePressure) = m.nonvolatiles === nothing
@@ -56,23 +55,43 @@ Solvers.primalval(m::_PRVolumeBubblePressure) = _PRVolumeBubblePressure(primalva
 Solvers.primalval(m::_PRVolumeDewPressure) = _PRVolumeDewPressure(primalval(m.base))
 
 bubble_pressure_impl(model::EoSModel, T, x, m::_PRVolumeBubblePressure) =
-    bubble_pressure_impl(model, T, x, m.base, _PRVolumeJacobian())
+    _pr_volume_pressure(model, T, x, m.base, Val(:bubble))
 dew_pressure_impl(model::EoSModel, T, y, m::_PRVolumeDewPressure) =
-    dew_pressure_impl(model, T, y, m.base, _PRVolumeJacobian())
+    _pr_volume_pressure(model, T, y, m.base, Val(:dew))
 
-_volume_pressure_solve(::Nothing, f!, z, lb, ub, m, model, T, x, mask, pivot, side) =
-    _bubbledew_chempot_solve(f!, z, lb, ub, m, Val(min(length(z), 8)))
-
-function _volume_pressure_solve(::_PRVolumeJacobian, f!, z, lb, ub, m, model, T, x,
-                                mask, pivot, ::Val{Side}) where Side
-    # An in-place attempt copies the original seed before the bounded Newton call.
-    n = length(x)
-    if 2 <= n <= 5
-        candidate = _pr_volume_try(f!, model, T, x, z, lb, ub, m, mask, pivot,
-                                   Side === :bubble, Val(n))
-        candidate !== nothing && return candidate, true
+# The opt-in trial uses the analytic volume Jacobian. On rejection, delegate
+# to the current stock density solver with the original method and its seeds.
+function _pr_volume_pressure(model, T, z, m, side::Val{S}, try_volume=_pr_volume_try) where S
+    bubble = S === :bubble
+    active = trues(length(z))
+    if bubble
+        _, vl, vv, w = bubble_pressure_init(model, T, z, m.vol0, m.p0, m.y0, active, false)
+    else
+        _, vl, vv, w = dew_pressure_init(model, T, z, m.vol0, m.p0, m.x0, active, false)
     end
-    return _volume_pressure_solve(nothing, f!, z, lb, ub, m, model, T, x, mask, pivot, Val(Side))
+    pivot = argmax(w)
+    seed = Vector{eltype(z)}(undef, length(z) + 1)
+    seed[1] = η_from_v(model, vl, T, bubble ? z : w)
+    seed[2] = η_from_v(model, vv, T, bubble ? w : z)
+    copy_without_pivot!(@view(seed[3:end]), w, pivot)
+    lb, ub = similar(seed), similar(seed)
+    fill!(lb, 0); fill!(ub, 1)
+    lb[1:2] .= -Inf; ub[1:2] .= Inf
+    # Obj_bubble_pressure evaluates the two phases in the supplied order:
+    # the composition of the first is fixed, and the second is reconstructed.
+    iz, iw = bubble ? (1, 2) : (2, 1)
+    f!(F, q) = Obj_bubble_pressure(model, model, F, T, q[iz], q[iw], z,
+                                   @view(q[3:end]), active, pivot)
+    q = try_volume(f!, model, T, z, seed, lb, ub, m, active, pivot, bubble, Val(length(z)))
+    if q === nothing
+        stock = bubble ? bubble_pressure_impl : dew_pressure_impl
+        return stock(model, T, z, m)
+    end
+    free = FractionVector(@view(q[3:end]), pivot)
+    vz = v_from_η(model, q[iz], T, z)
+    vw = v_from_η(model, q[iw], T, free)
+    p = pressure(model, vz, T, z)
+    return bubble ? (p, vz, vw, collect(free)) : (p, vw, vz, collect(free))
 end
 
 # For admitted cubics, use actual A and B pair coefficients

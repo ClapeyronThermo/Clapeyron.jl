@@ -326,3 +326,5 @@ function group_pairmean2!(out,groups,mat)
     end
     return out
 end
+
+@public group_matrix
