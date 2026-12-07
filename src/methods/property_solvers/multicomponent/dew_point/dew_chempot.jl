@@ -175,3 +175,5 @@ function dew_temperature_impl(model::EoSModel, p, y, method::ChemPotDewTemperatu
 end
 
 export ChemPotDewPressure, ChemPotDewTemperature
+
+include("volume_pressure_pr.jl")
