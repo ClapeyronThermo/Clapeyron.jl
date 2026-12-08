@@ -198,6 +198,29 @@ Clapeyron.QT
 Clapeyron.QP
 ```
 
+## Reuse a single fluid state
+
+`VT0.properties` shares one calculation of the Helmholtz energy and its
+derivatives across several bulk properties. Use it with known volume and
+temperature or reuse a flash result without solving the flash again:
+
+```julia
+model = PR("methane")
+z = [2.5]
+p, T = 1e5, 350.0
+h = enthalpy(model, p, T, z; phase = :v)
+result = Clapeyron.PH.flash(model, p, h, z)
+props = Clapeyron.VT0.properties(model, result)
+props.isobaric_heat_capacity
+```
+
+The flash-result form accepts exactly one active fluid phase. Heat capacities
+and other response functions are not calculated by averaging two phases.
+
+```@docs
+Clapeyron.VT0.properties
+```
+
 ## Old aliases
 
 The following functions were renamed to get rid of the `_free` naming. They still can be used, but they are considered deprecated.
