@@ -333,3 +333,17 @@ const DQ_consts = (
     (0.4689111, -0.1764887),
     (0., 0.))
 )
+
+function SuperAncillaries.data(model::QPCPSAFT,::typeof(crit_pure))
+    superanc_data = PCSAFT_superanc_Tc,PCSAFT_superanc_rhoc
+    m = model.params.segment.values[1]
+    zero_dipole = all(iszero(model.params.dipole2.values))
+    zero_quadrupole  = all(iszero(model.params.dipole2.values))
+    valid = isone(length(model)) && iszero(length(model.params.epsilon_assoc.values.values)) && 1.0 <= m <= 64.0 && zero_dipole && zero_quadrupole
+    return superanc_data, valid
+end
+
+SuperAncillaries.crit_pure(model::QPCPSAFT,data) = pcsaft_superanc_crit_pure(model,data)
+SuperAncillaries.critical_density(model::QPCPSAFT,data) = pcsaft_superanc_critical_density(model,data)
+SuperAncillaries.critical_temperature(model::QPCPSAFT,data) = pcsaft_superanc_critical_temperature(model,data)
+SuperAncillaries.critical_pressure(model::QPCPSAFT,data) = pcsaft_superanc_critical_pressure(model,data)

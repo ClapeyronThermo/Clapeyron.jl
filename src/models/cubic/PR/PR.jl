@@ -198,6 +198,6 @@ const PR_vl = Solvers.ChebyshevRange(
     [0.2534505731297395,-0.0002500072500517137,-5.0354704169240996e-05,-2.1857266697599895e-05,-1.2362119302880212e-05,-8.050616357132764e-06,-5.733928410302583e-06,-4.349213592566223e-06,-3.4589470396875766e-06,-2.8560128366005716e-06,-2.4320743329617894e-06,-2.1260747717823797e-06,-1.9015873038465136e-06,-1.7359216248312437e-06,-1.614505523557519e-06,-1.527824145619236e-06,-1.4696851454113619e-06,-1.4362147074710452e-06,-7.126421265844785e-07])
 )
 
-_cheb_vlsat(model::PR) = PR_vl
-_cheb_vvsat(model::PR) = PR_vv
-_cheb_psat(model::PR) = PR_p
+SuperAncillaries.data(::PR,::typeof(saturation_pressure)) = (PR_p,PR_vl,PR_vv),true
+SuperAncillaries.saturation_pressure(model::PR,T,method::SuperAncSaturation) = cubic_superanc_saturation_pressure(model,T,method.data)
+SuperAncillaries.saturation_temperature(model::PR,p,method::SuperAncSaturation) = cubic_superanc_saturation_temperature(model,p,method.data)

@@ -4,15 +4,15 @@ import Clapeyron
 const C = Clapeyron
 const ES = EoSSuperancillaries
 #(:PCSAFT,:PCPSAFT,:QPCPSAFT),
-const SuperancPCSAFT = Union{C.PCSAFT,C.PCPSAFT,C.QPCPSAFT,C.pharmaPCSAFT}
+const SuperancPCSAFT = Union{C.PCSAFT,C.PCPSAFT,C.QPCPSAFT,C.pharmaPCSAFT,C.iPCSAFT}
 
 function can_superanc(model::SuperancPCSAFT)
     val = true
-    val = val & (length(model.params.epsilon_assoc.values.values) == 0)
+    val = val & iszero(length(model.params.epsilon_assoc.values.values))
     if hasfield(typeof(model.params),:dipole)
         val = val & all(iszero,model.params.dipole.values)
     end
-    return val && C.SUPERANC_ENABLED[]
+    return val
 end
 
 function Δσ(model,T)
@@ -32,6 +32,7 @@ function get_pcsaft_consts(model)
     return m,ϵ,σ
 end
 
+#=
 function C.x0_sat_pure(model::SuperancPCSAFT,T,crit = nothing)
     if !can_superanc(model)
         if crit === nothing
@@ -78,97 +79,26 @@ function C.x0_sat_pure(model::SuperancPCSAFT,T,crit = nothing)
         return N_Aσ3/ρ̃l,N_Aσ3/ρ̃v
     end
 end
+=#
+struct SuperAncPCSAFTViaEoSAncillaries end
 
-function x0_crit_pure(model::SuperancPCSAFT,z)
-    if can_superanc(model) && length(model) == 1
-        return x0_crit_pure_superanc_saft(model)
-    end
-    T = C.T_scale(model,z)
-    lb_v = C.lb_volume(model,T,z)/sum(z)
-    (2.0, log10(lb_v/0.3))
+function C.SuperAncillaries.data(model::SuperancPCSAFT,::typeof(C.saturation_pressure))
+    valid = can_superanc(model)
+    return SuperAncPCSAFTViaEoSAncillaries(),valid
 end
-
-function x0_crit_pure_superanc_saft(model::SuperancPCSAFT)
-    m,ϵ,σ = get_pcsaft_consts(model)
-    if 1.0 <= m <= 64.0
-        Tc = ES.pcsaft_tc(m,ϵ)
-        vc = ES.pcsaft_vc(m,σ + Δσ(model,Tc))
-        return Tc/ϵ,log10(vc)
-    else
-        Ts = T_scale(model,C.SA[1.0])
-        lb_v = C.lb_volume(model,Ts,C.SA[1.0])
-        return (2.0*oneunit(lb_v), log10(lb_v/0.3))
-    end
-end
-
-function C.crit_pure(model::SuperancPCSAFT)
-    can_superanc(model) || return C.crit_pure(model,C.x0_crit_pure(model))
-    m,ϵ,σ = get_pcsaft_consts(model)
-    if 1.0 <= m <= 64.0 && eltype(model) === Float64
-        Tc = ES.pcsaft_tc(m,ϵ)
-        vc = ES.pcsaft_vc(m,σ + Δσ(model,Tc))
-        pc = C.pressure(model,vc,Tc)
-        return Tc,pc,vc
-    else
-        return C.crit_pure(model,C.x0_crit_pure(model))
-    end
-end
-
-function C.x0_psat(model::SuperancPCSAFT,T,crit = nothing)
-    can_superanc(model) || return C.x0_psat(model, T, nothing)
-    m,ϵ,σ = get_pcsaft_consts(model)
-    if 1.0 <= m <= 64.0
-        vl = ES.pcsaft_vlsat(T,m,ϵ,σ)
-        return C.pressure(model,vl,T)
-    else
-        return C.x0_psat(model, T, crit)
-    end
-end
-
-function C.saturation_pressure_impl(model::SuperancPCSAFT,T,method::C.SuperAncSaturation)
-    _0 = zero(T + 1.0 + oneunit(eltype(model)))
-    nan = _0/_0
-    fail = (nan,nan,nan)
-    can_superanc(model) || return fail
+ 
+function C.SuperAncillaries.saturation_pressure(model::SuperancPCSAFT,T,method::C.SuperAncSaturation)
     m,ϵ,σ = get_pcsaft_consts(model)
     σ += Δσ(model,T)
     vl,vv = ES.pcsaft_vsat(T,m,ϵ,σ)
     p = C.pressure(model,vv,T)
+
+    if model isa C.iPCSAFT
+        c = model.params.v_shift.values[1]
+        vl += c
+        vv += c
+    end
     return p,vl,vv
-end
-
-const SuperancCubic = Union{C.vdW,C.PR,C.RK}
-
-function can_superanc(model::SuperancCubic)
-    return C.SUPERANC_ENABLED[]
-end
-
-function C.x0_sat_pure(model::SuperancCubic,T,crit = nothing)
-    if !can_superanc(model) 
-        _,vl,vv = C.x0_sat_pure_crit(model,T,C.crit_pure(model))
-        return vl,vv
-    end
-    a,b,c = C.cubic_ab(model,1e-3,T,C.SA[1.0])
-    ac,bc = model.params.a[1],model.params.b[1]
-    _0 = zero(a)
-    Tc = model.params.Tc.values[1]
-    if T > Tc
-        nan = _0/_0
-        return nan,nan
-    end
-    T̃ = T*C.Rgas(model)*b/a
-    T̃c = Tc*C.Rgas(model)*bc/ac
-    if T̃ < 0.1*T̃c
-        _,vl0,vv0 = C.x0_sat_pure_near0(model,T)
-        return vl0,vv0
-    end
-    if model isa C.vdW
-        return ES.vdw_vsat(T,a,b) .- c
-    elseif model isa C.RK
-        return ES.rk_vsat(T,a,b) .- c
-    else #model isa C.PR
-        return ES.pr_vsat(T,a,b) .- c
-    end
 end
 
 function __init__()
