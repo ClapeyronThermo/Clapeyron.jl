@@ -60,7 +60,7 @@ iPCSAFT
 export iPCSAFT
 
 default_references(::Type{iPCSAFT}) = ["10.1021/acs.iecr.9b04660"]
-default_locations(::Type{iPCSAFT}) = ["SAFT/PCSAFT/iPCSAFT/iPCSAFT_like.csv"]
+default_locations(::Type{iPCSAFT}) = ["SAFT/PCSAFT/iPCSAFT/iPCSAFT_like.csv","properties/molarmass.csv"]
 
 function lb_volume(model::iPCSAFTModel, T, z)
     c = model.params.v_shift.values

@@ -749,7 +749,7 @@ ethyl isobutyl ether~|~1-ethoxy-2-methylpropane,627-02-1,102.17476
 1-ethoxy-2-propanol,1569-02-4,104.14758
 1-ethoxy-2-propanol-acetate~|~propylene glycol ethyl ether acetate,54839-24-6,146.18426
 1-ethoxybutane~|~butyl ethyl ether~|~ethyl butyl ether~|~n-butyl ethyl ether,628-81-9,102.17476
-1-ethoxy-hexane~|~ethylhexyl ether,5756-43-4,130.22792
+1-ethoxy-hexane~|~ethylhexyl ether~|~ethyl n-hexyl ether,5756-43-4,130.22792
 1-ethyl-1-methylcyclopentane~|~1-methyl-1-ethylcyclopentane,16747-50-5,112.21264
 "1-ethyl-2,4,5-trimethylbenzene~|~1,2,4-trimethyl-5-ethylbenzene",17851-27-3,148.24474
 1-ethyl-2-isopropylbenzene,18970-44-0,148.24474
@@ -759,7 +759,7 @@ ethyl isobutyl ether~|~1-ethoxy-2-methylpropane,627-02-1,102.17476
 heptylamine~|~1-heptanamine~|~n-heptylamine,111-68-2,115.21658
 1-hexacosene,18835-33-1,364.691
 1-hexadecanol,36653-82-4,242.44056
-"1-hexyl-1,2,3,4-tetrahydronaphthalene",66325-11-9,216.36176
+"1-hexyl-1,2,3,4-tetrahydronaphthalene~|~1-n-hexyl-1,2,3,4-tetrahydronaphthalene",66325-11-9,216.36176
 acetol~|~1-hydroxy-2-propanone,116-09-6,74.07854
 1-iodobutane,542-69-8,184.019
 1-iodohexane~|~1-iodo-hexane,638-45-9,212.072
@@ -794,7 +794,7 @@ n-methylpyrrolidine~|~1-methyl-pyrrolidine,120-94-5,85.14754
 1-octacosene,18835-34-2,392.744
 1-octanamine~|~n-octylamine,111-86-4,129.24316
 1-pentadecanol,629-76-5,228.41398
-1-pentylnaphthalene,86-89-5,198.30342
+1-pentylnaphthalene~|~1-n-pentylnaphthalene,86-89-5,198.30342
 "styrene glycol~|~1-phenyl-1,2-ethanediol",93-56-1,138.1638
 1-phenyl-1-ethylmethanoate~|~alpha-methylbenzyl alcohol formate,7775-38-4,150.1745
 1-phenyl-1h-indene,1961-96-2,192.25578
