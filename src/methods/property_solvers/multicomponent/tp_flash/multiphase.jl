@@ -1013,6 +1013,10 @@ end
 
 function set_idx_vapour!(idx_vapour,model,result)
     idx_vapour[] != 0 && return idx_vapour[]
+    if result.data.vapour_idx > 0
+        idx_vapour[] = result.data.vapour_idx
+        return idx_vapour[]
+    end
 
     np = numphases(result)
     p,T = result.data.p,result.data.T
