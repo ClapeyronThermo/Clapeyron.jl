@@ -335,7 +335,7 @@ function pcsaft_superanc_crit_pure(model::PCSAFT,data)
     Tc = T̃c*ϵ
     σ = model.params.sigma[1] + Δsigma(model,Tc,1)
     Vc =  (N_A*σ*σ*σ)/ρ̃c
-    Pc = pressure(model,vc,Tc)
+    Pc = pressure(model,Vc,Tc)
     return Tc,Pc,Vc
 end
 

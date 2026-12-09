@@ -28,6 +28,10 @@ function init_superanc(model,method::SuperAncSaturation{Nothing})
     return SuperAncSaturation(data,method.crit),valid
 end
 
+function init_superanc(model,method::SuperAncSaturation)
+    return method,true
+end
+
 #we suppose that, when using this method, valid === true
 function init_superanc(model,method::SuperAncSaturation{Nothing},data)
     return SuperAncSaturation(data,method.crit),true
@@ -38,14 +42,6 @@ function saturation_pressure_impl(model,T,method::SuperAncSaturation)
     TT = Base.promote_eltype(model,T,1.0)
     nan = TT(NaN)
     !valid && (return nan,nan,nan)
-
-    if init_method.crit === nothing
-        Tc = SuperAncillaries.critical_temperature(model,init_method.data)
-    else
-        Tc,_,_ = init_method.crit
-    end
-
-    T > Tc && (return nan,nan,nan)
     return SuperAncillaries.saturation_pressure(model,T,init_method)
 end
 
@@ -54,14 +50,6 @@ function saturation_temperature_impl(model,p,method::SuperAncSaturation)
     TT = Base.promote_eltype(model,p,1.0)
     nan = TT(NaN)
     !valid && (return nan,nan,nan)
-
-    if init_method.crit === nothing
-        Pc = SuperAncillaries.critical_pressure(model,init_method.data)
-    else
-        _,Pc,_ = init_method.crit
-    end
-
-    P > Pc && (return nan,nan,nan)
     return SuperAncillaries.saturation_temperature(model,T,init_method)
 end
 

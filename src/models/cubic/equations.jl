@@ -1027,7 +1027,12 @@ function cubic_superanc_saturation_pressure(model,T,data)
     a,b,c = cubic_ab(model,1e-3,T)
     T̃ = T*Rgas(model)*b/a
     p_anc,rhol_anc,rhov_anc = data
-
+    T̃min = p_anc.range[1]
+    T̃max = p_anc.range[end]
+    if !(T̃min <= T̃ <= T̃max)
+        nan = oftype(T̃,NaN)
+        return nan,nan,nan
+    end
     Vl = b/Solvers.cheb_eval(rhol_anc,T̃) - c
     Vv = b/Solvers.cheb_eval(rhov_anc,T̃) - c
     p_sat = Solvers.cheb_eval(p_anc,T̃)*a/(b*b)
