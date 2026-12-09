@@ -53,7 +53,7 @@ ChemPotVSaturation(x::Vector) = ChemPotVSaturation(vl = first(x),vv = last(x))
 function saturation_pressure_impl(model::EoSModel, T, method::ChemPotVSaturation{Nothing,C}) where C
     TT = Base.promote_eltype(model,T)
     crit = method.crit
-    anc_data,valid = Superancillaries.data(model,saturation_pressure)
+    anc_data,valid = SuperAncillaries.data(model,saturation_pressure)
     superancillary_enabled = SUPERANC_ENABLED[]
     if valid && superancillary_enabled
         ancmethod = SuperAncSaturation(anc_data,method.crit)
