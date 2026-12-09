@@ -486,7 +486,7 @@ function findfirst_duplicate_phases(comps,β,volumes,ignore_zeros = true)
             xj,vj,βj = comps[j],volumes[j],β[j]
             iszero(βj) && ignore_zeros && continue
             #equality criteria used in the HELD algorithm
-            if isnan(vi) && isnan(vj)
+            if (isnan(vi) && isnan(vj)) || (iszero(vi) && iszero(vj))
                 equal_v = true
             else
                 equal_v = abs(1/vi - 1/vj) <= 1e-5
