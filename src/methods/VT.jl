@@ -670,6 +670,44 @@ module VT0
             end
         end
     end
+    """
+        VT0.properties(model, V, T, z = [1.0])
+        VT0.properties(model, result::FlashResult)
+
+    Evaluate a batch of homogeneous fluid properties from one Helmholtz
+    energy evaluation with its volume and temperature derivatives.
+
+    The returned named tuple contains volume, temperature, pressure,
+    Helmholtz energy, entropy, internal energy, enthalpy, Gibbs energy,
+    isochoric and isobaric heat capacities, isothermal compressibility,
+    and isobaric expansivity. The units match the corresponding `VT0`
+    functions (SI); energies, entropy and heat capacities are extensive.
+
+    Supply a finite positive total volume `V`, temperature `T`, and amounts
+    `z` in moles, or a flash result with exactly one active fluid phase.
+    Neither form performs a flash or a phase stability calculation. Response
+    properties may be undefined at a singular thermodynamic state.
+    """
+    function properties(model::Clapeyron.EoSModel, V, T, z::AbstractVector = Clapeyron.SA[1.0])
+        isfinite(V) && V > 0 || throw(ArgumentError("volume must be finite and positive"))
+        isfinite(T) && T > 0 || throw(ArgumentError("temperature must be finite and positive"))
+        hess, grad, A = Clapeyron.∂2f(model, V, T, z)
+        p = -grad[1]
+        S = -grad[2]
+        U = A + T*S
+        pV = p*V
+        A_VV, A_VT, A_TT = hess[1,1], hess[1,2], hess[2,2]
+        Cv = -T*A_TT
+        Cp = Cv + T*A_VT^2/A_VV
+        κT = inv(V*A_VV)
+        αp = -A_VT*κT
+        return (volume = V, temperature = T, pressure = p,
+                helmholtz_energy = A, entropy = S, internal_energy = U,
+                enthalpy = U + pV, gibbs_energy = A + pV,
+                isochoric_heat_capacity = Cv, isobaric_heat_capacity = Cp,
+                isothermal_compressibility = κT, isobaric_expansivity = αp)
+    end
+
     chemical_potential(model,V,T,z=Clapeyron.SA[1.0]) = Clapeyron.VT_chemical_potential(model,V,T,z)
     chemical_potential_res(model,V,T,z = Clapeyron.SA[1.0]) = Clapeyron.VT_chemical_potential_res(model,V,T,z)
 end

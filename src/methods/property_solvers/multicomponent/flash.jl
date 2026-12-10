@@ -592,6 +592,19 @@ Lazy iterator returning the indices of each active phase.
 """
 each_active_phase_index(result::FlashResult) = Iterators.filter(Base.Fix1(is_active_phase,result),1:numphases(result))
 
+
+function VT0.properties(model::EoSModel, result::FlashResult)
+    message = "property batch requires exactly one active fluid phase"
+    numphases(result, true) == 1 || throw(ArgumentError(message))
+    i = only(each_active_phase_index(result))
+    solid = result.data.solid_idx
+    if solid > 0 && i >= solid
+        throw(ArgumentError(message))
+    end
+    n = result.fractions[i]
+    return VT0.properties(model, n*result.volumes[i], result.data.T, n*result.compositions[i])
+end
+
 """
     supports_reduction(method::FlashMethod)::Bool
 
