@@ -199,6 +199,6 @@ const RK_vl = Solvers.ChebyshevRange{NTuple{23, Float64}, NTuple{22, Vector{Floa
     [0.26026738607765193,-0.00023151436012637007,-4.663534061761544e-05,-2.0242818597892773e-05,-1.1449013493607454e-05,-7.455972011261372e-06,-5.310402070114739e-06,-4.027966733814725e-06,-3.2034581341506413e-06,-2.6450585844037255e-06,-2.2524335433048853e-06,-1.969036098618121e-06,-1.7611299692795596e-06,-1.607700890126143e-06,-1.4952529688184307e-06,-1.414974146275727e-06,-1.3611294727017276e-06,-1.3301312448230768e-06,-6.600040751833167e-07])
 )
 
-SuperAncillaries.data(::RK,::typeof(saturation_pressure)) = (RK_p,RK_vl,RK_vv)
+SuperAncillaries.data(::RK,::typeof(saturation_pressure)) = (RK_p,RK_vl,RK_vv),true
 SuperAncillaries.saturation_pressure(model::RK,T,method::SuperAncSaturation) = cubic_superanc_saturation_pressure(model,T,method.data)
 SuperAncillaries.saturation_temperature(model::RK,p,method::SuperAncSaturation) = cubic_superanc_saturation_temperature(model,p,method.data)
