@@ -45,6 +45,7 @@ include_distributed("methods/vt_properties.jl",2)
 include_distributed("methods/api.jl",2)
 include_distributed("methods/mass_fractions.jl",2)
 include_distributed("methods/api_flash.jl",3)
+include_distributed("methods/flash_intensives.jl",3)
 include_distributed("methods/electrolytes.jl",1)
 include_distributed("methods/estimation.jl",2)
 
