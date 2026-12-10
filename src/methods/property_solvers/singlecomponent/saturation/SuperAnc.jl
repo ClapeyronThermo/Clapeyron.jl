@@ -50,7 +50,7 @@ function saturation_temperature_impl(model,p,method::SuperAncSaturation)
     TT = Base.promote_eltype(model,p,1.0)
     nan = TT(NaN)
     !valid && (return nan,nan,nan)
-    return SuperAncillaries.saturation_temperature(model,T,init_method)
+    return SuperAncillaries.saturation_temperature(model,p,init_method)
 end
 
 
