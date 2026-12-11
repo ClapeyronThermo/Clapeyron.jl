@@ -115,12 +115,19 @@ function cubic_ab(model::CubicModel,V,T,z=SA[1.0])
     a = model.params.a.values
     b = model.params.b.values
     T = T * float(one(T))
-    α = @f(α_function, model.alpha)
+    return cubic_mixing_ab(model, V, T, z, model.alpha, model.mixing, model.translation, a, b)
+end
 
+function cubic_mixing_ab(model, V, T, z, alpha_model, mixing_model, translation_model, a, b)
+    α = @f(α_function, alpha_model)
+    return cubic_mix_alpha(model, V, T, z, mixing_model, α, a, b)
+end
+
+@inline function cubic_mix_alpha(model, V, T, z, mixing_model, α, a, b)
     if length(z) > 1
-        return @f(mixing_rule, model.mixing, α, a, b)
+        return @f(mixing_rule, mixing_model, α, a, b)
     else
-        return @f(mixing_rule1, model.mixing, α, a, b)
+        return @f(mixing_rule1, mixing_model, α, a, b)
     end
 end
 

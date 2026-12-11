@@ -61,16 +61,17 @@ function eosshow(io::IO, mime::MIME"text/plain", Base.@nospecialize(model::EoSMo
     
     comps = component_list(model)
     l = length(comps)
+    max_pairs = get(io,:limit,false) ? 10 : nothing
     if l != 0
         l == 1 && println(io, " with 1 component:")
         l > 1 && println(io, " with ", string(l), " components:")
         if has_groups(model)
             groups = model.groups
-            show_groups(io,groups)
+            show_groups(io,groups,max_pairs = max_pairs)
             println(io)
             print(io,"Group Type: ",groups.grouptype)
         else
-            show_pairs(io,component_list(model))
+            show_pairs(io,component_list(model),max_pairs = max_pairs)
         end
     else
         print(io,"()")
@@ -107,7 +108,7 @@ function __show_group_i(io,val,missingvalue = "")
     end
 end
 
-show_groups(io,gc) = show_pairs(io,gc.components,zip(gc.groups,gc.n_groups),": ",__show_group_i)
+show_groups(io,gc;max_pairs = nothing) = show_pairs(io,gc.components,zip(gc.groups,gc.n_groups),": ",__show_group_i,max_pairs = max_pairs)
 
 #overload of Base.show here
 function Base.show(io::IO,mime::MIME"text/plain",model::EoSModel)

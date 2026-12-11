@@ -312,7 +312,7 @@ function eval_flashresult_prop(model,state,f::F) where F
     return res
 end
 
-function eval_flashresult_prop_i(model,state,f::F,i,mass_prop) where F
+function eval_flashresult_prop_i(model,state,f::F,i,unweighted) where F
     if i == 0
         return eval_flashresult_prop(model,state,f)
     end
@@ -322,7 +322,7 @@ function eval_flashresult_prop_i(model,state,f::F,i,mass_prop) where F
     βi = state.fractions[i]
     xi = state.compositions[i]
     vi = state.volumes[i]
-    mm = mass_prop ? one(βi) : βi
+    mm = unweighted ? one(βi) : βi
     cached_model = __tpflash_cache_model(model,p,T,state.compositions[1],:vle)
     phase = fluid_phase(state,i)
     res += mm*PT_property(cached_model,p,T,xi,phase,false,nothing,f,vi)
@@ -390,7 +390,10 @@ for prop in [:isochoric_heat_capacity, :isobaric_heat_capacity, :adiabatic_index
     :fundamental_derivative_of_gas_dynamics,
     #volume :properties
     :chemical_potential,:chemical_potential_res]
-    is_mass = prop == :mass_isochoric_heat_capacity || prop == :mass_isobaric_heat_capacity
+    # Mass-specific heat capacities and these two intensive responses do
+    # not scale with the number of moles in the selected phase.
+    unweighted = prop in (:mass_isochoric_heat_capacity, :mass_isobaric_heat_capacity,
+                          :isothermal_compressibility, :isobaric_expansivity)
     @eval begin
         function $prop(model::EoSModel,state::FlashResult)
             i = assert_only_phase_index(state)
@@ -398,7 +401,7 @@ for prop in [:isochoric_heat_capacity, :isobaric_heat_capacity, :adiabatic_index
            return $prop(model,state,i)
         end
 
-        $prop(model::EoSModel,state::FlashResult, i::Int) = eval_flashresult_prop_i(model,state,PT_to_VT($prop),i,$is_mass)
+        $prop(model::EoSModel,state::FlashResult, i::Int) = eval_flashresult_prop_i(model,state,PT_to_VT($prop),i,$unweighted)
     end
 end
 
@@ -595,6 +598,19 @@ end
 Lazy iterator returning the indices of each active phase.
 """
 each_active_phase_index(result::FlashResult) = Iterators.filter(Base.Fix1(is_active_phase,result),1:numphases(result))
+
+
+function VT0.properties(model::EoSModel, result::FlashResult)
+    message = "property batch requires exactly one active fluid phase"
+    numphases(result, true) == 1 || throw(ArgumentError(message))
+    i = only(each_active_phase_index(result))
+    solid = result.data.solid_idx
+    if solid > 0 && i >= solid
+        throw(ArgumentError(message))
+    end
+    n = result.fractions[i]
+    return VT0.properties(model, n*result.volumes[i], result.data.T, n*result.compositions[i])
+end
 
 """
     supports_reduction(method::FlashMethod)::Bool
