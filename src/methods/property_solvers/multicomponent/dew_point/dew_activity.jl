@@ -81,13 +81,13 @@ end
 
 function dew_pressure_impl(wrapper::PTFlashWrapper,T,y,method::ActivityDewPressure)
     condensables = comps_in_equilibria(component_list(wrapper),method.noncondensables)
-    p,volx,voly,x = bubble_pressure_init(wrapper,T,y,method.vol0,method.p0,method.x0,condensables)
+    p,volx,voly,x = dew_pressure_init(wrapper,T,y,method.vol0,method.p0,method.x0,condensables)
     zero_non_equilibria!(x,condensables)
     cache = ∂lnϕ_cache(wrapper, p, T, x, Val{false}())
-    lnK = similar(x)
     pold = -p
     lnK = similar(x)
     K = similar(x)
+    xold = similar(x)
     for k in 1:method.itmax_ss
         lnϕx, volx = modified_lnϕ(wrapper, p, T, x, cache; phase = :liquid, vol0 = volx)
         lnK .= lnϕx
@@ -98,11 +98,12 @@ function dew_pressure_impl(wrapper::PTFlashWrapper,T,y,method::ActivityDewPressu
         for i in eachindex(K)
             condensables[i] || (K[i] = Inf)
         end
+        xold .= x
         x .= y ./ K
         pold = p
         p = 1/sum(x)
         x .*= p
-        err = abs(pold-p)/p
+        err = max(abs(pold-p)/p,dnorm(x,xold,Inf))
         !isfinite(err) && break
         err < method.rtol_ss && break
     end

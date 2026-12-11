@@ -1,6 +1,5 @@
-function tp_flash_michelsen(model_full::ESElectrolyteModel, p, T, z_full, method = MichelsenTPFlash(),reduced = false)
+function tp_flash_michelsen(model_full::ESElectrolyteModel, p, T, z_full, method = MichelsenTPFlash(),reduced = false, equilibrium = method.equilibrium)
 
-    equilibrium = method.equilibrium
     K0 = method.K0
     x0 = method.x0
     y0 = method.y0

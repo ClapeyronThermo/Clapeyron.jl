@@ -74,6 +74,7 @@ function ps_flash(model,_p,_s,_z,method::FlashMethod)
 end
 
 function ps_flash_impl(model,p,s,z,method::GeneralizedXYFlash)
+    check_generalized_xy_flash(model)
     flash0 = px_flash_x0(model,p,s,z,entropy,method)
     isone(numphases(flash0)) && return flash0
     spec = FlashSpecifications(pressure,p,entropy,s)

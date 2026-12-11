@@ -339,6 +339,8 @@ function pt_flash_x0(model,p,T,n,method = GeneralizedXYFlash(),non_inx = FillArr
     #verbose && status != RREq && @info "initial point is single-phase (does not satisfy Rachford-Rice constraints). Exiting early"
 
     update_rr!(x,y,RR,β_result;normalize = true)
+    x ./= sum(x)
+    y ./= sum(y)
     βv = ∑n*β_result.V
     βl = ∑n*β_result.L
     if hasfield(typeof(method),:v0) && !isnothing(method.v0) && iszero(volx) && iszero(voly)

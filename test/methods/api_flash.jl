@@ -1271,3 +1271,34 @@ end
         end
     end
 end
+
+@testset "γ-ϕ flashes" begin
+    ew = CompositeModel(["ethanol", "water"]; liquid = NRTL, fluid = PR(["ethanol", "water"]; idealmodel = ReidIdeal))
+    mw = CompositeModel(["methanol", "water"]; liquid = NRTL,
+        fluid = CompositeModel(["methanol", "water"]; gas = ReidIdeal, saturation = DIPPR101Sat, liquid = RackettLiquid))
+    wh = CompositeModel(["water", "hexane"]; liquid = UNIFAC,
+        fluid = CompositeModel(["water", "hexane"]; gas = ReidIdeal, saturation = DIPPR101Sat, liquid = RackettLiquid))
+
+    res_rr = Clapeyron.tp_flash2(ew, 1e5, 356.0, [0.4, 0.6], RRTPFlash())
+    @test Clapeyron.tp_flash2(ew, 1e5, 356.0, [0.4, 0.6], DETPFlash()).volumes ≈ res_rr.volumes rtol = 1e-4
+
+    @test Clapeyron.numphases(Clapeyron.tp_flash2(mw, 5e4, 354.78, [0.05, 0.95], MultiPhaseTPFlash())) == 1
+    res = Clapeyron.tp_flash2(ew, 1e5, 340.0, [0.4, 0.6], MultiPhaseTPFlash())
+    @test Clapeyron.numphases(res) == 1
+    @test res.volumes[1] > 0
+    @test Clapeyron.numphases(Clapeyron.tp_flash2(wh, 1e5, 345.0, [0.35, 0.65], MultiPhaseTPFlash())) == 2
+    @test Clapeyron.tp_flash2(wh, 1e5, 340.0, [0.5, 0.5], MultiPhaseTPFlash()).data.g ≈ Clapeyron.tp_flash2(wh, 1e5, 340.0, [0.5, 0.5], RRTPFlash()).data.g rtol = 1e-8
+
+    @test Clapeyron.tp_flash2(wh, 1e5, 340.0, [0.05, 0.95], RRTPFlash()).data.vapour_idx == 2
+    @test Clapeyron.tp_flash2(wh, 5e4, 314.0, [0.38, 0.62], RRTPFlash()).data.g ≈ Clapeyron.tp_flash2(wh, 5e4, 314.0, [0.38, 0.62], MultiPhaseTPFlash()).data.g rtol = 1e-8
+
+    @test isnan(Clapeyron.temperature(ph_flash(ew, 5e4, -37234.523988, [0.05, 0.95], RRXYFlash(max_iters = 3))))
+    @test_throws ArgumentError ph_flash(ew, 1e5, -31468.27, [0.4, 0.6], GeneralizedXYFlash())
+
+    p, _, _, x = dew_pressure(ew, 343.626, [0.25, 0.75])
+    @test bubble_pressure(ew, 343.626, x)[1] ≈ p rtol = 1e-8
+    T, _, _, x = dew_temperature(ew, 1e5, [0.58, 0.42])
+    @test bubble_temperature(ew, 1e5, x)[1] ≈ T rtol = 1e-8
+
+    @test Clapeyron.RachfordRice.rachfordrice([1.0303712111738883, 0.4229469876961221], [0.95, 0.05]; K_tol = sqrt(eps())).V ≈ 0.0 atol = 1e-12
+end

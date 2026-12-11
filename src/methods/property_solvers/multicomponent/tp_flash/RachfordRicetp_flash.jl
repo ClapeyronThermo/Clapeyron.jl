@@ -106,17 +106,7 @@ function RRTPFlash(;equilibrium = :unknown,
     return RRTPFlash{eltype(m)}(m.equilibrium,m.K0,m.x0,m.y0,m.v0,m.K_tol,max_iters,m.nacc,m.noncondensables,m.nonvolatiles,m.verbose)
 end
 
-function tp_flash_impl(model::EoSModel, p, T, z, method::RRTPFlash)
-    model_cached = __tpflash_cache_model(model,p,T,z,method.equilibrium)
-    x,y,β,v,lle = tp_flash_michelsen(model_cached,p,T,z,method,true)
-    vapour_idx = lle ? -1 : 2
-    volumes = [v[1],v[2]]
-    comps = [x,y]
-    βi = [1-β ,β]
-    flash0 = FlashResult(comps,βi,volumes,FlashData(p,T,zero(β),vapour_idx))
-    g = isnan(β) ? β : first(modified_gibbs(model_cached,flash0))
-    return FlashResult(comps,βi,volumes,FlashData(p,T,g,vapour_idx))
-end
+tp_flash_impl(model::EoSModel, p, T, z, method::RRTPFlash) = tp_flash_impl_michelsen(model,p,T,z,method)
 
 tp_flash_pure(model,p,T,z,method::RRTPFlash) = tp_flash_pure_michelsen(model,p,T,z)
 

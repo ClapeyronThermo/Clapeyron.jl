@@ -126,20 +126,20 @@ function tp_flash_impl(model::EoSModel, p, T, n, method::DETPFlash)
     βi = [sum(@view(nvals[i,:])) for i in 1:numphases]
     vapour_idx = is_lle(equilibrium) ? -1 : 0
 
-    #fill liquid volumes, identify vapour phase
+    #fill liquid volumes, convert total to molar volumes, identify vapour phase
     for i in 1:numphases
         voli = volumes[i]
         if iszero(voli) && model isa PTFlashWrapper
             #we suppose liquid volume, evaluate here
             volumes[i] = volume(model,p,T,comps[i],phase = :l)
-        elseif !iszero(voli) && model isa PTFlashWrapper && is_unknown(phase) && is_zero(vapour_idx)
-            new_phase = identify_phase(model,p,T,comps[i],vol = voli)
-            if is_vapour(new_phase)
-                vapour_idx = i
+        else
+            volumes[i] = voli/βi[i]
+            if model isa PTFlashWrapper && iszero(vapour_idx)
+                is_vapour(identify_phase(model,p,T,comps[i],vol = volumes[i])) && (vapour_idx = i)
             end
         end
     end
-    if vapour_idx == 0
+    if model isa PTFlashWrapper && iszero(vapour_idx)
         vapour_idx = -1
     end
     return FlashResult(comps, βi, volumes, FlashData(p,T,g,vapour_idx))

@@ -118,6 +118,9 @@ function lnϕ!(cache::Nothing, model::EoSModel, p, T, z=SA[1.];
             vol0=nothing,
             threaded = true,
             vol = volume(model,p,T,z;phase,vol0,threaded))
+
+    is_idealmodel(model) && return (zeros(Base.promote_eltype(model,p,T,z),length(z)),vol)
+
     return lnϕ(model,p,T,z;vol)
 end
 

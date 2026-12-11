@@ -140,6 +140,7 @@ function qp_flash(model,β,_p,_z,method::FlashMethod)
 end
 
 function qp_flash_impl(model,β,p,z,method::GeneralizedXYFlash)
+    check_generalized_xy_flash(model)
     flash0 = qp_flash_x0(model,β,p,z,method)
     isone(numphases(flash0)) && return flash0
     spec = FlashSpecifications(Vfrac(2),β,pressure,p)
