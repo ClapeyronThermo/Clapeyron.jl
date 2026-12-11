@@ -221,6 +221,25 @@ and other response functions are not calculated by averaging two phases.
 Clapeyron.VT0.properties
 ```
 
+## Bulk properties from a multiphase flash
+
+Use `Clapeyron.properties(model, result)` to evaluate an existing flash
+without solving it again. Use `Clapeyron.properties(model, result, i)` for
+the contribution of active phase `i`, including its homogeneous response
+properties. Extensive quantities are scaled by each phase's mole amount;
+isothermal compressibility and isobaric expansivity remain intensive.
+The mole amounts need not sum to one.
+
+The aggregate ignores inactive phases and adds the volume, entropy, and
+energies of the active phases. When more than one phase is active, its heat
+capacities, isothermal compressibility, and isobaric expansivity are
+`NaN`, not averages of the homogeneous responses. Active solid phases
+are not supported by this fluid API.
+
+```@docs
+Clapeyron.properties
+```
+
 ## Old aliases
 
 The following functions were renamed to get rid of the `_free` naming. They still can be used, but they are considered deprecated.

@@ -600,6 +600,99 @@ Lazy iterator returning the indices of each active phase.
 each_active_phase_index(result::FlashResult) = Iterators.filter(Base.Fix1(is_active_phase,result),1:numphases(result))
 
 
+"""
+    Clapeyron.properties(model, result::FlashResult)
+    Clapeyron.properties(model, result::FlashResult, i::Integer)
+
+Return a named tuple of bulk fluid properties from an existing flash, or the
+contribution of active phase `i`. Volume, energies, entropy, and homogeneous
+heat capacities are for the actual amounts in the flash, not one mole.
+Pressure and temperature are taken from the equilibrium state.
+
+The aggregate omits inactive phases and sums each extensive property
+independently. For a multiphase aggregate the heat capacities, isothermal
+compressibility, and isobaric expansivity are NaN: a weighted average of
+homogeneous response functions is not a multiphase response. The `phases` field
+counts the active phases represented in the returned tuple. Active solid
+phases require a separate model and are not supported by this fluid API.
+"""
+function properties(model::EoSModel, result::FlashResult, i::Integer)
+    is_active_phase(result,i) || throw(ArgumentError("phase $i is inactive"))
+    fluid_phase(result,i)
+    cached = __tpflash_cache_model(model,pressure(result),temperature(result),result.compositions[i],:vle)
+    return flash_properties_phase(cached,result,i,Val(true))
+end
+
+function properties(model::EoSModel, result::FlashResult)
+    np = numphases(result,true)
+    np > 0 || throw(ArgumentError("property batch requires at least one active fluid phase"))
+    phases = each_active_phase_index(result)
+    i1 = first(phases)
+    for i in phases
+        fluid_phase(result,i)
+    end
+    cached = __tpflash_cache_model(model,pressure(result),temperature(result),result.compositions[i1],:vle)
+    np == 1 && return flash_properties_phase(cached,result,i1,Val(true))
+
+    p,T = pressure(result),temperature(result)
+    p1 = flash_properties_phase(cached,result,i1,Val(false))
+    V,A,S,U,H,G = p1.volume,p1.helmholtz_energy,p1.entropy,p1.internal_energy,p1.enthalpy,p1.gibbs_energy
+    for i in phases
+        i == i1 && continue
+        q = flash_properties_phase(cached,result,i,Val(false))
+        V += q.volume
+        A += q.helmholtz_energy
+        S += q.entropy
+        U += q.internal_energy
+        H += q.enthalpy
+        G += q.gibbs_energy
+    end
+    nan = oftype(A,NaN)
+    return flash_property_tuple(V,T,p,A,S,U,H,G,nan,nan,nan,nan,np)
+end
+
+function flash_property_tuple(V,T,p,A,S,U,H,G,Cv,Cp,κT,αp,np)
+    return (volume = V, temperature = T, pressure = p,
+            helmholtz_energy = A, entropy = S, internal_energy = U,
+            enthalpy = H, gibbs_energy = G,
+            isochoric_heat_capacity = Cv, isobaric_heat_capacity = Cp,
+            isothermal_compressibility = κT, isobaric_expansivity = αp,
+            phases = np)
+end
+
+function flash_properties_phase(model::EoSModel,result,i,::Val{response}) where response
+    p,T = pressure(result),temperature(result)
+    v,x,n = result.volumes[i],result.compositions[i],result.fractions[i]
+    if has_a_res(model)
+        if response
+            q = VT0.properties(model,n*v,T,n*x)
+            return merge(q,(pressure = p, phases = 1))
+        end
+        # Only first derivatives are needed for additive properties.
+        A,AV,AT = ∂f_vec(model,v,T,x)
+        S,U = -AT,A-T*AT
+        pv = -v*AV
+        return (volume = n*v, helmholtz_energy = n*A, entropy = n*S,
+                internal_energy = n*U, enthalpy = n*(U+pv), gibbs_energy = n*(A+pv))
+    end
+
+    phase = fluid_phase(result,i)
+    calc(f) = PT_property(model,p,T,x,phase,false,nothing,f,v)
+    V = n*v
+    A = n*calc(VT_helmholtz_energy)
+    S = n*calc(VT_entropy)
+    U = n*calc(VT_internal_energy)
+    H = n*calc(VT_enthalpy)
+    G = n*calc(VT_gibbs_energy)
+    response || return (volume = V, helmholtz_energy = A, entropy = S,
+                        internal_energy = U, enthalpy = H, gibbs_energy = G)
+    Cv = n*calc(VT_isochoric_heat_capacity)
+    Cp = n*calc(VT_isobaric_heat_capacity)
+    κT = calc(VT_isothermal_compressibility)
+    αp = calc(VT_isobaric_expansivity)
+    return flash_property_tuple(V,T,p,A,S,U,H,G,Cv,Cp,κT,αp,1)
+end
+
 function VT0.properties(model::EoSModel, result::FlashResult)
     message = "property batch requires exactly one active fluid phase"
     numphases(result, true) == 1 || throw(ArgumentError(message))
