@@ -211,6 +211,6 @@ const vdW_vl = Solvers.ChebyshevRange(
     [0.33372633790262984,-0.0002626883492755708,-5.29284541328362e-05,-2.2974444177099873e-05,-1.2993976963245751e-05,-8.462102700595303e-06,-6.027003266417114e-06,-4.5715123450466855e-06,-3.63574215444043e-06,-3.001990554286904e-06,-2.5563835181763306e-06,-2.2347435701189355e-06,-1.9987819929248585e-06,-1.8246487468939754e-06,-1.6970267719754184e-06,-1.6059148805584733e-06,-1.544804257274518e-06,-1.5096230361819063e-06,-7.490669524691518e-07])
 )
 
-_cheb_vlsat(model::vdW) = vdW_vl
-_cheb_vvsat(model::vdW) = vdW_vv
-_cheb_psat(model::vdW) = vdW_p
+SuperAncillaries.data(::vdW,::typeof(saturation_pressure)) = (vdW_p,vdW_vl,vdW_vv),true
+SuperAncillaries.saturation_pressure(model::vdW,T,method::SuperAncSaturation) = cubic_superanc_saturation_pressure(model,T,method.data)
+SuperAncillaries.saturation_temperature(model::vdW,p,method::SuperAncSaturation) = cubic_superanc_saturation_temperature(model,p,method.data)

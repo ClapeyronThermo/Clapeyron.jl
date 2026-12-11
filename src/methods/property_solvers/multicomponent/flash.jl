@@ -63,6 +63,8 @@ function Solvers.recursive_fd_value(result::FlashResult)
     return FlashResult(comps,β,vols,data)
 end
 
+
+
 function Base.copyto!(dest::FlashResult,src::FlashResult)
     @assert numphases(dest) == numphases(src)
     @assert length(dest.compositions[1]) == length(src.compositions[1])
@@ -225,7 +227,9 @@ Base.iterate(result::FlashResult, ::Val{:v}) = (result.volumes, Val(:data))
 Base.iterate(result::FlashResult, ::Val{:data}) = (result.data, Val(:done))
 Base.iterate(result::FlashResult, ::Val{:done}) = nothing
 
-Base.eltype(result::FlashResult) = Base.promote_eltype(result.compositions[1],result.volumes,result.fractions,result.data.T)
+Base.eltype(data::FlashData{R}) where R <: Number = R
+Base.eltype(data::FlashData{R}) where R = Float64
+Base.eltype(result::FlashResult) = Base.promote_eltype(result.compositions[1],result.volumes,result.fractions,result.data)
 
 function index_expansion(x::FlashResult,idr::AbstractVector)
     if length(idr) == length(x.compositions[1])

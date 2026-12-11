@@ -258,7 +258,7 @@ CAS;species;SMILES;inchikey;canonicalsmiles
 1569-2-4;1-ethoxy-2-propanol;CC(O)COCC;JOLQKTGDSGKSKJ-UHFFFAOYSA-N;CCOCC(C)O
 54839-24-6;1-ethoxy-2-propanol-acetate~|~propylene glycol ethyl ether acetate;CCOCC(C)OC(=O)C;LIPRQQHINVWJCH-LURJTMIESA-N;CCOCC(C)OC(C)=O
 628-81-9;1-ethoxybutane~|~butyl ethyl ether~|~ethyl butyl ether~|~n-butyl ethyl ether;CCCCOCC;PZHIWRCQKBBTOW-UHFFFAOYSA-N;CCCCOCC
-5756-43-4;1-ethoxy-hexane~|~ethylhexyl ether;CCOCCCCCC;ZXHQLEQLZPJIFG-UHFFFAOYSA-N;CCCCCCOCC
+5756-43-4;1-ethoxy-hexane~|~ethylhexyl ether~|~ethyl n-hexyl ether;CCOCCCCCC;ZXHQLEQLZPJIFG-UHFFFAOYSA-N;CCCCCCOCC
 16747-50-5;1-ethyl-1-methylcyclopentane~|~1-methyl-1-ethylcyclopentane;C1CCCC1(C)(CC);LETYIFNDQBJGPJ-UHFFFAOYSA-N;CCC1(C)CCCC1
 933-98-2;3-ethyl-o-xylene~|~1-ethyl-2,3-dimethylbenzene;c1(C)c(C)c(CC)ccc1;QUBBAXISAHIDNM-UHFFFAOYSA-N;CCc1cccc(C)c1C
 17851-27-3;1-ethyl-2,4,5-trimethylbenzene~|~1,2,4-trimethyl-5-ethylbenzene;CCc1c(C)cc(C)c(C)c1;IYFUQKGDILUVJG-UHFFFAOYSA-N;CCc1cc(C)c(C)cc1C
@@ -282,7 +282,7 @@ CAS;species;SMILES;inchikey;canonicalsmiles
 111-31-9;1-hexanethiol~|~hexyl mercaptan~|~n-hexyl mercaptan;CCCCCCS;PMBXCGGQNSVESQ-UHFFFAOYSA-N;CCCCCCS
 111-27-3;1-hexanol~|~hexan-1-ol;CCCCCCO;ZSIAUFGUXNUGDI-UHFFFAOYSA-N;CCCCCCO
 592-41-6;hexene~|~1-hexene~|~hex-1-ene;C=CCCCC;LIKMAJRDDDTEIG-UHFFFAOYSA-N;C=CCCCC
-66325-11-9;1-hexyl-1,2,3,4-tetrahydronaphthalene;c1cccc2c1(C(CCCCCC)CCC2);XEERAPSBBRYSRL-UHFFFAOYSA-N;CCCCCCC1CCCc2ccccc21
+66325-11-9;1-hexyl-1,2,3,4-tetrahydronaphthalene~|~1-n-hexyl-1,2,3,4-tetrahydronaphthalene;c1cccc2c1(C(CCCCCC)CCC2);XEERAPSBBRYSRL-UHFFFAOYSA-N;CCCCCCC1CCCc2ccccc21
 95-13-6;indene~|~1h-indene;c1(CC=C2)c2cccc1;YBYIRNPNPLQARY-UHFFFAOYSA-N;C1=Cc2ccccc2C1
 116-9-6;acetol~|~1-hydroxy-2-propanone;CC(=O)CO;XLSMFKSTNGKWQX-UHFFFAOYSA-N;CC(=O)CO
 542-69-8;1-iodobutane;ICCCC;KMGBZBJJOKUPIA-UHFFFAOYSA-N;CCCCI
@@ -342,7 +342,7 @@ CAS;species;SMILES;inchikey;canonicalsmiles
 71-41-0;1-pentanol~|~pentan-1-ol;CCCCCO;AMQJEAYHLZJPGS-UHFFFAOYSA-N;CCCCCO
 646-5-9;1-penten-3-yne~|~1-pentene-3-yne;CC#CC=C;FILUFGAZMJGNEN-UHFFFAOYSA-N;C=CC#CC
 871-28-3;1-penten-4-yne~|~1-pentene-4-yne;C#CCC=C;LKOBTUTURSPCEE-UHFFFAOYSA-N;C#CCC=C
-86-89-5;1-pentylnaphthalene;c1(CCCCC)cccc(cccc2)c12;FDHDUXOBMHHFFJ-UHFFFAOYSA-N;CCCCCc1cccc2ccccc12
+86-89-5;1-pentylnaphthalene~|~1-n-pentylnaphthalene;c1(CCCCC)cccc(cccc2)c12;FDHDUXOBMHHFFJ-UHFFFAOYSA-N;CCCCCc1cccc2ccccc12
 93-56-1;styrene glycol~|~1-phenyl-1,2-ethanediol;c1ccccc1C(O)C(O);PWMWNFMRSKOCEY-UHFFFAOYSA-N;OCC(O)c1ccccc1
 7775-38-4;1-phenyl-1-ethylmethanoate~|~alpha-methylbenzyl alcohol formate;c1ccccc1C(C)OC=O;RUDZCBJWUDOPTP-UHFFFAOYSA-N;CC(OC=O)c1ccccc1
 1961-96-2;1-phenyl-1h-indene;C1=CC=C2C(=C1)C=CC2C1=CC=CC=C1;PXORBAGTGTXORO-UHFFFAOYSA-N;C1=CC(c2ccccc2)c2ccccc21

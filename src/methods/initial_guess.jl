@@ -194,7 +194,12 @@ Having a critical point available results in speed ups for saturation calculatio
 By default returns `false`.
 """
 has_fast_crit_pure(model) = _has_fast_crit_pure(saturation_model(model))
-_has_fast_crit_pure(model) = false
+
+
+function _has_fast_crit_pure(model)
+    _,valid = SuperAncillaries.data(model,crit_pure)
+    return valid
+end
 
 
 """

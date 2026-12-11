@@ -478,7 +478,7 @@ ethyl isobutyl ether~|~1-ethoxy-2-methylpropane,627-02-1,519.2,3.041e6,0.000386,
 1-ethoxy-2-propanol,1569-02-4,560.4,3.748e6,0.000333,0.758144
 1-ethoxy-2-propanol-acetate~|~propylene glycol ethyl ether acetate,54839-24-6,613.0,2.76e6,0.000462,0.542485
 1-ethoxybutane~|~butyl ethyl ether~|~ethyl butyl ether~|~n-butyl ethyl ether,628-81-9,531.0,2.99e6,0.000382,0.385408
-1-ethoxy-hexane~|~ethylhexyl ether,5756-43-4,583.0,2.46e6,,0.494378
+1-ethoxy-hexane~|~ethylhexyl ether~|~ethyl n-hexyl ether,5756-43-4,583.0,2.46e6,,0.494378
 1-ethyl-1-methylcyclopentane~|~1-methyl-1-ethylcyclopentane,16747-50-5,582.0,3.02e6,0.000428,0.329811
 "3-ethyl-o-xylene~|~1-ethyl-2,3-dimethylbenzene",933-98-2,680.0,2.88e6,0.000507,0.362112
 "1-ethyl-2,4,5-trimethylbenzene~|~1,2,4-trimethyl-5-ethylbenzene",17851-27-3,687.3,2.678e6,0.00054,0.4638
@@ -497,7 +497,7 @@ heptylamine~|~1-heptanamine~|~n-heptylamine,111-68-2,607.0,2.85e6,0.000471,0.507
 1-hexadecanol,36653-82-4,768.6,1.468e6,0.00108,0.778775
 1-hexadecene,629-73-2,722.0,1.48e6,0.001008,0.724224
 1-hexanethiol~|~hexyl mercaptan~|~n-hexyl mercaptan,111-31-9,623.0,3.08e6,0.000412,0.368101
-"1-hexyl-1,2,3,4-tetrahydronaphthalene",66325-11-9,779.0,1.89e6,,0.588792
+"1-hexyl-1,2,3,4-tetrahydronaphthalene~|~1-n-hexyl-1,2,3,4-tetrahydronaphthalene",66325-11-9,779.0,1.89e6,,0.588792
 indene~|~1h-indene,95-13-6,687.0,3.82e6,0.000368,0.333766
 acetol~|~1-hydroxy-2-propanone,116-09-6,596.0,5.74e6,,0.773579
 1-iodobutane,542-69-8,614.7,3.686e6,,0.279059
@@ -553,7 +553,7 @@ n-methylpyrrolidine~|~1-methyl-pyrrolidine,120-94-5,550.0,4.2e6,0.0003,0.225755
 1-pentanethiol~|~pentyl mercaptan~|~n-pentyl mercaptan,110-66-7,598.0,3.47e6,0.000359,0.320705
 1-penten-3-yne~|~1-pentene-3-yne,646-05-9,520.0,4.4e6,,0.252309
 1-penten-4-yne~|~1-pentene-4-yne,871-28-3,503.0,4.4e6,0.000256,0.178636
-1-pentylnaphthalene,86-89-5,803.0,2.44e6,,0.535388
+1-pentylnaphthalene~|~1-n-pentylnaphthalene,86-89-5,803.0,2.44e6,,0.535388
 "styrene glycol~|~1-phenyl-1,2-ethanediol",93-56-1,776.4,3.924e6,0.000408,0.615905
 1-phenyl-1-ethylmethanoate~|~alpha-methylbenzyl alcohol formate,7775-38-4,690.0,3.23e6,0.000449,0.437667
 1-phenyl-1h-indene,1961-96-2,865.0,2.76e6,,0.47032

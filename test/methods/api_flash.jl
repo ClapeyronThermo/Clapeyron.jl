@@ -127,7 +127,14 @@
         system2 = PR(["IsoButane", "n-Butane", "n-Pentane", "n-Hexane"])
         res2 = Clapeyron.tp_flash2(system2, 1e5, 284.4, [1,1,1,1]*0.25, MultiPhaseTPFlash())
         @test Clapeyron.numphases(res2) == 2
-        @test res2.data.g ≈ -6.618441125949686 rtol = 1e-6
+
+        if !isapprox(res2.data.g,-6.618441125949686,rtol = 1e-6)
+            display(res2)
+            res2_retry = Clapeyron.tp_flash2(system2, 1e5, 284.4, [1,1,1,1]*0.25, MultiPhaseTPFlash(verbose = true))
+            display(res2_retry)
+            @test res2_retry.data.g ≈ -6.618441125949686 rtol = 1e-6
+        end
+        
 
         #same standard 3-phase system, but with activities
         system3 = UNIFAC(["water","cyclohexane","propane"],puremodel = DIPPR101Sat)

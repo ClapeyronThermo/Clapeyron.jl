@@ -1030,6 +1030,48 @@ function CubicModel(cubicmodel::Type{T},params,components;
     return cubicmodel(_components,init_alpha,init_mixing,init_translation,cubicparams,init_idealmodel,references)
 end
 
+function cubic_superanc_saturation_pressure(model,T,data)
+    a,b,c = cubic_ab(model,1e-3,T)
+    T̃ = T*Rgas(model)*b/a
+    p_anc,rhol_anc,rhov_anc = data
+    T̃min = p_anc.range[1]
+    T̃max = p_anc.range[end]
+    if !(T̃min <= T̃ <= T̃max)
+        nan = oftype(T̃,NaN)
+        return nan,nan,nan
+    end
+    Vl = b/Solvers.cheb_eval(rhol_anc,T̃) - c
+    Vv = b/Solvers.cheb_eval(rhov_anc,T̃) - c
+    p_sat = Solvers.cheb_eval(p_anc,T̃)*a/(b*b)
+    return p_sat,Vl,Vv
+end
+
+function cubic_superanc_saturation_temperature(model,p,data)
+    p_anc,rhol_anc,rhov_anc = data
+
+    function f0(τ)
+        T = 1/τ
+        a,b,_ = cubic_ab(model,1e-3,T)
+        T̃ = T*Rgas(model)*b/a
+        p̃ = Solvers.cheb_eval(p_anc,T̃)
+        return p̃ - p*b*b/a
+    end
+
+    Tc,Pc,_ = crit_pure(model)
+    a07,b07,_ = cubic_ab(model,1e-3,0.7Tc)
+    T̃07 = 0.7*Tc*Rgas(model)*b07/a07
+    p07 = Solvers.cheb_eval(p_anc,T̃07)*a07/(b07*b07)
+    ω = -log10(p07/Pc) - 1.0
+    T0 = Tc/(1 - log(p/Pc)/(5.3726985503194395*(1+ω)))
+    prob = Roots.ZeroProblem(f0,1/T0)
+    T = 1/Roots.solve(prob)
+    a,b,c = cubic_ab(model,1e-3,T)
+    T̃ = T*Rgas(model)*b/a
+    Vl = b/Solvers.cheb_eval(rhol_anc,T̃) - c
+    Vv = b/Solvers.cheb_eval(rhov_anc,T̃) - c
+    return T,Vl,Vv
+end
+
 export CubicModel
 @public ab_premixing
 @public cubic_ab

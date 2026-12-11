@@ -60,7 +60,7 @@ iPCSAFT
 export iPCSAFT
 
 default_references(::Type{iPCSAFT}) = ["10.1021/acs.iecr.9b04660"]
-default_locations(::Type{iPCSAFT}) = ["SAFT/PCSAFT/iPCSAFT/iPCSAFT_like.csv"]
+default_locations(::Type{iPCSAFT}) = ["SAFT/PCSAFT/iPCSAFT/iPCSAFT_like.csv","properties/molarmass.csv"]
 
 function lb_volume(model::iPCSAFTModel, T, z)
     c = model.params.v_shift.values
@@ -116,3 +116,25 @@ function  Δ(model::iPCSAFT, V, T, z,_data=@f(data))
     end
     return Δout
 end
+
+function SuperAncillaries.data(model::iPCSAFT,::typeof(crit_pure))
+    superanc_data = PCSAFT_superanc_Tc,PCSAFT_superanc_rhoc
+    m = model.params.segment.values[1]
+    valid = isone(length(model)) && iszero(length(model.params.epsilon_assoc.values.values)) && 1.0 <= m <= 64.0
+    return superanc_data, valid
+end
+
+function SuperAncillaries.crit_pure(model::iPCSAFT,data) 
+    Tc,Pc,Vc = pcsaft_superanc_crit_pure(model,data)
+    c = model.params.v_shift.values[1]
+    return Tc,Pc,Vc + c
+end
+
+function SuperAncillaries.critical_density(model::iPCSAFT,data) 
+    Vc = pcsaft_superanc_critical_density(model,data)
+    c = model.params.v_shift.values[1]
+    return Vc + c
+end
+
+SuperAncillaries.critical_temperature(model::iPCSAFT,data) = pcsaft_superanc_critical_temperature(model,data)
+SuperAncillaries.critical_pressure(model::iPCSAFT,data) = pcsaft_superanc_critical_pressure(model,data)
