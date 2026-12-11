@@ -305,10 +305,11 @@ end
 
 Same as [`residual_first_second_derivative`](@ref), but additionally returns:
 
-    S(β) = Σᵢ zᵢ |Kᵢ - 1| / |1 + β (Kᵢ - 1)| / Σᵢ zᵢ
+    S(β) = Σᵢ zᵢ (Kᵢ + 1) / |1 + β (Kᵢ - 1)| / Σᵢ zᵢ
 
-the sum of the absolute values of the terms that make up `F`. Since `F` is a sum of terms of
-both signs, `S` is the natural scale of its floating-point rounding error: a residual with
+the sum of the absolute values of the terms that are summed to compute `F` (`zᵢKᵢ/(1 + β(Kᵢ - 1))` and
+`zᵢ/(1 + β(Kᵢ - 1))`). Since `F` is a sum of terms of both signs, `S` is the natural scale of its
+floating-point rounding error: a residual with
 `|F| <= C * eps * S` cannot be distinguished from zero. The solver uses this as its convergence
 criterion.
 
@@ -352,7 +353,7 @@ function residual_first_second_derivative_error(RR::RachfordRiceResidual,βv::B,
         KD³ = KD²*KD
         ∂res -= zi*KD²
         ∂2res += 2*zi*KD³
-        S += zi*abs(KD)
+        S += zi*(abs(KD1) + abs(KD2))
     end
     invsumz = 1/sum(z)
     res += res_KD2
@@ -471,7 +472,7 @@ function rr_status(RR::RachfordRiceResidual;K_tol = 4*eps(eltype(RR)))
     return status
 end
 
-function rr_status(RRS::RRState;K_tol = 4*eps(eltype(RR)))
+function rr_status(RRS::RRState;K_tol = 4*eps(eltype(RRS.RR)))
 
     if rrstate_absolute_liquid(RRS)
         return RRLiquid
@@ -483,7 +484,7 @@ function rr_status(RRS::RRState;K_tol = 4*eps(eltype(RR)))
     return rr_status(RRS.RR;K_tol)
 end
 
-function rr_initial_state(RRS::RRState,β0 = nothing; K_tol = 4*eps(eltype(RR)))
+function rr_initial_state(RRS::RRState,β0 = nothing; K_tol = 4*eps(eltype(RRS.RR)))
     
     RR = RRS.RR
     status = rr_status(RRS; K_tol)

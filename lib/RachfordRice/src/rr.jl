@@ -260,7 +260,7 @@ function rrsolve(RRS::RRState,β0,limits)
         βlo,βhi = minmax(β,βmax)
         return __rrsolve(RR,βx,βlo,βhi)
     else
-        return __rrsolve(RR,β)
+        return __rrsolve(RR,β,βmin,βmax)
     end
 end
 
