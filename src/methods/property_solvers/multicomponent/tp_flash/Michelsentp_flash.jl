@@ -178,21 +178,32 @@ end
 #hook to precalculate things with the activity model.
 __tpflash_cache_model(model::EoSModel,p,T,z,equilibrium) = model
 
-function tp_flash_impl(model::EoSModel,p,T,z,method::MichelsenTPFlash)
+tp_flash_impl(model::EoSModel,p,T,z,method::MichelsenTPFlash) = tp_flash_impl_michelsen(model,p,T,z,method)
+
+function tp_flash_impl_michelsen(model,p,T,z,method)
     model_cached = __tpflash_cache_model(model,p,T,z,method.equilibrium)
-    x,y,β,v,lle = tp_flash_michelsen(model_cached,p,T,z,method,true)
+    result = tp_flash_michelsen_result(model_cached,p,T,z,method)
+    # LLE initial point was chosen automatically -> check for more stable vapour phase
+    if is_unknown(method.equilibrium) && result.data.vapour_idx == -1
+        result_vle = tp_flash_michelsen_result(model_cached,p,T,z,method,:vle)
+        result_vle.data.g < result.data.g && return result_vle
+    end
+    return result
+end
+
+function tp_flash_michelsen_result(model,p,T,z,method,equilibrium = method.equilibrium)
+    x,y,β,v,lle = tp_flash_michelsen(model,p,T,z,method,true,equilibrium)
     vapour_idx = lle ? -1 : 2
     volumes = [v[1],v[2]]
     comps = [x,y]
     βi = [1-β ,β]
     flash0 = FlashResult(comps,βi,volumes,FlashData(p,T,zero(β),vapour_idx))
-    g = isnan(β) ? β : first(modified_gibbs(model_cached,flash0))
+    g = isnan(β) ? β : first(modified_gibbs(model,flash0))
     return FlashResult(comps,βi,volumes,FlashData(p,T,g,vapour_idx))
 end
 
-function tp_flash_michelsen(model_full::EoSModel, p, T, z_full, method = MichelsenTPFlash(), reduced = false)
+function tp_flash_michelsen(model_full::EoSModel, p, T, z_full, method = MichelsenTPFlash(), reduced = false, equilibrium = method.equilibrium)
 
-    equilibrium = method.equilibrium
     K0 = method.K0
     x0 = method.x0
     y0 = method.y0
@@ -524,6 +535,10 @@ verbose &&
             vx,vy = vz,vz
         end
     end
+
+    #the incipient phase of a single-phase result is not normalized by the RR update
+    x ./= sum(x)
+    y ./= sum(y)
 
     #activity models don't need volume calculations for the flash calculation.
     #but we return volumes, so we calculate those at the end.

@@ -309,21 +309,15 @@ function solve1_update_state(state, x, fx; full_iter=true)
 end
 
 
-function solve1_new_iter(old_state,x,fx,dfx = nothing;full_iter = true)
-    ∂fx = dfx === nothing ? fx : oftype(fx,dfx)
+function solve1_new_iter(old_state,x,fx;full_iter = true)
     state = solve1_update_state(old_state,x,fx;full_iter)
     xx,fxx,α,status = state
     if status == :iter0
-        if dfx === nothing
-            x0 = x
-        else
-            x0 = (x - (1 - α)*f/∂fx)
-        end
-        return x0,state
+        return x,state
     elseif status == :iter_initial
         xa,xb,_ = xx
         fa,fb,_ = fxx
-        dfdx = dfx === nothing ? ((fb - fa)/(xb - xa)) : ∂fx   
+        dfdx = (fb - fa)/(xb - xa)
         xnew = (xa - (1 - α)*fa/dfdx)
         return xnew,state
     elseif status == :iter_full
@@ -334,30 +328,12 @@ function solve1_new_iter(old_state,x,fx,dfx = nothing;full_iter = true)
             xlo, xhi = extrema((x1,x2,x3))
             span = xhi - xlo
             if !(xlo - span < xnew < xhi + span)
-                dfdx = dfx === nothing ? ((f2 - f1) / (x2 - x1)) : ∂fx
+                dfdx = (f2 - f1) / (x2 - x1)
                 xnew = x1 - f1 / dfdx
             end
         else
-            dfdx = dfx === nothing ? ((f2 - f1) / (x2 - x1)) : ∂fx
+            dfdx = (f2 - f1) / (x2 - x1)
             xnew = x1 - f1 / dfdx
-        end
-
-        if f1*f2 < 0
-            xlo,xhi = minmax(x1,x2)
-            if !(xlo <= xnew <= xhi)
-                xm = 0.5*(xlo + xhi)
-                xrf = (fb * a - fa * b) / (fb - fa)
-
-            if xlo < xrf < xhi
-                # Check Illinois adjustment: if regula falsi keeps one side fixed,
-                # the Illinois half-weight step can do better.
-                fa_ill = fa / 2
-                xill = ((fb) * a - fa_ill * b) / (fb - fa_ill)
-                xnew = (xlo < xill < xhi) ? xill : xrf
-            else
-                xnew = xm  # regula falsi left the bracket, bisect
-            end
-            end
         end
 
         return xnew, state

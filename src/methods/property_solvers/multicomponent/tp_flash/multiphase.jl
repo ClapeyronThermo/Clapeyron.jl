@@ -276,7 +276,8 @@ function tp_flash_multi(model,p,T,nn,options = MultiPhaseTPFlash())
             verbose && @info (repr("text/plain",result))
             #add/remove phases
             δn_remove = _remove_phases!(model,p,T,z,_result,cache,options)
-            if !δn_remove
+            #a single remaining phase still needs a stability test
+            if !δn_remove || isone(numphases(result))
                 δn_add = _add_phases!(model,p,T,z,_result,cache,options)
             else
                 verbose && @info "[MPFLASH] removing phases:"
@@ -304,13 +305,16 @@ function tp_flash_multi(model,p,T,nn,options = MultiPhaseTPFlash())
         verbose && @info("[MPFLASH] final cleanup: removed duplicate/degenerate phases")
     end
 
+    set_idx_vapour!(idx_vapour,model,result)
     idx_vapour_final = iszero(idx_vapour[]) ? -1 : idx_vapour[]
 
     if !isfinite(gmix)
         gmix,_ = modified_gibbs(model,result;vapour_phase_index=idx_vapour_final)
     end
 
-    return FlashResult(result.compositions,result.fractions,result.volumes, FlashData(p,T,gmix,idx_vapour_final))
+    final_result = FlashResult(result.compositions,result.fractions,result.volumes, FlashData(p,T,gmix,idx_vapour_final))
+    model isa PTFlashWrapper && update_volume!(model,final_result)
+    return final_result
 end
 
 function neq_converged(model,p,T,z,result)
@@ -334,8 +338,7 @@ function tp_flash_multi_ss!(model,p,T,z,_result,ss_cache,options)
     βi .= βi[idx]
     volumes .= volumes[idx]
     if idx_vapour[] != 0
-        new_idx_vapour = idx[idx_vapour[]]
-        idx_vapour[] = new_idx_vapour
+        idx_vapour[] = findfirst(==(idx_vapour[]),idx)
     end
 
     #set the initial values to 0
@@ -766,7 +769,7 @@ function _add_phases!(model,p,T,z,_result,cache,options)
     np = length(comps)
     nc = length(z)
     verbose = options.verbose
-    np == nc && return false
+    np > nc && return false
 
     #np >= max_phases && return 0 #we cannot add new phases here
     iter = np
@@ -846,6 +849,7 @@ function _add_phases!(model,p,T,z,_result,cache,options)
     tpd_tol = 1e-12
     # println("[MPFLASH] _add_phases!: min(tpds)=", minimum(tpds), ", tol=", tpd_tol)
     (minimum(tpds) > -tpd_tol) && return false
+    np == nc && return _replace_phase!(model,p,T,z,_result,tpds,found_tpd,found_tpd_volumes,phases_tpd)
     #check our current phases and the trial ones
     for ii in eachindex(found_tpd)
         for jj in eachindex(comps)
@@ -916,6 +920,35 @@ function _add_phases!(model,p,T,z,_result,cache,options)
     return false
 end
 
+#np == nc: the phase rule does not allow a new phase, replace the existing phase that results in the lowest Gibbs energy
+function _replace_phase!(model,p,T,z,_result,tpds,found_tpd,found_tpd_volumes,phases_tpd)
+    result, idx_vapour = _result
+    comps, β, volumes = result.compositions,result.fractions,result.volumes
+    ii = argmin(tpds)[1]
+    y,vy = found_tpd[ii],found_tpd_volumes[ii]
+    y_vapour = is_vapour(is_unknown(phases_tpd[ii]) ? identify_phase(model,p,T,y,vol = vy) : phases_tpd[ii])
+    gbest,_ = modified_gibbs(model,result,vapour_phase_index = idx_vapour[])
+    kbest,βbest,idx_best = 0,β,idx_vapour[]
+    for k in eachindex(comps)
+        y_vapour && idx_vapour[] != 0 && k != idx_vapour[] && continue
+        comps_k = [j == k ? y : comps[j] for j in eachindex(comps)]
+        βk = reduce(hcat,comps_k) \ z
+        (all(isfinite,βk) && minimum(βk) >= 0) || continue
+        idx_k = y_vapour ? k : (idx_vapour[] == k ? 0 : idx_vapour[])
+        volumes_k = [j == k ? vy : volumes[j] for j in eachindex(comps)]
+        gk,_ = modified_gibbs(model,FlashResult(comps_k,βk,volumes_k,FlashData(p,T)),vapour_phase_index = idx_k)
+        if gk < gbest
+            gbest,kbest,βbest,idx_best = gk,k,βk,idx_k
+        end
+    end
+    iszero(kbest) && return false
+    comps[kbest] = copy(y)
+    volumes[kbest] = vy
+    β .= βbest
+    idx_vapour[] = idx_best
+    return true
+end
+
 #find the phase with the minimum βi. if mixing that phase with any other phase generates
 #a more stable phase, remove it
 function _remove_phases!(model,p,T,z,_result,cache,options)
@@ -947,6 +980,8 @@ function _remove_phases!(model,p,T,z,_result,cache,options)
     if !isempty(β_remove)
         #remove all phases with negative values
         delete_phase!(result,β_remove)
+        #a single phase cannot be reconstituted, it needs a stability test instead
+        isone(numphases(result)) && return true
 
         #add a new phase and reconstitute it
         push!(comps,similar(comps[1]))
@@ -1013,6 +1048,10 @@ end
 
 function set_idx_vapour!(idx_vapour,model,result)
     idx_vapour[] != 0 && return idx_vapour[]
+    if result.data.vapour_idx > 0
+        idx_vapour[] = result.data.vapour_idx
+        return idx_vapour[]
+    end
 
     np = numphases(result)
     p,T = result.data.p,result.data.T
