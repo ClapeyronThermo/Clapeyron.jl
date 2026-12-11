@@ -53,6 +53,4 @@ function saturation_temperature_impl(model,p,method::SuperAncSaturation)
     return SuperAncillaries.saturation_temperature(model,p,init_method)
 end
 
-
-
 export SuperAncSaturation
