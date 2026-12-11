@@ -826,6 +826,11 @@ function GeneralizedXYFlash(;equilibrium = :unknown,
     return GeneralizedXYFlash{S,TT}(equilibrium,T0,p0,K0,x0,y0,_v0,atol,rtol,max_iters,verbose)
 end
 
+function check_generalized_xy_flash(model)
+    has_a_res(model) && return nothing
+    throw(ArgumentError("GeneralizedXYFlash requires a model with a residual Helmholtz energy, $(nameof(typeof(model))) does not have one. Use RRXYFlash (or RRQXFlash for vapour-fraction specifications) instead."))
+end
+
 function px_flash_x0(model,p,x,z,spec::F,method) where F
     verbose = get_verbosity(method)
     if spec == temperature

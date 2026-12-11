@@ -64,6 +64,7 @@ function ts_flash(model,_T,_s,_z,method::FlashMethod)
 end
 
 function ts_flash_impl(model,T,s,z,method::GeneralizedXYFlash)
+    check_generalized_xy_flash(model)
     flash0 = tx_flash_x0(model,T,s,z,entropy,method)
     isone(numphases(flash0)) && return flash0
     spec = FlashSpecifications(entropy,s,temperature,T)

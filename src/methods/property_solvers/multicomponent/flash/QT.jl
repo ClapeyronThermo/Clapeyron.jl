@@ -140,6 +140,7 @@ function qt_flash(model,β,_T,_z,method::FlashMethod)
 end
 
 function qt_flash_impl(model,β,T,z,method::GeneralizedXYFlash)
+    check_generalized_xy_flash(model)
     flash0 = qt_flash_x0(model,β,T,z,method)
     isone(numphases(flash0)) && return flash0
     spec = FlashSpecifications(Vfrac(2),β,temperature,T)
