@@ -208,29 +208,41 @@ end
 function ∫odr(d,ξ1,ξ2,γ12,ξx1,ξx2,cosγ12)
     if iszero(d)
         cosΘ = 2*ξ1*ξ2 - ξx1*ξx2*cosγ12
-        _I = -cosΘ*5/18
-    else
-        A12 = ξ1*ξ2 + ξx1*ξx2*cosγ12
-        a = 3*ξ1*ξ2-A12
-        b = d*(ξ1-ξ2)*(A12-3)
-        c = -d^2*(A12^2-4A12+3)
-        f = 2d*(ξ1-ξ2)
-        f2 = f*f
-        f3 = f2*f
-
-        g = -2d^2*(A12-1)
-        g2 = g*g
-
-        _I = -(1/(3*(f2 - 4*g)^2))*((1/((1 + f + g)^(
-            3/2)))*(2*c*(2 + f)*(-8 - 8*f + f2 - 12*g) +
-            2*b*(3*f3 + 8*g2 + 2*f2*(6 + g) + 4*f*(2 + 3*g)) -
-            2*a*(3*f3 + 8*g + 4*f*g*(3 + 2*g) + 2*f2*(1 + 6*g))) + (
-            1/((9 + 6*f + 4*g)^(3/2))) *
-            4*(-4*c*(3 + f)*(-12*f + f2 - 6*(3 + 2*g)) -
-            2*b*(9*f3 + 16*g2 + 18*f*(3 + 2*g) + f2*(54 + 4*g)) +
-            a*(27*f3 + 108*g + 9*f2*(3 + 8*g) + 4*f*g*(27 + 8*g))))
+        return -cosΘ*5/18
     end
-    return _I
+
+    # Write the squared dipole separation as q² + h², with
+    # q = r + s and h² the squared transverse displacement.
+    A12 = ξ1*ξ2 + ξx1*ξx2*cosγ12
+    s = d*(ξ1-ξ2)
+    h2 = d^2*((ξx1-ξx2)^2 + 2*ξx1*ξx2*(1-cosγ12))
+    a = 3*ξ1*ξ2-A12
+    b = s*(A12-3)
+    c = (h2+s^2)*(A12-3)/2
+    # The integrand in q is -(a*q² + bq*q + cq)/(q²+h²)^(5/2).
+    bq = b - 2*a*s
+    cq = c - s*(b-a*s)
+
+    q0,q1 = 1+s,1.5+s
+    R0,R1 = q0^2+h2,q1^2+h2
+    r0,r1 = sqrt(R0),sqrt(R1)
+    t0,t1 = q0/r0,q1/r1
+
+    # The endpoint primitives use t = q/sqrt(q²+h²), with
+    # D = (t1-t0)/h² and E = (1-t0*t1)/h². When q has the
+    # same sign at both endpoints, rationalize both differences
+    # before dividing by h²: the radial integral is regular at h²=0.
+    if q0*q1 >= 0
+        D = (q1-q0)*(q1+q0)/(R0*R1*(t1+t0))
+        E = (R0+q1^2)/(r0*r1*(r0*r1+q0*q1))
+    else
+        D = (t1-t0)/h2
+        E = (1-t0*t1)/h2
+    end
+    J0 = D*(inv(R0)+inv(R1)+E)/3
+    J1 = (inv(R0*r0)-inv(R1*r1))/3
+    J2 = D*(t0^2+t0*t1+t1^2)/3
+    return -(a*J2+bq*J1+cq*J0)
 end
 
 function ∫∫∫Odξ₁dξ₂dγ12_I(x,data)
