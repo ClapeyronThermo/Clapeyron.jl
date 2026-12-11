@@ -32,6 +32,7 @@ include_distributed("base/qa.jl",5)
 
 include_distributed("models/saft_pc.jl",1)
 include_distributed("models/cubic.jl",3)
+include_distributed("models/cubic_small_soave.jl",3)
 include_distributed("models/saft_others.jl",3)
 include_distributed("models/others.jl",1)
 include_distributed("models/saft_vr.jl",2)
