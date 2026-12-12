@@ -185,6 +185,17 @@
         @test vl_pure2 ≈ 2*vl_pure1
         @test p_pure1 ≈ p_pure2
     end
+
+    @testset "Single component - critical point superancillary" begin
+        model = PCSAFT("propane")
+        data, valid = Clapeyron.SuperAncillaries.data(model, Clapeyron.crit_pure)
+        @test valid
+        Tc, Pc, Vc = Clapeyron.SuperAncillaries.crit_pure(model, data)
+        @test Clapeyron.SuperAncillaries.critical_temperature(model, data) == Tc
+        @test Clapeyron.SuperAncillaries.critical_pressure(model, data) == Pc
+        @test Clapeyron.SuperAncillaries.critical_density(model, data) ≈ 1/Vc
+        @test (Tc, Pc, Vc) == Clapeyron.crit_pure(model)
+    end
 end
 GC.gc()
 
