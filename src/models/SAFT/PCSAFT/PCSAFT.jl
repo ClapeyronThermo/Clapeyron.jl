@@ -328,10 +328,10 @@ SuperAncillaries.critical_pressure(model::PCSAFT,data) = pcsaft_superanc_critica
 
 function pcsaft_superanc_crit_pure(model::PCSAFT,data)
     tc_anc,rhoc_anc = data
-    m⁻¹ = 1/m
+    m⁻¹ = 1/model.params.segment[1]
     ϵ = model.params.epsilon[1]
     ρ̃c = Solvers.cheb_eval(rhoc_anc,m⁻¹)
-    T̃c = Solvers.cheb_eval(tc_anc.Tc,m⁻¹)
+    T̃c = Solvers.cheb_eval(tc_anc,m⁻¹)
     Tc = T̃c*ϵ
     σ = model.params.sigma[1] + Δsigma(model,Tc,1)
     Vc =  (N_A*σ*σ*σ)/ρ̃c
@@ -341,17 +341,18 @@ end
 
 function pcsaft_superanc_critical_density(model,data)
     _,rhoc_anc = data
-    m⁻¹ = 1/m
-    σ = model.params.sigma[1]
+    m⁻¹ = 1/model.params.segment[1]
+    Tc = pcsaft_superanc_critical_temperature(model,data)
+    σ = model.params.sigma[1] + Δsigma(model,Tc,1)
     ρ̃c = Solvers.cheb_eval(rhoc_anc,m⁻¹)
     return ρ̃c/(N_A*σ*σ*σ)
 end
 
 function pcsaft_superanc_critical_temperature(model,data)
     tc_anc,_ = data
-    m⁻¹ = 1/m
+    m⁻¹ = 1/model.params.segment[1]
     ϵ = model.params.epsilon[1]
-    T̃c = Solvers.cheb_eval(tc_anc.Tc,m⁻¹)
+    T̃c = Solvers.cheb_eval(tc_anc,m⁻¹)
     Tc = T̃c*ϵ
     return Tc
 end

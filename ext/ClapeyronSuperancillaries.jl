@@ -85,7 +85,7 @@ end
 =#
 struct SuperAncPCSAFTViaEoSAncillaries end
 
-C.SuperAncillaries.data(model::SuperancPCSAFT,::typeof(C.saturation_pressure)) = SuperAncPCSAFTViaEoSAncillaries(),valid
+C.SuperAncillaries.data(model::SuperancPCSAFT,::typeof(C.saturation_pressure)) = SuperAncPCSAFTViaEoSAncillaries(),can_superanc(model)
 
 
 function C.SuperAncillaries.saturation_pressure(model::SuperancPCSAFT,T,method::C.SuperAncSaturation)
@@ -107,31 +107,31 @@ end
 
 
 function C.SuperAncillaries.saturation_temperature(model::SuperancPCSAFT,p,method::C.SuperAncSaturation)
-    m,ϵ,σ = get_pcsaft_consts(model)
-    σ += Δσ(model,T)
+    m,ϵ,σ0 = get_pcsaft_consts(model)
     m⁻¹ = 1/m
 
-    tc_anc,rhoc_anc = C.SuperAncillaries.data(model,crit_pure)
+    tc_anc,rhoc_anc = C.SuperAncillaries.data(model,C.crit_pure)
+    ρ̃c = C.Solvers.cheb_eval(rhoc_anc,m⁻¹)
+    T̃c = C.Solvers.cheb_eval(tc_anc,m⁻¹)
+
+    #the segment diameter correction is temperature dependent, evaluate it at the critical temperature
+    Tc = T̃c*ϵ
+    σ = σ0 + Δσ(model,Tc)
     N_Aσ3 = C.N_A*σ*σ*σ
 
     c = pcsaft_translation(model)
-    ρ̃c = Solvers.cheb_eval(rhoc_anc,m⁻¹)
-    T̃c = Solvers.cheb_eval(tc_anc.Tc,m⁻¹)
-    
-    #check if we are within range
-    Tc = T̃c*ϵ 
-    vc =  (N_A*σ*σ*σ)/ρ̃c + c
-    Pc = pressure(model,vc,Tc)
+    vc =  N_Aσ3/ρ̃c + c
+    Pc = C.pressure(model,vc,Tc)
     nan = oftype(Pc,NaN)
     Pc < p && return nan,nan,nan
 
-    T̃lo = T̃c*exp(-2.20078778)*m⁻¹^-0.37627892
-    Tlo = T̃lo*ϵ
+    T̃min = T̃c*exp(-2.20078778)*m⁻¹^-0.37627892
+    Tlo = T̃min*ϵ
     ρ̃l_lo = ES._pcsaft_rholsat(zero(Pc),m⁻¹)
     vl_lo = N_Aσ3/ρ̃l_lo
-    plo = pressure(model,vl_lo,Tlo)
+    plo = C.pressure(model,vl_lo,Tlo)
     plo > p && return nan,nan,nan
-    ps = N_Aσ3/(Rgas(model)*ϵ)
+    ps = N_Aσ3/(C.Rgas(model)*ϵ)
     p̄ = p*ps
     
     #solve: find theta such as pressure(model,superancillary(v),T) == p_obj
@@ -140,7 +140,7 @@ function C.SuperAncillaries.saturation_temperature(model::SuperancPCSAFT,p,metho
         vli = N_Aσ3/ρ̃vi
         T̃i = T̃min + θ*(T̃c - T̃min)
         Ti = T̃i*ϵ
-        p̄_i = pressure(model,vli,Ti)*ps
+        p̄_i = C.pressure(model,vli,Ti)*ps
         return p̄ - p̄_i 
     end
 
