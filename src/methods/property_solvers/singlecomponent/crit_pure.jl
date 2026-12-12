@@ -12,14 +12,13 @@ crit_pure
 
 function crit_pure(model::EoSModel)
     satmodel = saturation_model(model)
-    if satmodel == model
-        return crit_pure(model,nothing)
-    end
-
     crit_data,valid = SuperAncillaries.data(satmodel,crit_pure)
     superancillary_enabled = SUPERANC_ENABLED[]
     if valid && superancillary_enabled
         return SuperAncillaries.crit_pure(satmodel,crit_data)
+    end
+    if satmodel == model
+        return crit_pure(model,nothing)
     end
     return crit_pure(satmodel) #overloaded somewhere
 end
