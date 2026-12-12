@@ -18,11 +18,11 @@ function T_scale(model::MultiFluid, z, ::TillnerRothFriendMixing, ∑z)
     kt = 0.9648407
     α = 1.125455
     iw, ia = _water_ammonia_indices(model)
-    
-    Tcw,Tca = Tc[iw],Tc[ia]
+
+    Tcw, Tca = Tc[iw], Tc[ia]
     xw, xa = z[iw]/∑z, z[ia]/∑z
     T12_2 = kt*(Tcw + Tca) #2*T12
-    return xw*xw*Tcw + xa*xa*Tca + xa*(1 - xa^α) * T12_2
+    return xw*xw*Tcw + xa*xa*Tca + xa * (1 - xa^α) * T12_2
 end
 
 function v_scale(model::MultiFluid, z, ::TillnerRothFriendMixing, ∑z)
@@ -31,13 +31,12 @@ function v_scale(model::MultiFluid, z, ::TillnerRothFriendMixing, ∑z)
     kv = 1.2395117
     β = 0.8978069
     iw, ia = _water_ammonia_indices(model)
-    Vcw,Vca = Vc[iw],Vc[ia]
+    Vcw, Vca = Vc[iw], Vc[ia]
     xw, xa = z[iw]/∑z, z[ia]/∑z
     V12_2 = kv*(Vcw + Vca) #2*V12
-    return xw*xw*Vcw + xa*xa*Vca + xa*(1 - xa^β) * V12_2
+    return xw*xw*Vcw + xa*xa*Vca + xa * (1 - xa^β) * V12_2
 end
 
 is_splittable(::TillnerRothFriendMixing) = false
 
 export TillnerRothFriendMixing
-

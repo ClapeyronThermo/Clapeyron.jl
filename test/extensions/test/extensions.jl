@@ -1,35 +1,34 @@
 Clapeyron.use_superancillaries!(false)
 
 @testset "Superancillaries.jl Extension" begin
-        
     pc = PCSAFT("eicosane")
     pc2 = pharmaPCSAFT("oxygen")
     cubic = tcPR(["water"])
-    
+
     crit_pc = crit_pure(pc)
-    sat_cubic = saturation_pressure(cubic,373.15)
-    sat_pc2 = saturation_pressure(pc2,150.0)
-    
+    sat_cubic = saturation_pressure(cubic, 373.15)
+    sat_pc2 = saturation_pressure(pc2, 150.0)
+
     Clapeyron.use_superancillaries!(true)
-    
+
     crit_sa_pc = crit_pure(pc)
-    sat_sa_cubic = saturation_pressure(cubic,373.15)
-    sat_sa_pc2 = saturation_pressure(pc2,150.0)
+    sat_sa_cubic = saturation_pressure(cubic, 373.15)
+    sat_sa_pc2 = saturation_pressure(pc2, 150.0)
 
     @test crit_pc[1] ≈ crit_sa_pc[1] rtol = 1e-6
     @test crit_pc[3] ≈ crit_sa_pc[3] rtol = 1e-6
-    
+
     @test sat_cubic[1] ≈ sat_sa_cubic[1] rtol = 1e-6
     @test sat_cubic[2] ≈ sat_sa_cubic[2] rtol = 1e-6
     @test sat_cubic[3] ≈ sat_sa_cubic[3] rtol = 1e-6
-    
+
     @test sat_pc2[1] ≈ sat_sa_pc2[1] rtol = 1e-6
     @test sat_pc2[2] ≈ sat_sa_pc2[2] rtol = 1e-6
     @test sat_pc2[3] ≈ sat_sa_pc2[3] rtol = 1e-6
 end
 
 @testset "MultiComponentFlash.jl Extension" begin
-    system = PCSAFT(["water","cyclohexane","propane"])
+    system = PCSAFT(["water", "cyclohexane", "propane"])
     T = 298.15
     p = 1e5
     z = [0.333, 0.333, 0.334]
@@ -39,18 +38,17 @@ end
     #vapour test, using MCF api
     cond = (p = 5e6, T = 303.15, z = [0.4, 0.6])
     vapour_model = PR78(["hydrogen", "methane"])
-    vapour_res = MultiComponentFlash.flashed_mixture_2ph(vapour_model,cond)
+    vapour_res = MultiComponentFlash.flashed_mixture_2ph(vapour_model, cond)
     @test vapour_res.state == MultiComponentFlash.single_phase_v
     @test vapour_res.vapor.Z ≈ 0.9672507136048648 rtol = 1e-6
 
     #liquid test,using MCF api
-    liquid_model = cPR(["octane","nonane"])
+    liquid_model = cPR(["octane", "nonane"])
     cond = (p = 5e7, T = 303.15, z = [0.4, 0.6])
-    liquid_res = MultiComponentFlash.flashed_mixture_2ph(liquid_model,cond)
+    liquid_res = MultiComponentFlash.flashed_mixture_2ph(liquid_model, cond)
     @test liquid_res.state == MultiComponentFlash.single_phase_l
     @test liquid_res.liquid.Z ≈ 3.458550315299117 rtol = 1e-6
 end
-
 
 tdb(calc::Glenn.Calculator) = calc.db
 tdb(db::Glenn.ThermoDB) = db
@@ -59,7 +57,7 @@ tdb(db::Glenn.ThermoDB) = db
     calc = Glenn.Calculator()
 
     @testset "Model creation" begin
-        model_O2 = Clapeyron.GlennJL(calc, "O2"; R0=8.31446261815324)
+        model_O2 = Clapeyron.GlennJL(calc, "O2"; R0 = 8.31446261815324)
         @test model_O2 isa GlennJL
         @test length(model_O2) == 1
         @test model_O2.components[1] == "O2"
@@ -70,8 +68,8 @@ tdb(db::Glenn.ThermoDB) = db
         @test model_mix.components == ["N2", "O2"]
         @test all(phase -> phase == "gas", [info.phase for info in model_mix.species_info])
 
-        spN2 = only(Glenn.find_species(tdb(calc), "N2", exact_match=true))
-        spO2 = only(Glenn.find_species(tdb(calc), "O2", exact_match=true))
+        spN2 = only(Glenn.find_species(tdb(calc), "N2", exact_match = true))
+        spO2 = only(Glenn.find_species(tdb(calc), "O2", exact_match = true))
         model_idx = Clapeyron.GlennJL(calc, [spN2.id, spO2.id])
         @test model_idx.components == ["N2", "O2"]
 

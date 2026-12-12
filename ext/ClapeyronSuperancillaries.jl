@@ -4,13 +4,13 @@ import Clapeyron
 const C = Clapeyron
 const ES = EoSSuperancillaries
 #(:PCSAFT,:PCPSAFT,:QPCPSAFT),
-const SuperancPCSAFT = Union{C.PCSAFT,C.PCPSAFT,C.QPCPSAFT,C.pharmaPCSAFT,C.iPCSAFT}
+const SuperancPCSAFT = Union{C.PCSAFT, C.PCPSAFT, C.QPCPSAFT, C.pharmaPCSAFT, C.iPCSAFT}
 
 function can_superanc(model::SuperancPCSAFT)
     val = true
     val = val & iszero(length(model.params.epsilon_assoc.values.values))
-    if hasfield(typeof(model.params),:dipole)
-        val = val & all(iszero,model.params.dipole.values)
+    if hasfield(typeof(model.params), :dipole)
+        val = val & all(iszero, model.params.dipole.values)
     end
     return val
 end
@@ -18,10 +18,10 @@ end
 pcsaft_translation(model) = zero(eltype(model))
 pcsaft_translation(model::iPCSAFT) = model.params.v_shift.values[1]
 
-function Δσ(model,T)
+function Δσ(model, T)
     if model isa C.pharmaPCSAFT
         k = C.water08_k(model)
-        if k > 0 
+        if k > 0
             return C.Δσh20(T)
         end
     end
@@ -32,7 +32,7 @@ function get_pcsaft_consts(model)
     m = model.params.segment.values[1]
     ϵ = model.params.epsilon.values[1]
     σ = model.params.sigma.values[1]
-    return m,ϵ,σ
+    return m, ϵ, σ
 end
 
 #=
@@ -85,74 +85,72 @@ end
 =#
 struct SuperAncPCSAFTViaEoSAncillaries end
 
-C.SuperAncillaries.data(model::SuperancPCSAFT,::typeof(C.saturation_pressure)) = SuperAncPCSAFTViaEoSAncillaries(),valid
+C.SuperAncillaries.data(model::SuperancPCSAFT, ::typeof(C.saturation_pressure)) = SuperAncPCSAFTViaEoSAncillaries(), valid
 
-
-function C.SuperAncillaries.saturation_pressure(model::SuperancPCSAFT,T,method::C.SuperAncSaturation)
-    m,ϵ,σ = get_pcsaft_consts(model)
-    σ += Δσ(model,T)
+function C.SuperAncillaries.saturation_pressure(model::SuperancPCSAFT, T, method::C.SuperAncSaturation)
+    m, ϵ, σ = get_pcsaft_consts(model)
+    σ += Δσ(model, T)
     T̃ = T/ϵ
-    θ,status = ES.pcsaft_theta(T̃,m)
+    θ, status = ES.pcsaft_theta(T̃, m)
     if status !== :inrange
-        nan = oftype(θ,NaN)
-        return nan,nan,nan
+        nan = oftype(θ, NaN)
+        return nan, nan, nan
     end
     c = pcsaft_translation(model)
-    ρ̃l,ρ̃v = ES.pcsaft_rhosat_reduced(θ,m)
+    ρ̃l, ρ̃v = ES.pcsaft_rhosat_reduced(θ, m)
     N_Aσ3 = C.N_A*σ*σ*σ
-    vl,vv = N_Aσ3/ρ̃l + c ,N_Aσ3/ρ̃v + c
-    p = C.pressure(model,vv,T)
-    return p,vl,vv
+    vl, vv = N_Aσ3/ρ̃l + c, N_Aσ3/ρ̃v + c
+    p = C.pressure(model, vv, T)
+    return p, vl, vv
 end
 
-
-function C.SuperAncillaries.saturation_temperature(model::SuperancPCSAFT,p,method::C.SuperAncSaturation)
-    m,ϵ,σ = get_pcsaft_consts(model)
-    σ += Δσ(model,T)
+function C.SuperAncillaries.saturation_temperature(model::SuperancPCSAFT, p, method::C.SuperAncSaturation)
+    m, ϵ, σ = get_pcsaft_consts(model)
+    σ += Δσ(model, T)
     m⁻¹ = 1/m
 
-    tc_anc,rhoc_anc = C.SuperAncillaries.data(model,crit_pure)
+    tc_anc, rhoc_anc = C.SuperAncillaries.data(model, crit_pure)
     N_Aσ3 = C.N_A*σ*σ*σ
 
     c = pcsaft_translation(model)
-    ρ̃c = Solvers.cheb_eval(rhoc_anc,m⁻¹)
-    T̃c = Solvers.cheb_eval(tc_anc.Tc,m⁻¹)
-    
+    ρ̃c = Solvers.cheb_eval(rhoc_anc, m⁻¹)
+    T̃c = Solvers.cheb_eval(tc_anc.Tc, m⁻¹)
+
     #check if we are within range
-    Tc = T̃c*ϵ 
-    vc =  (N_A*σ*σ*σ)/ρ̃c + c
-    Pc = pressure(model,vc,Tc)
-    nan = oftype(Pc,NaN)
-    Pc < p && return nan,nan,nan
+    Tc = T̃c*ϵ
+    vc = (N_A*σ*σ*σ)/ρ̃c + c
+    Pc = pressure(model, vc, Tc)
+    nan = oftype(Pc, NaN)
+    Pc < p && return nan, nan, nan
 
     T̃lo = T̃c*exp(-2.20078778)*m⁻¹^-0.37627892
     Tlo = T̃lo*ϵ
-    ρ̃l_lo = ES._pcsaft_rholsat(zero(Pc),m⁻¹)
+    ρ̃l_lo = ES._pcsaft_rholsat(zero(Pc), m⁻¹)
     vl_lo = N_Aσ3/ρ̃l_lo
-    plo = pressure(model,vl_lo,Tlo)
-    plo > p && return nan,nan,nan
+    plo = pressure(model, vl_lo, Tlo)
+    plo > p && return nan, nan, nan
     ps = N_Aσ3/(Rgas(model)*ϵ)
     p̄ = p*ps
-    
+
     #solve: find theta such as pressure(model,superancillary(v),T) == p_obj
     function f0(θ)
-        ρ̃vi = ES._pcsaft_rhovsat(θ,m⁻¹)
+        ρ̃vi = ES._pcsaft_rhovsat(θ, m⁻¹)
         vli = N_Aσ3/ρ̃vi
         T̃i = T̃min + θ*(T̃c - T̃min)
         Ti = T̃i*ϵ
-        p̄_i = pressure(model,vli,Ti)*ps
-        return p̄ - p̄_i 
+        p̄_i = pressure(model, vli, Ti)*ps
+        return p̄ - p̄_i
     end
 
     _0 = zero(p̄)
 
-    prob = C.Roots.ZeroProblem(f0,_0,one(_0))
+    prob = C.Roots.ZeroProblem(f0, _0, one(_0))
     θ_sol = C.Roots.solve(prob)
-    ρ̃l,ρ̃v = ES.pcsaft_rhosat_reduced(θ_sol,m)
-    vl,vv = N_Aσ3/ρ̃l,N_Aσ3/ρ̃v
+    ρ̃l, ρ̃v = ES.pcsaft_rhosat_reduced(θ_sol, m)
+    vl, vv = N_Aσ3/ρ̃l, N_Aσ3/ρ̃v
     T̃ = T̃min + θ_sol*(T̃c - T̃min)
     T = T̃*ϵ
-    return T,vl,vv
+    return T, vl, vv
 end
 
 end #module

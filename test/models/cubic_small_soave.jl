@@ -7,12 +7,12 @@
         function generic_mix(t, composition)
             α = Clapeyron.α_function(model, V, t, composition)
             return Clapeyron.mixing_rule(model, V, t, composition, model.mixing,
-                                        α, model.params.a.values, model.params.b.values)
+                α, model.params.a.values, model.params.b.values)
         end
         mixed(t, composition) = Clapeyron.cubic_ab(model, V, t, composition)
         @test all(isapprox.(mixed(T, z), generic_mix(T, z); rtol = 2e-14))
         @test all(isapprox.(mixed(T, Clapeyron.SVector{n}(z)), generic_mix(T, z);
-                            rtol = 2e-14))
+            rtol = 2e-14))
         @test Clapeyron.ForwardDiff.derivative(t -> first(mixed(t, z)), T) ≈
               Clapeyron.ForwardDiff.derivative(t -> first(generic_mix(t, z)), T) rtol = 2e-14
         @test Clapeyron.ForwardDiff.gradient(x -> first(mixed(T, x)), z) ≈

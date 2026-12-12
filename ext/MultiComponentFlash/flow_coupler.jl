@@ -8,16 +8,16 @@ function M.FlashedMixture2Phase(eos::C.EoSModel, T = Float64, T_num = Float64)
     return M.FlashedMixture2Phase(M.unknown_phase_state_lv, K, V, liquid, vapor)
 end
 
-function M.single_phase_label(model::C.EoSModel,cond)
-    V,_,_ = C._label_and_volumes(model,cond)
+function M.single_phase_label(model::C.EoSModel, cond)
+    V, _, _ = C._label_and_volumes(model, cond)
     return V
 end
 
 function M.flashed_mixture_2ph(eos::C.EoSModel, cond, _K = nothing; method = M.SSIFlash(), kwarg...)
     # Convenience function for getting flashed phases
     S = M.flash_storage(eos, cond, method = method)
-    p,T,z = cond.p,cond.T,cond.z
-    K = _K === nothing ? C.wilson_k_values!(zeros(typeof(p+T+one(eltype(eos))),length(eos)),eos,p,T,S.crit) : _K
+    p, T, z = cond.p, cond.T, cond.z
+    K = _K === nothing ? C.wilson_k_values!(zeros(typeof(p+T+one(eltype(eos))), length(eos)), eos, p, T, S.crit) : _K
     return M.flashed_mixture_2ph!(S, eos, cond, K; method = method, kwarg...)
 end
 
@@ -32,8 +32,8 @@ function M.flashed_mixture_2ph!(storage, eos::C.EoSModel, conditions, K; kwarg..
         #=
         instead of Li correlation, we just check the gibbs energies of the mixtures.
         we do this anyway in the volume calculation, so it better to be more explicit.
-        =#  
-        V,Vl,Vv = C._label_and_volumes(eos, conditions)
+        =#
+        V, Vl, Vv = C._label_and_volumes(eos, conditions)
         n = sum(z)
         nRT = C.Rgas(eos)*T*n
         if V == 0
@@ -43,7 +43,7 @@ function M.flashed_mixture_2ph!(storage, eos::C.EoSModel, conditions, K; kwarg..
             state = M.single_phase_v
             Zx = Vv*p/nRT
         end
-        Z_L,Z_V = Zx,Zx
+        Z_L, Z_V = Zx, Zx
         x .= z ./ n
         y .= z ./ n
     else
@@ -77,13 +77,13 @@ end
 
 function M.molar_volume(model::C.EoSModel, p, T, ph::M.FlashedPhase{X}) where X
     Z = ph.Z
-    v = convert(X,Z*C.Rgas(model)*T/p)
+    v = convert(X, Z*C.Rgas(model)*T/p)
     return v
 end
 
 function M.mass_density(model::C.EoSModel, p, T, ph::M.FlashedPhase{X}) where X
     Z = ph.Z
     v = Z*C.Rgas(model)*T/p
-    molar_weight = C.molecular_weight(model,ph.mole_fractions)
-    return convert(X,molar_weight/v)
+    molar_weight = C.molecular_weight(model, ph.mole_fractions)
+    return convert(X, molar_weight/v)
 end

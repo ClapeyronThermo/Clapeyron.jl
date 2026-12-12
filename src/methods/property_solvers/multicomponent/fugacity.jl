@@ -1,24 +1,24 @@
 ##general successive substitution method to solve bubble/dew problems via fugacity coefficients
 module FugEnum
-    @enum BubbleDew begin
-        BUBBLE_PRESSURE
-        BUBBLE_TEMPERATURE
-        DEW_PRESSURE
-        DEW_TEMPERATURE
-        LLE_PRESSURE
-        LLE_TEMPERATURE
+@enum BubbleDew begin
+    BUBBLE_PRESSURE
+    BUBBLE_TEMPERATURE
+    DEW_PRESSURE
+    DEW_TEMPERATURE
+    LLE_PRESSURE
+    LLE_TEMPERATURE
+end
+is_bubble(x::BubbleDew) = (x == BUBBLE_PRESSURE || x == BUBBLE_TEMPERATURE)
+is_dew(x::BubbleDew) = (x == DEW_PRESSURE || x == DEW_TEMPERATURE)
+is_temperature(x::BubbleDew) = (x == BUBBLE_TEMPERATURE || x == DEW_TEMPERATURE || x == LLE_TEMPERATURE)
+is_pressure(x::BubbleDew) = !is_temperature(x)
+function phases(x::BubbleDew)
+    if x == LLE_PRESSURE || x == LLE_TEMPERATURE
+        return :liquid, :liquid
+    else
+        return :liquid, :vapour
     end
-    is_bubble(x::BubbleDew) = (x == BUBBLE_PRESSURE || x == BUBBLE_TEMPERATURE)
-    is_dew(x::BubbleDew) = (x == DEW_PRESSURE || x == DEW_TEMPERATURE)
-    is_temperature(x::BubbleDew) = (x == BUBBLE_TEMPERATURE  || x == DEW_TEMPERATURE || x == LLE_TEMPERATURE)
-    is_pressure(x::BubbleDew) = !is_temperature(x)
-    function phases(x::BubbleDew)
-        if x == LLE_PRESSURE || x == LLE_TEMPERATURE
-            return :liquid,:liquid
-        else
-            return :liquid,:vapour
-        end
-    end
+end
 end
 
 is_lle(x::FugEnum.BubbleDew) = x == FugEnum.LLE_PRESSURE || x == FugEnum.LLE_TEMPERATURE
@@ -50,34 +50,34 @@ function invalid_bd_error(data)
     throw(error("invalid specification for $spec"))
 end
 
-function fug_bubbledew_cache(modelx,modely,p,T,x,y,val::Val{B}) where B
-    TT = Base.promote_eltype(modelx,p,T,x,y)
+function fug_bubbledew_cache(modelx, modely, p, T, x, y, val::Val{B}) where B
+    TT = Base.promote_eltype(modelx, p, T, x, y)
     n1 = length(modelx)
     n2 = length(modely)
-    nmin,nmax = minmax(n1,n2)
-    w1 = similar(x,TT,nmin)
-    w2 = similar(x,TT,nmin)
-    w3 = similar(x,TT,nmin)
-    w4 = similar(x,TT,nmin)
-    w5 = similar(x,TT,nmin)
-    w6 = similar(x,TT,nmin)
+    nmin, nmax = minmax(n1, n2)
+    w1 = similar(x, TT, nmin)
+    w2 = similar(x, TT, nmin)
+    w3 = similar(x, TT, nmin)
+    w4 = similar(x, TT, nmin)
+    w5 = similar(x, TT, nmin)
+    w6 = similar(x, TT, nmin)
     if nmin == nmax
         w7 = w6
     else
-        w7 = similar(x,TT,nmax)
+        w7 = similar(x, TT, nmax)
     end
-    volcache = Base.RefValue{Tuple{TT,TT}}()
+    volcache = Base.RefValue{Tuple{TT, TT}}()
     Hϕx = ∂lnϕ_cache(modelx, p, T, x, val)
     if n1 != n2
         Hϕy = ∂lnϕ_cache(modely, p, T, y, val)
     else
         Hϕy = Hϕx
     end
-    return w1,w2,w3,w4,w5,w6,volcache,Hϕx,Hϕy,w7
+    return w1, w2, w3, w4, w5, w6, volcache, Hϕx, Hϕy, w7
 end
 
-function _fug_OF_ss(model::EoSModel,p,T,x,y,vol0,data::FugData,cache)
-    volx,voly = vol0
+function _fug_OF_ss(model::EoSModel, p, T, x, y, vol0, data::FugData, cache)
+    volx, voly = vol0
     method = data.method
     itmax_ss = data.itmax_ss
     itmax_newton = data.itmax_newton
@@ -85,38 +85,38 @@ function _fug_OF_ss(model::EoSModel,p,T,x,y,vol0,data::FugData,cache)
     tol_of = data.tol_of
     tol_pT = data.tol_pT
     second_order = data.second_order
-    phasex,phasey = FugEnum.phases(method)
+    phasex, phasey = FugEnum.phases(method)
     verbose = data.verbose
     _bubble_or_lle = FugEnum.is_bubble(method) || is_lle(method)
     _pressure = FugEnum.is_pressure(method)
     converged = false
     tol_stability = abs2(cbrt(tol_xy))
     #caches for ∂lnϕ∂n∂P∂T/∂lnϕ∂n∂P
-    lnK,K,w,w_old,w_calc,w_restart,_,Hϕx = cache
+    lnK, K, w, w_old, w_calc, w_restart, _, Hϕx = cache
     OF = NaN*zero(eltype(lnK))
-    
+
     if _bubble_or_lle
         w .= y
-        _x,_y = x,w
+        _x, _y = x, w
     else
         w .= x
-        _x,_y = w,y
+        _x, _y = w, y
     end
 
     valid_iter = true
-    T_old,p_old = T,p
+    T_old, p_old = T, p
 
     if _pressure
-    verbose && @info "___________________________________________________________________________________
-      newton_iters  ss_iters     p                OF               K"    
+        verbose && @info "___________________________________________________________________________________
+      newton_iters  ss_iters     p                OF               K"
     else
-    verbose && @info "___________________________________________________________________________________
-      newton_iters  ss_iters     T                OF               K"   
+        verbose && @info "___________________________________________________________________________________
+      newton_iters  ss_iters     T                OF               K"
     end
 
     for j in 1:itmax_newton
         w_restart .= w_calc
-        volx_restart,voly_restart = volx,voly
+        volx_restart, voly_restart = volx, voly
         valid_iter = true
         if isnan(volx) || isnan(voly)
             break
@@ -126,13 +126,13 @@ function _fug_OF_ss(model::EoSModel,p,T,x,y,vol0,data::FugData,cache)
         for i in 1:itmax_ss
             error < tol_xy && break
             ss_count += 1
-            lnϕx, volx = modified_lnϕ(model, p, T, _x, Hϕx, vol0=volx, phase = phasex)
+            lnϕx, volx = modified_lnϕ(model, p, T, _x, Hϕx, vol0 = volx, phase = phasex)
             if isnan(volx)
                 lnϕx, volx = modified_lnϕ(model, 1.1p, T, _x, Hϕx, phase = phasex)
             end
             lnK .= lnϕx
 
-            lnϕy, voly = modified_lnϕ(model, p, T, _y, Hϕx, vol0=voly, phase = phasey)
+            lnϕy, voly = modified_lnϕ(model, p, T, _y, Hϕx, vol0 = voly, phase = phasey)
             if isnan(voly)
                 lnϕy, voly = modified_lnϕ(model, p, T, _y, Hϕx, phase = phasey)
             end
@@ -143,7 +143,7 @@ function _fug_OF_ss(model::EoSModel,p,T,x,y,vol0,data::FugData,cache)
             end
 
             K .= exp.(lnK)
-            w_old .=  w
+            w_old .= w
 
             if _bubble_or_lle
                 w .= _x .* K
@@ -153,19 +153,19 @@ function _fug_OF_ss(model::EoSModel,p,T,x,y,vol0,data::FugData,cache)
                 w_calc .= w
             end
             w ./= sum(w)
-            error = dnorm(w,w_old,Inf) #||x-x_old||∞
+            error = dnorm(w, w_old, Inf) #||x-x_old||∞
 
             #if _bubble
             #    tpd = 1 + @sum(_y[i]*(lnϕy[i] + log(_y[i]) - log(_x[i]) - lnϕx[i] - 1))
             #else
             #    tpd = 1 + @sum(_x[i]*(lnϕx[i] + log(_x[i]) - log(_y[i]) - lnϕy[i] - 1))
             #end
-            if dnorm(_x,_y,Inf) < tol_stability #the interation procedure went wrong. perform a T/P movement first
+            if dnorm(_x, _y, Inf) < tol_stability #the interation procedure went wrong. perform a T/P movement first
                 w_calc .= w_restart
                 w .= w_restart
                 w ./= sum(w_restart)
                 valid_iter = false
-                volx,voly = volx_restart,voly_restart
+                volx, voly = volx_restart, voly_restart
                 K .= y ./ x
                 lnK .= log.(K)
                 break
@@ -174,17 +174,17 @@ function _fug_OF_ss(model::EoSModel,p,T,x,y,vol0,data::FugData,cache)
 
         OF_old = OF
         OF = sum(w_calc) - 1.0
-    
+
         if _pressure && second_order
-            ∂lnϕ∂Px, volx = ∂lnϕ∂P(model, p, T, _x, Hϕx, phase=phasex, vol0=volx)
-            ∂OF = dot(∂lnϕ∂Px,w_calc)
-            ∂lnϕ∂Py, voly = ∂lnϕ∂P(model, p, T, _y, Hϕx, phase=phasey, vol0=voly)
-            ∂OF -= dot(∂lnϕ∂Py,w_calc)
+            ∂lnϕ∂Px, volx = ∂lnϕ∂P(model, p, T, _x, Hϕx, phase = phasex, vol0 = volx)
+            ∂OF = dot(∂lnϕ∂Px, w_calc)
+            ∂lnϕ∂Py, voly = ∂lnϕ∂P(model, p, T, _y, Hϕx, phase = phasey, vol0 = voly)
+            ∂OF -= dot(∂lnϕ∂Py, w_calc)
         elseif !_pressure && second_order
-            ∂lnϕ∂Tx, volx = ∂lnϕ∂T(model, p, T, _x, Hϕx, phase=phasex, vol0=volx)
-            ∂OF = dot(∂lnϕ∂Tx,w_calc)
-            ∂lnϕ∂Ty, voly = ∂lnϕ∂T(model, p, T, _y, Hϕx, phase=phasey, vol0=voly)
-            ∂OF -= dot(∂lnϕ∂Ty,w_calc)
+            ∂lnϕ∂Tx, volx = ∂lnϕ∂T(model, p, T, _x, Hϕx, phase = phasex, vol0 = volx)
+            ∂OF = dot(∂lnϕ∂Tx, w_calc)
+            ∂lnϕ∂Ty, voly = ∂lnϕ∂T(model, p, T, _y, Hϕx, phase = phasey, vol0 = voly)
+            ∂OF -= dot(∂lnϕ∂Ty, w_calc)
         elseif _pressure && !second_order
             if j == 1
                 ∂OF = OF/sqrt(eps(p))
@@ -213,19 +213,19 @@ function _fug_OF_ss(model::EoSModel,p,T,x,y,vol0,data::FugData,cache)
         end
 
         if _pressure
-            ∂step = clamp(∂step,-0.4*p,0.4*p)
+            ∂step = clamp(∂step, -0.4*p, 0.4*p)
             p_old = p
             p -= ∂step
         else
-            ∂step = clamp(∂step,-0.05*T,0.05*T)
+            ∂step = clamp(∂step, -0.05*T, 0.05*T)
             T_old = T
             Tinv = 1/T + ∂step/(T*T)
             T = 1/Tinv
             #T -= ∂step
-            update_temperature!(model,T)
+            update_temperature!(model, T)
         end
 
-        propx =  _pressure ? p : T
+        propx = _pressure ? p : T
         verbose && @info "$(__pad_val(j,13)) $(__pad_val(ss_count,12)) $(__pad_val(propx,16)) $(__pad_val(OF,16)) $(repr(K,context = :compact => true))"
 
         if !isfinite(∂step) #error, fail early, the NaN propagation is handled upstream
@@ -237,7 +237,7 @@ function _fug_OF_ss(model::EoSModel,p,T,x,y,vol0,data::FugData,cache)
     if !valid_iter
         w .= NaN
         lnK .= NaN
-        volx,voly = w[1],w[1]
+        volx, voly = w[1], w[1]
         if _pressure
             p = w[1]
         else
@@ -247,14 +247,14 @@ function _fug_OF_ss(model::EoSModel,p,T,x,y,vol0,data::FugData,cache)
     if verbose && converged
         @info "algorithm converged in sucessive substitution phase."
     end
-    return converged,(p,T,_x,_y,(volx,voly))
+    return converged, (p, T, _x, _y, (volx, voly))
 end
 
 ##general successive substitution method to solve bubble/dew problems via fugacity coefficients
 ##support for nonvolatiles/noncondensables
 
-function _fug_OF_ss(modelx::EoSModel,modely::EoSModel,p,T,x,y,vol0,_view,data::FugData,cache)
-    volx,voly = vol0
+function _fug_OF_ss(modelx::EoSModel, modely::EoSModel, p, T, x, y, vol0, _view, data::FugData, cache)
+    volx, voly = vol0
     converged = false
 
     method = data.method
@@ -268,31 +268,31 @@ function _fug_OF_ss(modelx::EoSModel,modely::EoSModel,p,T,x,y,vol0,_view,data::F
     _bubble_or_lle = FugEnum.is_bubble(method) || is_lle(method)
     _pressure = FugEnum.is_pressure(method)
     tol_stability = abs2(cbrt(tol_xy))
-    phasex,phasey = FugEnum.phases(method)
+    phasex, phasey = FugEnum.phases(method)
 
-    lnK,K,w,w_old,w_calc,w_restart,_,Hϕx,Hϕy,u = cache
+    lnK, K, w, w_old, w_calc, w_restart, _, Hϕx, Hϕy, u = cache
 
     OF = NaN*zero(eltype(lnK))
 
     if _bubble_or_lle
         w .= y
         u .= x
-        _x,_y = u,w
+        _x, _y = u, w
     else
         w .= x
         u .= y
-        _x,_y = w,u
+        _x, _y = w, u
     end
 
     if _pressure
-    verbose && @info "___________________________________________________________________________________
-      newton_iters  ss_iters     p                OF               K"    
+        verbose && @info "___________________________________________________________________________________
+      newton_iters  ss_iters     p                OF               K"
     else
-    verbose && @info "___________________________________________________________________________________
-      newton_iters  ss_iters     T                OF               K"   
+        verbose && @info "___________________________________________________________________________________
+      newton_iters  ss_iters     T                OF               K"
     end
 
-    p_old,T_old = p,T
+    p_old, T_old = p, T
     valid_iter = false
     for j in 1:itmax_newton
         if isnan(volx) || isnan(voly)
@@ -300,63 +300,63 @@ function _fug_OF_ss(modelx::EoSModel,modely::EoSModel,p,T,x,y,vol0,_view,data::F
         end
 
         w_restart .= w_calc
-        volx_restart,voly_restart = volx,voly
+        volx_restart, voly_restart = volx, voly
         valid_iter = true
         error = Inf*one(eltype(lnK))
         ss_count = 0
         for i in 1:itmax_ss
             error < tol_xy && break
-            ss_count +=1
-            lnϕx, volx = modified_lnϕ(modelx, p, T, _x, Hϕx, phase = phasex, vol0=volx)
-            lnϕy, voly = modified_lnϕ(modely, p, T, _y, Hϕy, phase = phasey, vol0=voly)
+            ss_count += 1
+            lnϕx, volx = modified_lnϕ(modelx, p, T, _x, Hϕx, phase = phasex, vol0 = volx)
+            lnϕy, voly = modified_lnϕ(modely, p, T, _y, Hϕy, phase = phasey, vol0 = voly)
             if isnan(volx) || isnan(voly)
                 break
             end
 
             if _bubble_or_lle
-                _lnϕx = view(lnϕx,_view)
-                lnK .=_lnϕx .- lnϕy
+                _lnϕx = view(lnϕx, _view)
+                lnK .= _lnϕx .- lnϕy
             else
-                _lnϕy = view(lnϕy,_view)
+                _lnϕy = view(lnϕy, _view)
                 lnK .= lnϕx .- _lnϕy
             end
 
             K .= exp.(lnK)
 
-            w_old .=  w
+            w_old .= w
 
             if _bubble_or_lle
-                __x = view(_x,_view)
+                __x = view(_x, _view)
                 w .= __x .* K
                 w_calc .= w
             else
-                __y = view(_y,_view)
+                __y = view(_y, _view)
                 w .= __y ./ K
                 w_calc .= w
             end
 
             w ./= sum(w)
-            error = dnorm(w,w_old,Inf) #||x-x_old||∞
+            error = dnorm(w, w_old, Inf) #||x-x_old||∞
 
             if _bubble_or_lle
-                tpd_x = view(_x,_view)
-                stability = dnorm(_y,tpd_x,Inf)
+                tpd_x = view(_x, _view)
+                stability = dnorm(_y, tpd_x, Inf)
             else
-                tpd_y = view(_y,_view)
-                stability = dnorm(tpd_y,_x,Inf)
+                tpd_y = view(_y, _view)
+                stability = dnorm(tpd_y, _x, Inf)
             end
 
             if stability < tol_stability #the interation procedure went wrong. perform a T/P movement first
                 w .= w_restart
-                volx,voly = volx_restart,voly_restart
+                volx, voly = volx_restart, voly_restart
                 w .= w_restart
                 valid_iter = false
-                volx,voly = volx_restart,voly_restart
+                volx, voly = volx_restart, voly_restart
                 if _bubble_or_lle
-                    __x = view(_x,_view)
+                    __x = view(_x, _view)
                     K .= y ./ __x
                 else
-                    __y = view(_y,_view)
+                    __y = view(_y, _view)
                     K .= __y ./ x
                 end
                 lnK .= log.(K)
@@ -368,23 +368,23 @@ function _fug_OF_ss(modelx::EoSModel,modely::EoSModel,p,T,x,y,vol0,_view,data::F
         OF = sum(w_calc) - 1.0
 
         if _pressure && second_order
-            ∂lnϕ∂Px, volx = ∂lnϕ∂P(modelx, p, T, _x, Hϕx, phase=phasex, vol0=volx)
-            ∂lnϕ∂Py, voly = ∂lnϕ∂P(modely, p, T, _y, Hϕy, phase=phasey, vol0=voly)
+            ∂lnϕ∂Px, volx = ∂lnϕ∂P(modelx, p, T, _x, Hϕx, phase = phasex, vol0 = volx)
+            ∂lnϕ∂Py, voly = ∂lnϕ∂P(modely, p, T, _y, Hϕy, phase = phasey, vol0 = voly)
             if _bubble_or_lle
                 _∂lnϕ∂Px = view(∂lnϕ∂Px, _view)
                 ∂OF = @sum(w[i]*(_∂lnϕ∂Px[i] - ∂lnϕ∂Py[i]))
             else
-                _∂lnϕ∂Py = view(∂lnϕ∂Py,_view)
+                _∂lnϕ∂Py = view(∂lnϕ∂Py, _view)
                 ∂OF = @sum(w[i]*(∂lnϕ∂Px[i] - _∂lnϕ∂Py[i]))
             end
         elseif !_pressure && second_order
-            ∂lnϕ∂Tx, volx = ∂lnϕ∂T(modelx, p, T, _x, Hϕx, phase=phasex, vol0=volx)
-            ∂lnϕ∂Ty, voly = ∂lnϕ∂T(modely, p, T, _y, Hϕy, phase=phasey, vol0=voly)
+            ∂lnϕ∂Tx, volx = ∂lnϕ∂T(modelx, p, T, _x, Hϕx, phase = phasex, vol0 = volx)
+            ∂lnϕ∂Ty, voly = ∂lnϕ∂T(modely, p, T, _y, Hϕy, phase = phasey, vol0 = voly)
             if _bubble_or_lle
-                _∂lnϕ∂Tx = view(∂lnϕ∂Tx,_view)
+                _∂lnϕ∂Tx = view(∂lnϕ∂Tx, _view)
                 ∂OF = @sum(w_calc[i]*(_∂lnϕ∂Tx[i] - ∂lnϕ∂Ty[i]))
             else
-                _∂lnϕ∂Ty = view(∂lnϕ∂Ty,_view)
+                _∂lnϕ∂Ty = view(∂lnϕ∂Ty, _view)
                 ∂OF = @sum(w_calc[i]*(∂lnϕ∂Tx[i] - _∂lnϕ∂Ty[i]))
             end
         elseif _pressure && !second_order
@@ -412,17 +412,17 @@ function _fug_OF_ss(modelx::EoSModel,modely::EoSModel,p,T,x,y,vol0,_view,data::F
         ∂step = OF / ∂OF
 
         if _pressure
-            ∂step∂p = clamp(∂step,-0.4*p,0.4*p)
+            ∂step∂p = clamp(∂step, -0.4*p, 0.4*p)
             p_old = p
             p -= ∂step∂p
         else
-            ∂step∂T = clamp(∂step,-0.05*T,0.05*T)
+            ∂step∂T = clamp(∂step, -0.05*T, 0.05*T)
             T_old = T
             T -= ∂step∂T
-            _update_temperature_with_view!(modelx,modely,T,_view)
+            _update_temperature_with_view!(modelx, modely, T, _view)
         end
 
-        propx =  _pressure ? p : T
+        propx = _pressure ? p : T
         verbose && @info "$(__pad_val(j,13)) $(__pad_val(ss_count,12)) $(__pad_val(propx,16)) $(__pad_val(OF,16)) $(repr(K,context = :compact => true))"
 
         if valid_iter && error < tol_xy && (abs(∂step) < tol_pT || abs(OF) < tol_of)
@@ -439,7 +439,7 @@ function _fug_OF_ss(modelx::EoSModel,modely::EoSModel,p,T,x,y,vol0,_view,data::F
     if !valid_iter
         w .= NaN
         lnK .= NaN
-        volx,voly = w[1],w[1]
+        volx, voly = w[1], w[1]
         if _pressure
             p = w[1]
         else
@@ -450,18 +450,18 @@ function _fug_OF_ss(modelx::EoSModel,modely::EoSModel,p,T,x,y,vol0,_view,data::F
     if verbose && converged
         @info "algorithm converged in sucessive substitution phase."
     end
-    return converged,(p,T,_x,_y,(volx,voly))
+    return converged, (p, T, _x, _y, (volx, voly))
 end
 
 ##general multidimensional non linear system generator to solve bubble/dew problems via fugacity coefficients
-function _fug_J_∂i∂j!(J,w,∂lnϕ∂nw)
+function _fug_J_∂i∂j!(J, w, ∂lnϕ∂nw)
     neq = length(w)
     for i in 1:neq
-        J[i,i] = 1
+        J[i, i] = 1
     end
-    J[neq+1, neq+1] = 0
+    J[neq + 1, neq + 1] = 0
     Jwlnϕw = @view J[1:neq, 1:neq]
-    Jw = @view(J[neq+1, 1:neq])
+    Jw = @view(J[neq + 1, 1:neq])
     ∂lnϕ∂nw .= w .* ∂lnϕ∂nw
     w_∂lnϕ∂nw = transpose(∂lnϕ∂nw)
     Jwlnϕw .+= w_∂lnϕ∂nw
@@ -470,190 +470,190 @@ function _fug_J_∂i∂j!(J,w,∂lnϕ∂nw)
 end
 
 ##general multidimensional non linear system generator to solve bubble/dew problems via fugacity coefficients
-function _fug_OF_neq!(F,J,inc,model,prop,z,data::FugData,cache)
+function _fug_OF_neq!(F, J, inc, model, prop, z, data::FugData, cache)
     method = data.method
     _bubble_or_lle = FugEnum.is_bubble(method) || is_lle(method)
     _pressure = FugEnum.is_pressure(method)
-    phasex,phasey = FugEnum.phases(method)
-    _,K,w,u,_,_,vol_cache,Hϕx = cache
+    phasex, phasey = FugEnum.phases(method)
+    _, K, w, u, _, _, vol_cache, Hϕx = cache
     second_order = !isnothing(J)
-    volx,voly = vol_cache[]
-    lnK = @view inc[1:end-1]
+    volx, voly = vol_cache[]
+    lnK = @view inc[1:(end - 1)]
     K .= exp.(lnK)
     u .= z
 
     if _bubble_or_lle
         w .= K .* u
-        x,y = u,w
+        x, y = u, w
     else
         w .= u ./ K
-        x,y = w,u
+        x, y = w, u
     end
 
     propx = exp(last(inc))
-    propy = oftype(propx,prop)
+    propy = oftype(propx, prop)
     if _pressure
-        p,T = propx,propy
+        p, T = propx, propy
     else
-        p,T = propy,propx
-        update_temperature!(model,T)
+        p, T = propy, propx
+        update_temperature!(model, T)
     end
 
     if second_order
         J .= 0.0
-        J1 = @view J[1:(end-1), end]
+        J1 = @view J[1:(end - 1), end]
         if _pressure
-            lnϕx, ∂lnϕ∂nx, ∂lnϕ∂Px, volx = ∂lnϕ∂n∂P(model, p, T, x, Hϕx, phase=phasex, vol0=volx)
+            lnϕx, ∂lnϕ∂nx, ∂lnϕ∂Px, volx = ∂lnϕ∂n∂P(model, p, T, x, Hϕx, phase = phasex, vol0 = volx)
             J1 .-= p .* ∂lnϕ∂Px
-            !_bubble_or_lle && _fug_J_∂i∂j!(J,x,∂lnϕ∂nx)
-            !isnothing(F) && (F[1:end-1] .= lnK .- lnϕx)
-            lnϕy, ∂lnϕ∂ny, ∂lnϕ∂Py, voly = ∂lnϕ∂n∂P(model, p, T, y, Hϕx, phase=phasey, vol0=voly)
+            !_bubble_or_lle && _fug_J_∂i∂j!(J, x, ∂lnϕ∂nx)
+            !isnothing(F) && (F[1:(end - 1)] .= lnK .- lnϕx)
+            lnϕy, ∂lnϕ∂ny, ∂lnϕ∂Py, voly = ∂lnϕ∂n∂P(model, p, T, y, Hϕx, phase = phasey, vol0 = voly)
             J1 .+= p .* ∂lnϕ∂Py
-            _bubble_or_lle && _fug_J_∂i∂j!(J,y,∂lnϕ∂ny)
+            _bubble_or_lle && _fug_J_∂i∂j!(J, y, ∂lnϕ∂ny)
         else
-            lnϕx, ∂lnϕ∂nx, ∂lnϕ∂Px, ∂lnϕ∂Tx, volx = ∂lnϕ∂n∂P∂T(model, p, T, x, Hϕx, phase=phasex, vol0=volx)
-            !_bubble_or_lle && _fug_J_∂i∂j!(J,x,∂lnϕ∂nx)
+            lnϕx, ∂lnϕ∂nx, ∂lnϕ∂Px, ∂lnϕ∂Tx, volx = ∂lnϕ∂n∂P∂T(model, p, T, x, Hϕx, phase = phasex, vol0 = volx)
+            !_bubble_or_lle && _fug_J_∂i∂j!(J, x, ∂lnϕ∂nx)
             J1 .-= T .* ∂lnϕ∂Tx
-            !isnothing(F) && (F[1:end-1] .= lnK .- lnϕx)
-            lnϕy, ∂lnϕ∂ny, ∂lnϕ∂Py, ∂lnϕ∂Ty, voly = ∂lnϕ∂n∂P∂T(model, p, T, y, Hϕx, phase=phasey, vol0=voly)
+            !isnothing(F) && (F[1:(end - 1)] .= lnK .- lnϕx)
+            lnϕy, ∂lnϕ∂ny, ∂lnϕ∂Py, ∂lnϕ∂Ty, voly = ∂lnϕ∂n∂P∂T(model, p, T, y, Hϕx, phase = phasey, vol0 = voly)
             J1 .+= T .* ∂lnϕ∂Ty
-            _bubble_or_lle && _fug_J_∂i∂j!(J,y,∂lnϕ∂ny)
+            _bubble_or_lle && _fug_J_∂i∂j!(J, y, ∂lnϕ∂ny)
         end
         if !isnothing(F)
-            Feq = @view F[1:end-1]
+            Feq = @view F[1:(end - 1)]
             Feq .+= lnϕy
-            F[end] = sum(y)  - sum(x)
+            F[end] = sum(y) - sum(x)
         end
     else
-        Feq = @view F[1:end-1]
-        lnϕx, volx = modified_lnϕ(model, p, T, x, Hϕx, phase=phasex, vol0=volx)
-        Feq.= lnK .- lnϕx
-        lnϕy, voly = modified_lnϕ(model, p, T, y, Hϕx, phase=phasey, vol0=voly)
+        Feq = @view F[1:(end - 1)]
+        lnϕx, volx = modified_lnϕ(model, p, T, x, Hϕx, phase = phasex, vol0 = volx)
+        Feq .= lnK .- lnϕx
+        lnϕy, voly = modified_lnϕ(model, p, T, y, Hϕx, phase = phasey, vol0 = voly)
         Feq .+= lnϕy
-        F[end] = sum(y)  - sum(x)
+        F[end] = sum(y) - sum(x)
     end
-    vol_cache[] = (volx,voly)
+    vol_cache[] = (volx, voly)
     return nothing
 end
 
 ##general multidimensional non linear system generator to solve bubble/dew problems via fugacity coefficients
 ##support for noncondensables/nonvolatiles
-function _fug_OF_neq!(F,J,inc,modelx,modely,prop,z,_view,data::FugData,cache)
+function _fug_OF_neq!(F, J, inc, modelx, modely, prop, z, _view, data::FugData, cache)
     method = data.method
     _bubble_or_lle = FugEnum.is_bubble(method) || is_lle(method)
     _pressure = FugEnum.is_pressure(method)
-    phasex,phasey = FugEnum.phases(method)
-    _,K,w,w2,fw1,fw2,vol_cache,Hϕx,Hϕy,u = cache
+    phasex, phasey = FugEnum.phases(method)
+    _, K, w, w2, fw1, fw2, vol_cache, Hϕx, Hϕy, u = cache
     second_order = !isnothing(J)
-    volx,voly = vol_cache[]
-    lnK = @view inc[1:end-1]
+    volx, voly = vol_cache[]
+    lnK = @view inc[1:(end - 1)]
     K .= exp.(lnK)
     u .= z
 
     if _bubble_or_lle
         w .= K .* @view(u[_view])
-        x,y = u,w
+        x, y = u, w
     else
         w .= @view(u[_view]) ./ K
-        x,y = w,u
+        x, y = w, u
     end
 
     propx = exp(last(inc))
-    propy = oftype(propx,prop)
+    propy = oftype(propx, prop)
     if _pressure
-        p,T = propx,propy
+        p, T = propx, propy
     else
-        p,T = propy,propx
-        _update_temperature_with_view!(modelx,modely,T,_view)
+        p, T = propy, propx
+        _update_temperature_with_view!(modelx, modely, T, _view)
     end
 
     if second_order
         J .= 0.0
         if _pressure
-            lnϕx, ∂lnϕ∂nx, ∂lnϕ∂Px, volx = ∂lnϕ∂n∂P(modelx, p, T, x, Hϕx, phase=phasex, vol0=volx)
-            lnϕy, ∂lnϕ∂ny, ∂lnϕ∂Py, voly = ∂lnϕ∂n∂P(modely, p, T, y, Hϕy, phase=phasey, vol0=voly)
+            lnϕx, ∂lnϕ∂nx, ∂lnϕ∂Px, volx = ∂lnϕ∂n∂P(modelx, p, T, x, Hϕx, phase = phasex, vol0 = volx)
+            lnϕy, ∂lnϕ∂ny, ∂lnϕ∂Py, voly = ∂lnϕ∂n∂P(modely, p, T, y, Hϕy, phase = phasey, vol0 = voly)
             if _bubble_or_lle
-                J[1:(end-1), end] .= p .* (∂lnϕ∂Py .- @view(∂lnϕ∂Px[_view]))
+                J[1:(end - 1), end] .= p .* (∂lnϕ∂Py .- @view(∂lnϕ∂Px[_view]))
             else
-                J[1:(end-1), end] .= p .* (@view(∂lnϕ∂Py[_view]) .- ∂lnϕ∂Px)
+                J[1:(end - 1), end] .= p .* (@view(∂lnϕ∂Py[_view]) .- ∂lnϕ∂Px)
             end
         else
-            lnϕx, ∂lnϕ∂nx, ∂lnϕ∂Px, ∂lnϕ∂Tx, volx = ∂lnϕ∂n∂P∂T(modelx, p, T, x, Hϕx, phase=phasex, vol0=volx)
-            lnϕy, ∂lnϕ∂ny, ∂lnϕ∂Py, ∂lnϕ∂Ty, voly = ∂lnϕ∂n∂P∂T(modely, p, T, y, Hϕy, phase=phasey, vol0=voly)
+            lnϕx, ∂lnϕ∂nx, ∂lnϕ∂Px, ∂lnϕ∂Tx, volx = ∂lnϕ∂n∂P∂T(modelx, p, T, x, Hϕx, phase = phasex, vol0 = volx)
+            lnϕy, ∂lnϕ∂ny, ∂lnϕ∂Py, ∂lnϕ∂Ty, voly = ∂lnϕ∂n∂P∂T(modely, p, T, y, Hϕy, phase = phasey, vol0 = voly)
             if _bubble_or_lle
-                J[1:(end-1), end] .= T .* (∂lnϕ∂Ty .- @view(∂lnϕ∂Tx[_view]))
+                J[1:(end - 1), end] .= T .* (∂lnϕ∂Ty .- @view(∂lnϕ∂Tx[_view]))
             else
-                J[1:(end-1), end] .= T .* (@view(∂lnϕ∂Ty[_view]) .- ∂lnϕ∂Tx)
+                J[1:(end - 1), end] .= T .* (@view(∂lnϕ∂Ty[_view]) .- ∂lnϕ∂Tx)
             end
         end
         if _bubble_or_lle
-            _fug_J_∂i∂j!(J,y,∂lnϕ∂ny)
+            _fug_J_∂i∂j!(J, y, ∂lnϕ∂ny)
         else
-            _fug_J_∂i∂j!(J,x,∂lnϕ∂nx)
+            _fug_J_∂i∂j!(J, x, ∂lnϕ∂nx)
         end
         if F !== nothing
             if _bubble_or_lle
                 lnϕview = @view lnϕx[_view]
-                F[1:end-1] = lnK .+ lnϕy .- lnϕview
+                F[1:(end - 1)] = lnK .+ lnϕy .- lnϕview
             else
                 lnϕview = @view lnϕy[_view]
-                F[1:end-1] = lnK .+ lnϕview .- lnϕx
+                F[1:(end - 1)] = lnK .+ lnϕview .- lnϕx
             end
-            F[end] = sum(y)  - sum(x)
+            F[end] = sum(y) - sum(x)
         end
     else
-        lnϕx, volx = modified_lnϕ(modelx, p, T, x, Hϕx, phase=phasex, vol0=volx)
-        lnϕy, voly = modified_lnϕ(modely, p, T, y, Hϕy, phase=phasey, vol0=voly)
+        lnϕx, volx = modified_lnϕ(modelx, p, T, x, Hϕx, phase = phasex, vol0 = volx)
+        lnϕy, voly = modified_lnϕ(modely, p, T, y, Hϕy, phase = phasey, vol0 = voly)
         if _bubble_or_lle
             lnϕview = @view lnϕx[_view]
-            F[1:end-1] = lnK .+ lnϕy .- lnϕview
+            F[1:(end - 1)] = lnK .+ lnϕy .- lnϕview
         else
             lnϕview = @view lnϕy[_view]
-            F[1:end-1] = lnK .+ lnϕview .- lnϕx
+            F[1:(end - 1)] = lnK .+ lnϕview .- lnϕx
         end
-        F[end] = sum(y)  - sum(x)
+        F[end] = sum(y) - sum(x)
     end
-    vol_cache[] = (volx,voly)
+    vol_cache[] = (volx, voly)
     return nothing
 end
 
-function _fug_OF_neq(model,prop,z,data,cache)
-    function f!(F,x)
-        _fug_OF_neq!(F,nothing,x,model,prop,z,data,cache)
+function _fug_OF_neq(model, prop, z, data, cache)
+    function f!(F, x)
+        _fug_OF_neq!(F, nothing, x, model, prop, z, data, cache)
         F
     end
 
-    function fj!(F,J,x)
-        _fug_OF_neq!(F,J,x,model,prop,z,data,cache)
-        F,J
+    function fj!(F, J, x)
+        _fug_OF_neq!(F, J, x, model, prop, z, data, cache)
+        F, J
     end
 
     function j!(J, α)
-        _fug_OF_neq!(nothing,J,x,model,prop,z,data,cache)
+        _fug_OF_neq!(nothing, J, x, model, prop, z, data, cache)
         return ∇f
     end
 
-    obj = NLSolvers.VectorObjective(f!,j!,fj!,nothing)
+    obj = NLSolvers.VectorObjective(f!, j!, fj!, nothing)
     return NEqProblem(obj, inplace = true)
 end
 
-function _fug_OF_neq(modelx,modely,prop,z,_view,data,cache)
-    function f!(F,x)
-        _fug_OF_neq!(F,nothing,x,modelx,modely,prop,z,_view,data,cache)
+function _fug_OF_neq(modelx, modely, prop, z, _view, data, cache)
+    function f!(F, x)
+        _fug_OF_neq!(F, nothing, x, modelx, modely, prop, z, _view, data, cache)
         F
     end
 
-    function fj!(F,J,x)
-        _fug_OF_neq!(F,J,x,modelx,modely,prop,z,_view,data,cache)
-        F,J
+    function fj!(F, J, x)
+        _fug_OF_neq!(F, J, x, modelx, modely, prop, z, _view, data, cache)
+        F, J
     end
 
     function j!(J, α)
-        _fug_OF_neq!(nothing,J,x,modelx,modely,prop,z,_view,data,cache)
+        _fug_OF_neq!(nothing, J, x, modelx, modely, prop, z, _view, data, cache)
         return ∇f
     end
 
-    obj = NLSolvers.VectorObjective(f!,j!,fj!,nothing)
+    obj = NLSolvers.VectorObjective(f!, j!, fj!, nothing)
     return NEqProblem(obj, inplace = true)
 end
 
@@ -665,7 +665,7 @@ end
 function rhovec_bubbledew_obj!(F, J, x, prop, model, z, in_equilibria, cache, calc_type::Val{IS_TEMP}) where IS_TEMP
     if (F === nothing && J === nothing)
         TT = eltype(cache.aux)
-        return TT(NaN),TT(NaN)
+        return TT(NaN), TT(NaN)
     end
     if J !== nothing && F === nothing
         throw(ArgumentError("the TPD row needs the isofugacity residuals: pass F when J is requested"))
@@ -817,7 +817,7 @@ function _bubbledew_bounded_step!(x, dx, prop, model, z, in_equilibria, rhovec_w
         clipped = true
     end
 
-    T = IS_TEMP ? prop/(Rgas(model)*(x[ip+1] + dx[ip+1])) : TT(prop)
+    T = IS_TEMP ? prop/(Rgas(model)*(x[ip + 1] + dx[ip + 1])) : TT(prop)
 
     # (2) reference-phase density upper bound
     ub = IS_TEMP ? 1/lb_volume(model, T, z) : ub_z
@@ -855,15 +855,15 @@ function _bubbledew_bounded_step!(x, dx, prop, model, z, in_equilibria, rhovec_w
     return clipped
 end
 
-function bubbledew_rhovec(model,prop,z,rhoz0,rhovecw,prop_obj0,cache,in_equilibria,method,calc_type::Val{IS_TEMP}) where IS_TEMP
+function bubbledew_rhovec(model, prop, z, rhoz0, rhovecw, prop_obj0, cache, in_equilibria, method, calc_type::Val{IS_TEMP}) where IS_TEMP
     atol, rtol, max_iters = method.atol, method.rtol, method.max_iters
     verbose = get_verbosity(method)
     nc = length(model)
     TT = eltype(cache.aux)
     nc_actual = count(in_equilibria)
     nx = nc_actual + 1 + IS_TEMP
-    F = similar(rhovecw,TT,nx)
-    J = similar(rhovecw,TT,(nx,nx))
+    F = similar(rhovecw, TT, nx)
+    J = similar(rhovecw, TT, (nx, nx))
     x = similar(F)
     dx = similar(F)
     x_old = similar(F)
@@ -871,33 +871,33 @@ function bubbledew_rhovec(model,prop,z,rhoz0,rhovecw,prop_obj0,cache,in_equilibr
     xnc .= @view rhovecw[in_equilibria]
     x[nc_actual + 1] = rhoz0
     IS_TEMP && (x[nc_actual + 2] = prop/(Rgas(model)*prop_obj0))   #τ0 = p/(R*T0)
-    piv = Vector{Int}(undef,nx)
+    piv = Vector{Int}(undef, nx)
 
-    ub_z = IS_TEMP ? zero(TT) : 1/lb_volume(model,prop,z)
+    ub_z = IS_TEMP ? zero(TT) : 1/lb_volume(model, prop, z)
     tol_dx = sqrt(TT(atol))     #largest relative step accepted as the last (unchecked) refinement
     clipped = false
 
-    pz,pw = zero(TT),zero(TT)
+    pz, pw = zero(TT), zero(TT)
     converged = false
-    Fnorm_old,Fnorm = TT(Inf),TT(Inf)
+    Fnorm_old, Fnorm = TT(Inf), TT(Inf)
 
-    function __F!(_F,_x)
-        rhovec_bubbledew_obj!(_F,nothing,_x,prop,model,z,in_equilibria,cache,calc_type)
-        return norm(_F,Inf)
+    function __F!(_F, _x)
+        rhovec_bubbledew_obj!(_F, nothing, _x, prop, model, z, in_equilibria, cache, calc_type)
+        return norm(_F, Inf)
     end
 
     if !IS_TEMP
-    verbose && @info "___________________________________________________________________________________
-      iters     Δp/RT            |F|∞             w"    
+        verbose && @info "___________________________________________________________________________________
+      iters     Δp/RT            |F|∞             w"
     else
-    verbose && @info "___________________________________________________________________________________
-      iters     Δp/RT            T                |F|∞             w"   
+        verbose && @info "___________________________________________________________________________________
+      iters     Δp/RT            T                |F|∞             w"
     end
 
     for iter in 1:max_iters
-        pz,pw = rhovec_bubbledew_obj!(F,J,x,prop,model,z,in_equilibria,cache,calc_type)
+        pz, pw = rhovec_bubbledew_obj!(F, J, x, prop, model, z, in_equilibria, cache, calc_type)
 
-        Fnorm_old,Fnorm = Fnorm,norm(F,Inf)
+        Fnorm_old, Fnorm = Fnorm, norm(F, Inf)
         isfinite(Fnorm) || break
 
         small_F = Fnorm <= atol
@@ -905,15 +905,15 @@ function bubbledew_rhovec(model,prop,z,rhoz0,rhovecw,prop_obj0,cache,in_equilibr
         done = small_F || small_dx
 
         rmul!(J, Diagonal(x))               #J̃ = J*diag(x)
-        Fac = Solvers.unsafe_LU!(J,piv)
-        ldiv!(Fac,F)                        #F ← J̃\F = -u
+        Fac = Solvers.unsafe_LU!(J, piv)
+        ldiv!(Fac, F)                        #F ← J̃\F = -u
         @. dx = -F*x                        #dx = x∘u
 
         if done
             #last step is not re-evaluated: take it only if it is a small refinement
             #(also rejects NaN/Inf steps from a singular J), otherwise keep x as is
             if all(i -> abs(dx[i]) <= tol_dx*abs(x[i]), eachindex(x))
-                _bubbledew_bounded_step!(x,dx,prop,model,z,in_equilibria,cache.scratch,ub_z,calc_type)
+                _bubbledew_bounded_step!(x, dx, prop, model, z, in_equilibria, cache.scratch, ub_z, calc_type)
             else
                 dx .= zero(TT)
             end
@@ -924,7 +924,7 @@ function bubbledew_rhovec(model,prop,z,rhoz0,rhovecw,prop_obj0,cache,in_equilibr
                 for i in eachindex(x)
                     dxi = dx[i]
                     xi = x[i]
-                    new_dxi = clamp(dxi,-0.1*xi,0.1*xi)
+                    new_dxi = clamp(dxi, -0.1*xi, 0.1*xi)
                     if new_dxi != dxi
                         dx[i] = new_dxi
                         clipped = true
@@ -932,11 +932,11 @@ function bubbledew_rhovec(model,prop,z,rhoz0,rhovecw,prop_obj0,cache,in_equilibr
                 end
             end
 
-            clipped |= _bubbledew_bounded_step!(x,dx,prop,model,z,in_equilibria,cache.scratch,ub_z,calc_type)
+            clipped |= _bubbledew_bounded_step!(x, dx, prop, model, z, in_equilibria, cache.scratch, ub_z, calc_type)
         end
 
         if clipped
-            Fnorm = __F!(F,x)
+            Fnorm = __F!(F, x)
         end
 
         x_old .= x
@@ -944,7 +944,7 @@ function bubbledew_rhovec(model,prop,z,rhoz0,rhovecw,prop_obj0,cache,in_equilibr
         if Fnorm > Fnorm_old
             #TODO: one interesting strategy that one could try would be that, if the Fnorm is increasing
             # try instead to minimize the TPD until we have a negative one.
-            α,Fnorm,success = Solvers.backtracking_linesearch!(__F!,F,x_old,dx,Fnorm_old,x)
+            α, Fnorm, success = Solvers.backtracking_linesearch!(__F!, F, x_old, dx, Fnorm_old, x)
             if !success
                 if 0.0 <= α <= 1.0
                     x .= x_old .+ α .* 0.25 .* dx
@@ -973,9 +973,7 @@ function bubbledew_rhovec(model,prop,z,rhoz0,rhovecw,prop_obj0,cache,in_equilibr
         end
     end
 
-
     verbose && @info "___________________________________________________________________________________"
-
 
     #a negative pressure in any phase is not a valid solution
     positive_pressures = pz > 0 && pw > 0
@@ -987,9 +985,9 @@ function bubbledew_rhovec(model,prop,z,rhoz0,rhovecw,prop_obj0,cache,in_equilibr
 
     if !converged
         nan = TT(NaN)
-        resize!(F,nc)
+        resize!(F, nc)
         F .= nan
-        return nan,nan,nan,nan,F
+        return nan, nan, nan, nan, F
     end
 
     rhoz = x[nc_actual + 1]
@@ -1005,11 +1003,11 @@ function bubbledew_rhovec(model,prop,z,rhoz0,rhovecw,prop_obj0,cache,in_equilibr
     rhow = sum(xnc)
     vw = 1/rhow
 
-    resize!(F,nc)
+    resize!(F, nc)
     F .= 0
     Fnc = @view F[in_equilibria]
     w = F
     Fnc .= xnc
     w ./= rhow
-    return p,T,vz,vw,w
+    return p, T, vz, vw, w
 end
