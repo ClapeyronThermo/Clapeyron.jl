@@ -33,3 +33,23 @@ end
     @test f_fg ≈ f_h atol = 1e-12
     @test G_fg ≈ G_h atol = 1e-10
 end
+
+@testset "tpd second-order stage reaches the minimum, not a saddle (S2)" begin
+    p, T, z = 20e5, 300.0, [0.30, 0.10, 0.20, 0.40]
+    cache = CL.tpd_cache(pr4, p, T, z)
+    di, _, _ = CL.tpd_input_composition(pr4, p, T, z, false, cache)
+    # start at the saddle where master's Newton stopped (tm = -0.2309, one negative Hessian eigenvalue)
+    w0 = [0.02559, 0.02681, 0.6822, 0.2654]
+    cache[5][] = volume(pr4, p, T, w0, phase = :liquid)
+    w, tm, _ = CL.tpd_optimization(pr4, p, T, z, w0, di, cache, :liquid)
+    @test tm ≈ -0.2355 atol = 5e-4      # master: saddle at -0.2309, w ≈ [0.0256,0.0268,0.682,0.265]
+    @test w[3] ≈ 0.798 atol = 5e-3
+    # from a water-rich start (tm(w0) = -4.75) descent cannot end at the butane-rich minimum (-0.2355 > -4.75):
+    # it reaches the water-rich liquid minimum, the lowest of the two minima tpd() reports (-5.3237, -0.2355)
+    cache = CL.tpd_cache(pr4, p, T, z)
+    w0 = [0.01, 0.01, 0.01, 0.97]
+    cache[5][] = volume(pr4, p, T, w0, phase = :liquid)
+    w, tm, _ = CL.tpd_optimization(pr4, p, T, z, w0, di, cache, :liquid)
+    @test tm ≈ -5.3237 atol = 5e-4
+    @test w[4] ≈ 1.0 atol = 5e-3
+end

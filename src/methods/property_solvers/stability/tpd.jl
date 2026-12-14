@@ -224,17 +224,49 @@ function tpd_ss!(model,p,T,z,w0,cache = tpd_cache(model,p,T,z,K0);phase = :liqui
     _tpd_ss!(model,p,T,z,w0,phase,cache,tol_equil,tol_trivial,maxiter)
 end
 
+#=
+Second-order stage: minimises tm(W) in α = 2√W (W = α²/4, α unconstrained) with a trust-region Newton method
+(Michelsen 1982a; Michelsen & Mollerup ch. 9, restricted step):
+- only tm-decreasing steps are accepted (trust-region ratio test, eigen-based sub-problem: indefinite H is fine);
+- convergence is on the gradient norm;
+- the lowest-tm point evaluated is returned, so the result never ends above its start.
+=#
 function tpd_optimization(model,p,T,z,w0,di,cache = tpd_cache(model,p,T,z,K0),phasew = :liquid)
-    w,lnϕw_cache,_,dzz,vcache,_ = cache
+    w,lnϕw,_,_,vcache,_ = cache
     α0 = 2 .* sqrt.(w0)
-    prob = tpd_obj(model, p, T, dzz, phasew, cache)
-    lb,ub = similar(α0),similar(α0)
-    lb .= 0
-    ub .= Inf
-    opt_options = OptimizationOptions(f_abstol = 1e-12,f_reltol = 1e-10,maxiter = 100)
-    res = Solvers.optimize(prob, α0, LineSearch(Newton2(α0),Solvers.BoundedLineSearch(lb,ub)), opt_options)
-    α = Solvers.x_sol(res)
-    tpd_obj!(nothing,nothing,model,p,T,α,dzz,phasew,cache)  # refresh lnϕ (x2) and vcache at x_sol
+    obj = tpd_obj(model, p, T, di, phasew, cache).objective
+    αbest,lnϕbest = copy(α0),copy(lnϕw)
+    fbest = Ref(oftype(zero(Base.promote_eltype(α0,lnϕw)),Inf))
+    vbest = Ref(vcache[])
+    function fgh(∇f, ∇²f, α)
+        fx,_,_ = obj.fgh(∇f, ∇²f, α)
+        #tpd_obj! leaves out δij*(ln Wi + lnϕi - di)/2, zero only at the solution. With it, the trust-region
+        #model is the Newton model of tm(α) everywhere, not only near the solution.
+        for i in eachindex(α)
+            Wi = 0.25*α[i]*α[i]
+            Wi > 0 && (∇²f[i,i] += 0.5*(log(Wi) + lnϕw[i] - di[i]))
+        end
+        ok = isfinite(fx) && all(isfinite,∇f) && all(isfinite,∇²f)
+        if ok && fx < fbest[]
+            fbest[] = fx
+            αbest .= α
+            lnϕbest .= lnϕw #tpd_obj! leaves lnϕ(W) in cache slot 2
+            vbest[] = vcache[]
+        end
+        #a point without finite derivatives is never accepted
+        return ok ? fx : oftype(fx,NaN),∇f,∇²f
+    end
+    prob = OptimizationProblem(obj = NLSolvers.ScalarObjective(f = obj.f,g = obj.g,fg = obj.fg,fgh = fgh,h = obj.h),inplace = true)
+    opt_options = OptimizationOptions(g_abstol = 1e-10,f_abstol = 0.0,f_reltol = 0.0,maxiter = 100)
+    res = Solvers.optimize(prob, α0, TrustRegion(Newton(),NLSolvers.NWI()), opt_options)
+    if isfinite(fbest[])
+        α = αbest
+        lnϕw .= lnϕbest
+        vcache[] = vbest[]
+    else #no finite point at all (not even the start): keep the old behaviour
+        α = Solvers.x_sol(res)
+        tpd_obj!(nothing,nothing,model,p,T,α,di,phasew,cache)  # refresh lnϕ (x2) and vcache at x_sol
+    end
     w .= α .* α .* 0.25
     S = sum(w)
     w ./= S
@@ -242,7 +274,7 @@ function tpd_optimization(model,p,T,z,w0,di,cache = tpd_cache(model,p,T,z,K0),ph
 
     tpd = zero(eltype(w))
     for i in eachindex(w)
-        w[i] > 0 && (tpd += w[i]*(log(w[i]) + lnϕw_cache[i] - dzz[i]))
+        w[i] > 0 && (tpd += w[i]*(log(w[i]) + lnϕw[i] - di[i]))
     end
     return w,tpd,vw
 end
