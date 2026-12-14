@@ -228,7 +228,7 @@ end
 Second-order stage: minimises tm(W) in α = 2√W (W = α²/4, α unconstrained) with a trust-region Newton method
 (Michelsen 1982a; Michelsen & Mollerup ch. 9, restricted step):
 - only tm-decreasing steps are accepted (trust-region ratio test, eigen-based sub-problem: indefinite H is fine);
-- convergence is on the gradient norm;
+- converged when either Σ(Δα)² < 1e-10 on an accepted step (Michelsen 1982a, eq. 30) or ‖∇tm(α)‖∞ ≤ 1e-8;
 - the lowest-tm point evaluated is returned, so the result never ends above its start.
 =#
 function tpd_optimization(model,p,T,z,w0,di,cache = tpd_cache(model,p,T,z,K0),phasew = :liquid)
@@ -257,7 +257,11 @@ function tpd_optimization(model,p,T,z,w0,di,cache = tpd_cache(model,p,T,z,K0),ph
         return ok ? fx : oftype(fx,NaN),∇f,∇²f
     end
     prob = OptimizationProblem(obj = NLSolvers.ScalarObjective(f = obj.f,g = obj.g,fg = obj.fg,fgh = fgh,h = obj.h),inplace = true)
-    opt_options = OptimizationOptions(g_abstol = 1e-10,f_abstol = 0.0,f_reltol = 0.0,maxiter = 100)
+    #Convergence: Michelsen 1982a eq. 30 tests the step, Σ(Δα)² < 1e-10. NLSolvers checks x_norm(x - z) ≤ x_abstol
+    #after every accepted step (x - z = the step), so x_norm = Σ(·)² with x_abstol = 1e-10 is eq. 30. The gradient
+    #test ‖∇f‖∞ ≤ 1e-8 is the alternative stop. The f tests are off: 0.0 cannot fire on a tm-decreasing step.
+    opt_options = OptimizationOptions(x_abstol = 1e-10,x_reltol = 0.0,x_norm = Δα -> sum(abs2,Δα),g_abstol = 1e-8,
+                                      f_abstol = 0.0,f_reltol = 0.0,maxiter = 100)
     res = Solvers.optimize(prob, α0, TrustRegion(Newton(),NLSolvers.NWI()), opt_options)
     if isfinite(fbest[])
         α = αbest
