@@ -793,25 +793,31 @@ end
     critical_vsat_extrapolation(model,T,Tc,Vc)
     critical_vsat_extrapolation(model,T,crit = crit_pure(model))
 
-Given critical information and a temperature, extrapolate the liquid and vapor saturation volumes.
+Leading-order extrapolation of the volumes at the edges of the constant-composition
+isobaric and isogibbs condition, near the mechanical critical point `(Tc, Vc)` of `model` at composition `z`.
+For a pure component these are the saturated volumes.
+
+Uses ρ = ρc ± Bρ·sqrt((Tc - T)/Tc) with ρ = 1/V and
+Bρ = sqrt(6 Tc (∂²p/∂ρ∂T) / (∂³p/∂ρ³)).
+Returns `(vl, vv)`, or `(NaN, NaN)` if `T > Tc` or if Bρ² is not a finite non-negative number.
 """
-function critical_vsat_extrapolation(model,T,Tc,Vc,z = SA[1.0])
+function critical_vsat_extrapolation(model, T, Tc, Vc, z = SA[1.0])
+    TT = Base.promote_eltype(model,T,Tc,Vc,z)
     if T > Tc
-        _0 = zero(Base.promote_eltype(model,T,z))
-        nan = _0/_0
-        return nan,nan
+        nan = oftype(TT,NaN)
+        return nan, nan
     end
     ρc = 1/Vc
-    #Solvers.derivative(dρ -> pressure(model, 1/dρ, T), ρ)
-    _,d2p,d3p = ∂3p_rho(model,ρc,Tc,z)
-    ∂²p∂ρ∂T = d2p[2]
-    ∂³p∂ρ³ = d3p[1,1]
-    Bp = sqrt(6 * Tc * ∂²p∂ρ∂T / ∂³p∂ρ³)
-    ΔT = (Tc - T)/T
-    Δρ = Bp*sqrt(ΔT)
-    ρl = ρc + Δρ
-    ρv = ρc - Δρ
-    return 1/ρl,1/ρv
+    _, ∂p, ∂²p = ∂3p_rho(model, ρc, Tc, z)
+    ∂²p∂ρ∂T = ∂p[2]
+    ∂³p∂ρ³ = ∂²p[1,1]
+    Bρ² = 6 * Tc * ∂²p∂ρ∂T / ∂³p∂ρ³
+    if !(isfinite(Bρ²) && Bρ² >= 0)
+        nan = oftype(TT,NaN)
+        return nan, nan
+    end
+    Δρ = sqrt(Bρ² * (Tc - T)/Tc)
+    return 1/(ρc + Δρ), 1/(ρc - Δρ)
 end
 
 critical_vsat_extrapolation(model,T) = critical_vsat_extrapolation(model,T,crit_pure(model))
