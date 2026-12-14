@@ -72,7 +72,6 @@ function tpd_obj!(G,H,model,p,T,α,di,phase,cache)
         lnϕw, volw = modified_lnϕ(model, p, T, W, Hϕ; phase=phase, vol0=volw0)
     else
         lnϕw, ∂lnϕ∂nw, volw = modified_∂lnϕ∂n(model, p, T, W, Hϕ; phase=phase, vol0=volw0)
-        dtpd .= log.(W) .+ lnϕw .- di
         #=
         from thermopack:
         We see that ln Wi + lnφ(W) − di will be zero at the solution of the tangent plane minimisation.
@@ -89,7 +88,8 @@ function tpd_obj!(G,H,model,p,T,α,di,phase,cache)
         end
     end
     vcache[] = volw/∑W
-    
+    dtpd .= log.(W) .+ lnϕw .- di #in all branches: f and G must come from the current point
+
     if !isnothing(G)
         G .= dtpd .*  α .* 0.5
     end
