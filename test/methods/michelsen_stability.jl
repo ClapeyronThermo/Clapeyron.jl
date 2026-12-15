@@ -609,3 +609,56 @@ end
         end
     end
 end
+
+@testset "MichelsenTPFlash: check_stability on initial points and with stability = false" begin
+    # methane/nonane/water (PR, kij = 0), 350 K, 100 bar (three phases). From an initial point (K0 = Wilson K-values,
+    # flash_result, x0/y0) or with the Rachford-Rice-based initialisation, the split is vapour-liquid (G/RT 13.0595,
+    # unstable). With check_stability = true its stability test restarts it: the liquid-liquid split (G/RT 12.5729) is
+    # kept, and it is still unstable, so `strict` throws.
+    c1c9w = PR(["methane", "nonane", "water"]); CL.set_k!(c1c9w, zeros(3, 3))
+    p, T, z = 100e5, 350.0, [0.4, 0.2, 0.4]
+    r0 = tp_flash2(c1c9w, p, T, z, MichelsenTPFlash())
+    x0, y0 = r0.compositions
+    for kw in ((stability = false,), (K0 = CL.wilson_k_values(c1c9w, p, T),), (flash_result = r0,), (x0 = x0, y0 = y0))
+        r_plain = tp_flash2(c1c9w, p, T, z, MichelsenTPFlash(; kw...))
+        r_check = tp_flash2(c1c9w, p, T, z, MichelsenTPFlash(; kw..., check_stability = true))
+        @test r_plain.data.vapour_idx == 2 && !stable_split(c1c9w, p, T, r_plain)
+        @test all(isfinite, r_check.fractions) && lnf_spread(c1c9w, T, r_check) < 1e-8
+        @test r_check.data.vapour_idx == -1 && both_liquid(c1c9w, T, r_check)                # the restart was kept
+        @test g_rt(c1c9w, p, T, r_check) < g_rt(c1c9w, p, T, r_plain) - 1e-6
+        err = try
+            tp_flash2(c1c9w, p, T, z, MichelsenTPFlash(; kw..., check_stability = true, strict = true)); nothing
+        catch e
+            e
+        end
+        @test err isa ErrorException && occursin("a third phase exists", err.msg)
+    end
+end
+
+@testset "MichelsenTPFlash: verify-and-restart respects equilibrium = :vle and :lle" begin
+    # toluene/benzene/water at 343 K, 1 atm (see above): two liquids. With :vle the split stays vapour-liquid
+    # (G/RT 10.82580, the same split as without the stability test): its stability test finds the water-rich liquid,
+    # the liquid-liquid pair is skipped and the vapour-liquid restart (β = 0.990, higher G) is not kept. With :lle the
+    # result is the liquid-liquid minimum.
+    ω = [0.262, 0.212, 0.344]
+    wbt = PR(["toluene", "benzene", "water"]; userlocations = (; Tc = [593.0, 562.0, 647.0], Pc = [4.10e6, 4.89e6, 22.05e6],
+             Mw = [92.13, 78.11, 18.02], acentricfactor = ω, k = zeros(3, 3)), alpha_userlocations = (; acentricfactor = ω))
+    p, T, z = 101325.0, 343.0, [0.01, 0.70, 0.29]
+    logger = Test.TestLogger(min_level = Base.CoreLogging.Info)
+    rv = Base.CoreLogging.with_logger(() -> tp_flash2(wbt, p, T, z, MichelsenTPFlash(equilibrium = :vle, verbose = true)), logger)
+    msgs = [string(l.message) for l in logger.logs]
+    restarts = filter(m -> startswith(m, "new split from a trial phase"), msgs)
+    @test any(m -> occursin("new splits from the trial phase", m), msgs)                       # the verification ran
+    @test length(restarts) == 1 && occursin("(:liquid, :vapour)", only(restarts))            # no liquid-liquid pair
+    @test rv.data.vapour_idx == 2 && CL.numphases(rv, true) == 2 && lnf_spread(wbt, T, rv) < 1e-8
+    rv_rr = tp_flash2(wbt, p, T, z, MichelsenTPFlash(equilibrium = :vle, stability = false))
+    @test g_rt(wbt, p, T, rv) ≈ g_rt(wbt, p, T, rv_rr) atol = 1e-7                           # restart not kept
+    @test g_rt(wbt, p, T, rv) ≈ 10.825795 atol = 1e-6
+    @test_throws ErrorException tp_flash2(wbt, p, T, z, MichelsenTPFlash(equilibrium = :vle, check_stability = true, strict = true))
+    for m in (MichelsenTPFlash(equilibrium = :lle), MichelsenTPFlash(equilibrium = :lle, check_stability = true, strict = true))
+        rl = tp_flash2(wbt, p, T, z, m)
+        @test rl.data.vapour_idx == -1 && both_liquid(wbt, T, rl) && lnf_spread(wbt, T, rl) < 1e-8
+        @test stable_split(wbt, p, T, rl)
+        @test g_rt(wbt, p, T, rl) ≈ 10.772368 atol = 1e-6
+    end
+end
