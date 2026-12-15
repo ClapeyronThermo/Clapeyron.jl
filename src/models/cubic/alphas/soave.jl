@@ -62,51 +62,26 @@ end
 @inline α_m(model::PRModel,::SoaveAlpha) = (0.37464,1.54226,-0.26992) #equal to PRAlpha
 @inline α_m(model::vdWModel,::SoaveAlpha) = (0.4998,1.5928,0.19563,0.025)
 
-@inline function soave_alpha(T, Tc, ω, coeff)
-    m = evalpoly(ω, coeff)
-    return (1 + m * (1 - sqrt(T / Tc)))^2
-end
-
-function α_function(model::CubicModel,V,T,z,alpha_model::SoaveAlphaModel)
-    Tc = model.params.Tc.values
-    ω  = alpha_model.params.acentricfactor.values
-    α = zeros(typeof(T*1.0),length(Tc))
+@inline function alpha_function_i(model::CubicModel,V,T,z,alpha_model::SoaveAlphaModel,i)
+    Tc = model.params.Tc.values[i]
+    ω  = alpha_model.params.acentricfactor.values[i]
     coeff = α_m(model,alpha_model)
-    for i in @comps
-        α[i] = soave_alpha(T, Tc[i], ω[i], coeff)
-    end
-    return α
+    m = evalpoly(ω,coeff)
+    Tr = T/Tc
+    return (1+m*(1-sqrt(Tr)))^2
 end
 
-function α_function(model::CubicModel,V,T,z::SingleComp,alpha_model::SoaveAlphaModel)
-    Tc = model.params.Tc.values[1]
-    ω  = alpha_model.params.acentricfactor.values[1]
-    coeff = α_m(model,alpha_model)
-    return soave_alpha(T, Tc, ω, coeff)
-end
-
-function α_function(model::CubicModel,V,T,z,alpha_model::GeneralizedSuaveAlphaModel)
-    Tc = model.params.Tc.values
-    α = zeros(typeof(T*1.0),length(Tc))
-    for i in @comps
-        Tr = T/Tc[i]
-        m = α_m(model,alpha_model,i)
-        α[i] = (1+m*(1-√(Tr)))^2
-    end
-    return α
-end
-
-function α_function(model::CubicModel,V,T,z::SingleComp,alpha_model::GeneralizedSuaveAlphaModel)
-    Tc = model.params.Tc.values[1]
-    m = α_m(model,alpha_model,1)
+@inline function alpha_function_i(model::CubicModel,V,T,z,alpha_model::GeneralizedSuaveAlphaModel,i)
+    Tc = model.params.Tc.values[i]
+    m = α_m(model,alpha_model,i)
     Tr = T/Tc
     α  = (1+m*(1-sqrt(Tr)))^2
     return α
 end
 
-function α_m(model::DeltaCubicModel, alpha_model::SoaveAlphaModel, i)
+@inline function α_m(model::DeltaCubicModel, alpha_model::SoaveAlphaModel, i)
     coeff = α_m(model,alpha_model)
-    ω = alpha_model.params.acentricfactor.values[1]
+    ω = alpha_model.params.acentricfactor.values[i]
     evalpoly(ω,coeff)
 end
 
