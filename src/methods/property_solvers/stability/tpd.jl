@@ -170,20 +170,45 @@ end
 
 tpd_liquid_like(model,v,T,w) = !isnan(v) && VT_identify_phase(model,v,T,w) == :liquid
 
+#=
+A tm or tpd above -TPD_TM_FLOOR is rounding noise, not a proof of instability. At the trivial solution (SS from W = z
+in the feed phase) the rounding reaches 4e-13 on the cubic test states (srk6a, 200 K); genuine near-critical minima are
+far below (pr3, 370 K / 10 MPa: -4.6e-7).
+=#
+const TPD_TM_FLOOR = 1e-10
+
+#reduced tpd Σᵢ wᵢ (ln wᵢ + ln φᵢ(w) - dᵢ) at a normalised w; components absent from w do not contribute
+function tpd_value(w,lnϕw,d)
+    tpd = zero(Base.promote_eltype(w,lnϕw,d))
+    for i in eachindex(w)
+        w[i] > 0 && (tpd += w[i]*(log(w[i]) + lnϕw[i] - d[i]))
+    end
+    return tpd
+end
+
+#reduced tpd and molar volume at a normalised w, with ln φ(w) of the `phase` root (volume solve started from vol0)
+function tpd_value!(cache,model,p,T,w,d,vol0,phase)
+    lnϕw,v,_ = tpd_lnϕ_and_v!(last(cache),model,p,T,w,vol0,false,phase)
+    return tpd_value(w,lnϕw,d),v
+end
+
 """
-    w,tpd,vw = tpd_solver(model,p,T,z,w0,dz = nothing;
-                phasew = :liquid,
-                break_first = true,
+    w,tpd,vw = tpd_solver(model,p,T,z,w0,dz = nothing,cache = tpd_cache(model,p,T,z,w0);
+                phasew = :unknown,
+                break_first = false,
                 tol_trivial = 1e-5,
                 tol_equil = 1e-10,
-                it_ss = 30)
+                it_ss = 30,
+                lle = false)
 
 Given `p`,`T`,`z`,`w0` and `dz = logϕ(z) .+ log(z)`, tries to perform a tangent-phase stability criterion with the given an initial input composition.
 Returns a Tuple, containing:
- - molar composition at minimum tangent plane distance
- - Tangent plane distance at minimum
- - Vapour molar volume at minimum tangent plane distance `[m³·mol⁻¹]`
- -
+ - the trial composition `w` reached (normalised)
+ - the reduced tangent plane distance at `w`, `Σwᵢ(ln wᵢ + ln φᵢ(w) - dᵢ)`, with `ln φ(w)` of the `phasew` root
+ - the molar volume of that root `[m³·mol⁻¹]`
+A trial that ends at the trivial solution returns its last successive-substitution values instead (`tpd` discards it).
+With `break_first = true`, a trial that has not converged after `it_ss` iterations but has `tpd < 0` at `w` is returned
+without the second-order stage.
 """
 function tpd_solver(model,p,T,z,w0,
     dz = nothing,
@@ -217,19 +242,22 @@ function tpd_solver(model,p,T,z,w0,
     #early return, failed iteration
     !isfinite(tpd) && return w,tpd,vw
 
-    #early return, SS converged
-    converged && (return w,tpd,vw)
+    #early return, trivial solution
+    trivial && return w,tpd,vw
 
-    #early return, did not converge, but reached tpd < 0
-    !converged && break_first && tpd < 0 && !trivial && (return w,tpd,vw)
+    #undecided trial (neither converged nor trivial; an unconverged trial is never `stable`): second-order stage.
+    #ES electrolytes have no second-order stage.
+    second_order = !converged && !(model isa ESElectrolyteModel)
 
-    #undecided trial (neither converged nor trivial; an unconverged trial is never `stable`): second-order stage
-    if !converged && !trivial && !(model isa ESElectrolyteModel)
-        vcache[] = vw
-        w,tpd,vw = tpd_optimization(model,p,T,z,w,dzz,cache,phasew)
+    #SS leaves w one update ahead of its last ln φ, with tpd = -ln ΣW: the returned tpd and volume are evaluated at w.
+    #With break_first, an undecided trial that has tpd < 0 at w returns early.
+    if !second_order || break_first
+        tpd_w,vw_w = tpd_value!(cache,model,p,T,w,dzz,vw,phasew)
+        (!second_order || tpd_w < -TPD_TM_FLOOR) && return w,tpd_w,vw_w
     end
 
-    return w,tpd,vw
+    vcache[] = vw
+    return tpd_optimization(model,p,T,z,w,dzz,cache,phasew)
 end
 
 function tpd_ss!(model,p,T,z,w0,cache = tpd_cache(model,p,T,z,K0);phase = :liquid,tol_equil = 1e-10, tol_trivial = 1e-5, maxiter = 30)
@@ -284,23 +312,10 @@ function tpd_optimization(model,p,T,z,w0,di,cache = tpd_cache(model,p,T,z,K0),ph
         tpd_obj!(nothing,nothing,model,p,T,α,di,phasew,cache)  # refresh lnϕ (x2) and vcache at x_sol
     end
     w .= α .* α .* 0.25
-    S = sum(w)
-    w ./= S
-    vw = vcache[]/S
-
-    tpd = zero(eltype(w))
-    for i in eachindex(w)
-        w[i] > 0 && (tpd += w[i]*(log(w[i]) + lnϕw[i] - di[i]))
-    end
-    return w,tpd,vw
+    w ./= sum(w)
+    vw = vcache[] #tpd_obj! stores the molar volume (V(W)/ΣW), which is that of w
+    return w,tpd_value(w,lnϕw,di),vw
 end
-
-#=
-A tm or tpd above -TPD_TM_FLOOR is rounding noise, not a proof of instability. At the trivial solution (SS from W = z
-in the feed phase) the rounding reaches 4e-13 on the cubic test states (srk6a, 200 K); genuine near-critical minima are
-far below (pr3, 370 K / 10 MPa: -4.6e-7).
-=#
-const TPD_TM_FLOOR = 1e-10
 
 #=
 TPD pure solver: successive substitution ln Wᵢ ← dᵢ - ln φᵢ(W) (Michelsen 1982a eq. 19) in mole numbers W; cache slot 1
@@ -392,10 +407,7 @@ function _tpd_ss!(model,p,T,z,w0,phase,cache,tol_equil,tol_trivial,maxiter)
             end
             negative_tm = negative_tm || tm < -TPD_TM_FLOOR
             if iter >= 4 && !negative_tm && tm < 1e-3 && abs(r - 1) < 0.2 #eq. 31, from the 3rd SS update on
-                tpd_w = zero(tm)
-                for i in eachindex(w)
-                    w[i] > 0 && (tpd_w += w[i]*(log(w[i]) + lnϕw[i] - di[i]))
-                end
+                tpd_w = tpd_value(w,lnϕw,di)
                 if tpd_w >= -TPD_TM_FLOOR #eq. 18: tm ≥ 0 does not give tpd(w) ≥ 0 when ΣW ≠ 1
                     trivial = true
                     tpd = tpd_w
@@ -503,28 +515,34 @@ function __tpd_ss_update!(w,model,d,z,lnϕw,phasew)
 end
 
 """
-    tpd(model,p,T,z;break_first = false,lle = false,tol_trivial = 1e-5, di = nothing)
+    tpd(model,p,T,z;break_first = false,lle = false,tol_trivial = 1e-5, di = nothing, trivial = nothing)
 
 Calculates the Tangent plane distance function (`tpd`). It returns:
 
 - a vector with trial phase compositions where `tpd < 0`
-- a vector with the `tpd` values
+- a vector with the `tpd` values: the reduced tpd `Σwᵢ(ln wᵢ + ln φᵢ(w) - dᵢ)` at each returned composition `w`
 - a vector with symbols indicating the phase of the input composition
 - a vector with symbols indicating the phase of the trial composition
 
 It iterates over each two-phase combination, starting from pure trial compositions, it does succesive substitution, then Gibbs optimization.
+Compositions closer than `tol_trivial` (`z_norm`) are one candidate, the one with the lowest `tpd`.
+
+Keyword arguments:
+- `di`: the tangent plane vector `dᵢ` to use instead of `ln zᵢ + ln φᵢ(z)`.
+- `trivial`: compositions treated like the input composition (trivial solutions): candidates closer than `tol_trivial`
+  to one of them are not returned. Typically the other phases of a converged phase split.
 
 If the vectors are empty, then the procedure couldn't find a negative `tpd`. That is an indication that the phase is (almost) surely stable.
 
 """
-function tpd(model,p,T,n,cache = nothing;reduced = false,break_first = false,lle = false,tol_trivial = 1e-5,strategy = :default, di = nothing, verbose = false)
-    result = tpd2(model,p,T,n,cache;reduced,break_first,lle,tol_trivial,strategy,di,verbose)
+function tpd(model,p,T,n,cache = nothing;reduced = false,break_first = false,lle = false,tol_trivial = 1e-5,strategy = :default, di = nothing, verbose = false, trivial = nothing)
+    result = tpd2(model,p,T,n,cache;reduced,break_first,lle,tol_trivial,strategy,di,verbose,trivial)
     values,comps,phase_w = result.tpd,result.compositions,result.phases
     phase_z = fill(result.data.phase,length(values))
     return comps, values, phase_z, phase_w
 end
 
-function tpd2(model,_p,_T,_n,cache = nothing;reduced = false,break_first = false,lle = false,tol_trivial = 1e-5,strategy = :default, di = nothing, verbose = false)
+function tpd2(model,_p,_T,_n,cache = nothing;reduced = false,break_first = false,lle = false,tol_trivial = 1e-5,strategy = :default, di = nothing, verbose = false, trivial = nothing)
     T,n = ustrip(_T,temperature),uzstrip(model,_n)
     p = ustrip(_p,pressure)
     z = n ./ sum(n)
@@ -550,7 +568,9 @@ function tpd2(model,_p,_T,_n,cache = nothing;reduced = false,break_first = false
     eq = lle ? :lle : :vle
     _cache = cache === nothing ? tpd_cache(model_reduced,p,T,zr) : cache
     model_reduced_cached = __tpflash_cache_model(model_reduced,p,T,z,eq)
-    result = _tpd(model_reduced_cached,p,T,zr,_cache,break_first,lle,tol_trivial,strategy,di,verbose)
+    dr = di === nothing ? nothing : di[idx_reduced]
+    trivial_r = trivial === nothing ? nothing : [t[idx_reduced] for t in trivial]
+    result = _tpd(model_reduced_cached,p,T,zr,_cache,break_first,lle,tol_trivial,strategy,dr,verbose,trivial_r)
 
     if reduced && !isempty(result.tpd)
         expanded_result = index_expansion(result,idx_reduced)
@@ -560,20 +580,15 @@ function tpd2(model,_p,_T,_n,cache = nothing;reduced = false,break_first = false
     return result
 end
 
-function _tpd(model,p,T,z,cache = tpd_cache(model,p,T,z),break_first = false,lle = false,tol_trivial = 1e-5,strategy = :default, di = nothing,verbose = false)
+function _tpd(model,p,T,z,cache = tpd_cache(model,p,T,z),break_first = false,lle = false,tol_trivial = 1e-5,strategy = :default, di = nothing,verbose = false,trivial = nothing)
     #step 0: initialize values
 
     cond = (model,p,T,z)
 
-    if di !== nothing
-        WW = Base.promote_eltype(model,p,T,z,di)
-        dz = similar(di,WW)
-        dz .= di
-        phasez = :unknown
-        v = zero(WW)
-    end
-
     dz,phasez,v = tpd_input_composition(model,p,T,z,lle,cache)
+    if di !== nothing #the given tangent plane replaces d(z); the phase of z still sets the trial plan
+        dz = collect(Base.promote_eltype(dz,di),di)
+    end
 
     TT = Base.promote_eltype(model,p,T,z,dz)
     K = similar(z,TT)
@@ -606,7 +621,7 @@ function _tpd(model,p,T,z,cache = tpd_cache(model,p,T,z),break_first = false,lle
         skip && continue
         lle_yet && is_vapour(phasew) && continue
         proposed = tpd_solver(model,p,T,z,w,dz,cache;break_first,tol_trivial,phasew)
-        added,status_code = add_to_tpd!(result,cond,proposed,phasez,phasew,tol_trivial)
+        added,status_code = add_to_tpd!(result,cond,proposed,phasez,phasew,tol_trivial,trivial)
         verbose && @info """
         $(tpd_print_strategy(strategy))
               Test composition:    $w_test
@@ -833,25 +848,32 @@ function cosine_norm(z,w)
     return zwnorm/(wnorm*znorm)
 end
 
-function add_to_tpd!(result,cond,proposed,phasez,phasew,tol_trivial = 1e-5)
-    w,tpd,v = proposed
+#=
+Stores a trial result (w, tpd, v) as a candidate if it proves instability: tpd < -TPD_TM_FLOOR, w finite and
+non-negative, and w not the feed or one of the `trivial` compositions (z_norm < tol_trivial). Candidates are distinct by
+composition: a trial that reaches a stored composition (z_norm < tol_trivial) replaces it only if its tpd is lower by
+more than TPD_TM_FLOOR (a liquid and a vapour trial on the same single root tie, and the first one found stays).
+The phase stored is the trial phase, also for a liquid trial on a vapour-like root (near-critical): its tpd < 0 proves
+instability all the same, so it is kept (it used to be dropped as :wrong_phase).
+=#
+function add_to_tpd!(result,cond,proposed,phasez,phasew,tol_trivial = 1e-5,trivial = nothing)
+    w,tpd,_ = proposed
     comps,values,volumes,phase_w = result.compositions,result.tpd,result.volumes,result.phases
     model,p,T,z = cond
     isnan(tpd) && return false,:nan_tpd
     any(isnan,w) && return false,:nan_w
-    tpd >= 0 && return false,:positive_tpd
-    maximum(w) < 0 && return false,:negative_w
+    tpd >= -TPD_TM_FLOOR && return false,:positive_tpd
+    minimum(w) < 0 && return false,:negative_w
     z_norm(z,w) < tol_trivial && return false,:trivial_w
-    min_tpd = minimum(values,init = Inf*one(eltype(values))) |> abs
+    trivial !== nothing && any(t -> z_norm(t,w) < tol_trivial,trivial) && return false,:trivial_w
     for i in eachindex(comps)
-        dz = z_norm(comps[i],w)
-        dz < tol_trivial && return false,:similar_to_existing_tpd
-        abs(tpd - values[i]) < min_tpd*tol_trivial && return false,:similar_to_existing_tpd
-    end
-    #suggested volume seems to be vapour, but a liquid phase was required.
-    if v > 0.5*volume(BasicIdeal(),p,T,w) && is_liquid(phasew) && has_a_res(model)
-        phase_calc = VT_identify_phase(model,v,T,w)
-        !is_liquid(phase_calc) && return false,:wrong_phase
+        z_norm(comps[i],w) < tol_trivial || continue
+        tpd >= values[i] - TPD_TM_FLOOR && return false,:similar_to_existing_tpd
+        values[i] = tpd
+        comps[i] = deepcopy(w)
+        phase_w[i] = phasew
+        volumes[i] = volume(model,p,T,w,phase = phasew)
+        return true,:replaced_similar_tpd
     end
 
     push!(values,tpd)
@@ -859,8 +881,7 @@ function add_to_tpd!(result,cond,proposed,phasez,phasew,tol_trivial = 1e-5)
     push!(phase_w,phasew)
     push!(volumes,volume(model,p,T,w,phase = phasew))
     return true,:success
-
-end #with those checks, we can be sure that the new tpd is a different composition.
+end
 
 function __z_test(z)
     nc = length(z)

@@ -124,3 +124,48 @@ end
     @test !op
     @test all(isfinite, lnϕw) && isfinite(v)
 end
+
+@testset "tpd API: di, trivial solutions, break_first value (S6)" begin
+    zv = [0.30, 0.10, 0.20, 0.40]                       # single vapour at 460 K, 2 bar
+    @test isempty(tpd(pr4, 2e5, 460.0, zv)[2])
+    @test !isempty(tpd(pr4, 2e5, 460.0, zv; di = fill(100.0, 4))[2])   # master ignores di
+    x = [0.240923, 0.131701, 0.627376]; y = [0.893315, 0.0518732, 0.0548115]
+    c, t, _, _ = tpd(srk_h2s, 5877e3, 211.4, x; trivial = [y])
+    @test all(ci -> CL.z_norm(ci, y) > 1e-5, c)          # the other phase is not a "new" phase
+    @test minimum(t) < -5e-4                            # the real third phase is still found
+    p, T, z = 20e5, 300.0, [0.30, 0.10, 0.20, 0.40]
+    c, t, _, pw = tpd(pr4, p, T, z; break_first = true)
+    cache = CL.tpd_cache(pr4, p, T, z)
+    d, _, _ = CL.tpd_input_composition(pr4, p, T, z, false, cache)
+    w = c[1]; lnφw = log.(fugacity_coefficient(pr4, p, T, w; phase = pw[1]))
+    @test t[1] ≈ sum(w .* (log.(w) .+ lnφw .- d)) atol = 1e-8
+end
+
+@testset "tpd candidates: returned volume, negative w, de-duplication, near-feed proofs (S6)" begin
+    # a second-order result returns the molar volume of the returned composition (was that volume / ΣW)
+    p, T = 4053e3, 150.37
+    cache = CL.tpd_cache(srk6a, p, T, z6)
+    di, _, _ = CL.tpd_input_composition(srk6a, p, T, z6, false, cache)
+    w, tm, vw = CL.tpd_solver(srk6a, p, T, z6, [1.0, 0, 0, 0, 0, 0], di, cache; phasew = :liquid)  # SS undecided, then Newton
+    @test vw ≈ volume(srk6a, p, T, w; phase = :liquid) rtol = 1e-10
+    @test tm ≈ sum(w .* (log.(w) .+ log.(fugacity_coefficient(srk6a, p, T, w; phase = :liquid)) .- di)) atol = 1e-12
+    # add_to_tpd!: a negative entry is rejected; a composition is stored once, with the lowest tpd; equal tpd values at
+    # different compositions are different candidates
+    p, T, z = 20e5, 300.0, [0.30, 0.10, 0.20, 0.40]
+    res = CL.TPDResult(Vector{Float64}[], Float64[], Float64[], Symbol[], CL.TPDData(p, T, z, :vapour))
+    cond = (pr4, p, T, z)
+    @test CL.add_to_tpd!(res, cond, ([0.5, 0.6, -0.1, 0.0], -1.0, NaN), :vapour, :liquid) == (false, :negative_w)
+    w1 = [0.01, 0.01, 0.01, 0.97]
+    w2 = w1 .* [1 + 1e-4, 1 - 1e-4, 1 + 1e-4, 1.0]; w2 ./= sum(w2)
+    @test CL.add_to_tpd!(res, cond, (w1, -5.0, NaN), :vapour, :liquid)[1]
+    @test !CL.add_to_tpd!(res, cond, (w2, -4.0, NaN), :vapour, :liquid)[1]
+    @test CL.add_to_tpd!(res, cond, (w2, -6.0, NaN), :vapour, :liquid)[1]
+    @test res.tpd == [-6.0] && res.compositions == [w2]
+    @test CL.add_to_tpd!(res, cond, ([0.97, 0.01, 0.01, 0.01], -6.0 + 1e-7, NaN), :vapour, :liquid)[1]
+    @test length(res.tpd) == 2
+    # di and trivial follow the index reduction of a feed with an absent component
+    @test !isempty(tpd(pr4, 2e5, 460.0, [0.3, 0.0, 0.3, 0.4]; di = fill(100.0, 4), trivial = [[0.3, 0.0, 0.3, 0.4]])[2])
+    # a near-feed proof of instability on a vapour-like root (liquid trial, vapour feed) is kept, not dropped as :wrong_phase
+    c, t, _, _ = tpd(pr3, 10e6, 370.0, [0.3, 0.4, 0.3])
+    @test any(ti -> -1e-6 < ti < -1e-7, t)             # tm = -4.6e-7 at w = [0.3011, 0.3952, 0.3037]
+end
