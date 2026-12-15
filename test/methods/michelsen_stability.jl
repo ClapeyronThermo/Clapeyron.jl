@@ -387,3 +387,100 @@ end
     @test rb.fractions ≈ r.fractions atol = 1e-7
     @test maximum(maximum(abs.(rb.compositions[k] .- r.compositions[k])) for k in 1:2) < 1e-7
 end
+
+# Convergence check of a two-phase result, NaN-filled failure (`strict` throws instead) and the opt-in final stability
+# check (`check_stability`), for equation-of-state models (Michelsen & Mollerup 2007, ch. 10).
+@testset "MichelsenTPFlash: failure reporting and final stability check" begin
+    zf = [0.30, 0.10, 0.20, 0.40]                                   # VLLE state at 300 K, 20 bar
+    @test_throws ErrorException tp_flash2(pr4, 20e5, 300.0, zf, MichelsenTPFlash(check_stability = true, strict = true))
+    r = tp_flash2(pr4, 20e5, 300.0, zf, MichelsenTPFlash(check_stability = true))
+    @test length(r.fractions) == 2 && all(isfinite, r.fractions)
+    z3 = [0.60, 0.35, 0.05]
+    r = tp_flash2(pr3, 40e5, 320.0, z3, MichelsenTPFlash(check_stability = true, strict = true))   # stable split: no throw
+    x, y = r.compositions; β = r.fractions[2]
+    @test CL.michelsen_converged(pr3, 40e5, 320.0, z3, x, y, β, (r.volumes[1], r.volumes[2]), (:liquid, :vapour))
+    @test !CL.michelsen_converged(pr3, 40e5, 320.0, z3, x .+ [1e-3, -1e-3, 0.0], y, β, (r.volumes[1], r.volumes[2]), (:liquid, :vapour))
+end
+
+@testset "MichelsenTPFlash: convergence check and failure contract" begin
+    z3 = [0.60, 0.35, 0.05]
+    r = tp_flash2(pr3, 40e5, 320.0, z3, MichelsenTPFlash())
+    x, y = r.compositions; β = r.fractions[2]; v = (r.volumes[1], r.volumes[2])
+    @test !CL.michelsen_converged(pr3, 40e5, 320.0, z3, x, y, 1.2, v, (:liquid, :vapour))          # β outside [0, 1]
+    @test !CL.michelsen_converged(pr3, 40e5, 320.0, z3, x, y, NaN, v, (:liquid, :vapour))
+    δ = 1e-6 .* [1.0, -1.0, 0.0]                                  # shifted along the material balance: only fugacities fail
+    failure, _, _ = CL.michelsen_convergence(pr3, 40e5, 320.0, z3, x .+ δ, y .- δ .* (1 - β) ./ β, β, v, (:liquid, :vapour), 1e-8)
+    @test startswith(failure, "max |Δln f| = ")
+    @test startswith(CL.michelsen_convergence(pr3, 40e5, 320.0, z3, x .+ δ, y, β, v, (:liquid, :vapour), 1e-8)[1], "material balance")
+    @test CL.michelsen_converged(pr3, 40e5, 320.0, z3, x, y, β, (NaN, NaN), (:liquid, :vapour))     # volumes from the roots
+    # successive substitution stopped by a loose K_tol after two iterations (no second-order stage) at 2.7e-7:
+    # NaN fractions, compositions and volumes; `strict` throws with the measured max |Δln f|
+    m = MichelsenTPFlash(K_tol = 1e-2, ss_iters = 2)
+    rf = tp_flash2(pr3, 40e5, 320.0, z3, m)
+    @test length(rf.fractions) == 2 && all(isnan, rf.fractions) && all(isnan, rf.volumes)
+    @test all(c -> all(isnan, c), rf.compositions)
+    err = try
+        tp_flash2(pr3, 40e5, 320.0, z3, MichelsenTPFlash(K_tol = 1e-2, ss_iters = 2, strict = true)); nothing
+    catch e
+        e
+    end
+    @test err isa ErrorException && startswith(err.msg, "MichelsenTPFlash did not converge: max |Δln f| = ")
+    # outside the scope (RRTPFlash, activity models) nothing changes: no check, `strict` is not a field
+    @test !CL.michelsen_checked(RRTPFlash(), pr3) && CL.michelsen_checked(MichelsenTPFlash(), pr3)
+    wrapper = CL.__tpflash_cache_model(UNIFAC(["water", "hexane"]), 1e5, 300.0, [0.5, 0.5], :lle)
+    @test !CL.michelsen_checked(MichelsenTPFlash(), wrapper)
+end
+
+# The volumes of a two-phase result belong to the returned compositions (the last successive substitution step updates
+# the compositions after its volumes were solved). Before, max |Δln f| at the returned volumes was 1.7e-8 (srk_h2s,
+# 292 K) and 8.6e-7 (LAP10-F7 heavy oil, 438.45 K), against 3.1e-9 and 5.8e-11 at volumes solved for the compositions.
+@testset "MichelsenTPFlash: volumes of the returned compositions" begin
+    p, T, z = 5877e3, 292.0, [0.5, 0.1, 0.4]
+    r = tp_flash2(srk_h2s, p, T, z, MichelsenTPFlash())
+    @test CL.numphases(r, true) == 2
+    for (k, phase) in ((1, :liquid), (2, :vapour))
+        @test volume(srk_h2s, p, T, r.compositions[k]; phase, vol0 = r.volumes[k]) ≈ r.volumes[k] rtol = 1e-10
+    end
+    @test lnf_spread(srk_h2s, T, r) < 1e-8
+    lap7 = PR(["water", "C2-C11", "C12-C16", "C17-C21", "C22-C27", "C28-C35", "C36-C49", "C50+"];
+              userlocations = (; Tc = [647.37, 635.64, 701.24, 772.05, 826.3, 879.55, 936.97, 1260.0],
+                               Pc = [22.12e6, 2.411e6, 1.925e6, 1.51e6, 1.229e6, 0.994e6, 0.779e6, 0.6e6],
+                               Mw = [18.02, 143.66, 193.82, 263.4, 336.29, 430.48, 573.05, 1033.96],
+                               acentricfactor = [0.344, 0.4645, 0.6087, 0.788, 0.9467, 1.1042, 1.273, 1.65], k = zeros(8, 8)),
+              alpha_userlocations = (; acentricfactor = [0.344, 0.4645, 0.6087, 0.788, 0.9467, 1.1042, 1.273, 1.65]))
+    rl = tp_flash2(lap7, 7e5, 438.45, [0.983415, 0.000325, 0.003012, 0.00257, 0.002252, 0.001912, 0.001676, 0.004838], MichelsenTPFlash())
+    @test CL.numphases(rl, true) == 2 && lnf_spread(lap7, 438.45, rl) < 1e-8
+end
+
+# The final stability check must not flag a correctly converged two-phase split: the other phase is excluded as a
+# trivial solution of the stability test. With noncondensables/nonvolatiles the split is constrained (a component is
+# kept out of a phase), so the tangent plane is not an equilibrium condition for it: the check is skipped.
+@testset "MichelsenTPFlash: final stability check on stable splits" begin
+    m = MichelsenTPFlash(check_stability = true, strict = true)
+    @test CL.numphases(tp_flash2(srk6a, 2e6, 140.0, z6, m), true) == 2                     # VLE
+    @test CL.numphases(tp_flash2(srk_h2s, 5877e3, 292.0, [0.5, 0.1, 0.4], m), true) == 2   # VLE near the dew point
+    ng7 = SRK(["methane", "ethane", "propane", "butane", "pentane", "hexane", "nitrogen"])
+    CL.set_k!(ng7, zeros(7, 7))
+    z7 = [0.9430, 0.0270, 0.0074, 0.0049, 0.0027, 0.0010, 0.0140]
+    @test CL.numphases(tp_flash2(ng7, 5.775525e6, 203.0, z7, m), true) == 2                # VLE near the critical point
+    c2w = PR(["ethane", "water"]); CL.set_k!(c2w, zeros(2, 2))
+    @test CL.numphases(tp_flash2(c2w, 3412200.0, 288.33, [0.5, 0.5], m), true) == 2       # LLE
+    z3 = [0.60, 0.35, 0.05]
+    m = MichelsenTPFlash(check_stability = true, strict = true, nonvolatiles = ["water"])
+    @test CL.numphases(tp_flash2(pr3, 40e5, 320.0, z3, m), true) == 2
+end
+
+@testset "MichelsenTPFlash: LLE->VLE retry prefers a converged result" begin
+    res(g) = CL.FlashResult([[0.5, 0.5], [0.4, 0.6]], [0.5, 0.5], [1e-4, 1e-3], CL.FlashData(1e5, 300.0, g, -1))
+    @test CL.michelsen_keep_vle(res(NaN), "no phase split (β = NaN)", res(-1.0), nothing)   # failed LLE, converged VLE
+    @test !CL.michelsen_keep_vle(res(-1.0), nothing, res(NaN), "no phase split (β = NaN)")
+    @test !CL.michelsen_keep_vle(res(NaN), "no phase split (β = NaN)", res(NaN), "max |Δln f| = 1.0e-3")
+    @test CL.michelsen_keep_vle(res(-1.0), nothing, res(-2.0), nothing)                      # both converged: lower g
+    @test !CL.michelsen_keep_vle(res(-2.0), nothing, res(-1.0), nothing)
+end
+
+@testset "MichelsenTPFlash: CEM polish keeps stability, strict and check_stability" begin
+    r = tp_flash2(pr3, 40e5, 320.0, [0.60, 0.35, 0.05], MichelsenTPFlash())
+    m = CL.cem_polish_method(MichelsenTPFlash(stability = false, strict = true, check_stability = true), r)
+    @test m isa MichelsenTPFlash && !m.stability && m.strict && m.check_stability
+end

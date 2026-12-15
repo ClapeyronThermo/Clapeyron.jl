@@ -5,21 +5,70 @@ Method to solve non-reactive multicomponent flash problem by Michelsen's method.
 
 Only two phases are supported. If `K0` is `nothing`, it will be calculated via the Wilson correlation.
 
+## Procedure
+
+For equation-of-state models (models with a residual Helmholtz energy, except `ESElectrolyteModel`s, which have their
+own flash), after Michelsen (1982a, 1982b) and Michelsen & Mollerup (2007, ch. 9-10):
+
+1. Wilson K-values and three successive substitution (SS) steps with Rachford-Rice. If the split lowers the Gibbs
+   energy of the feed, the feed is unstable and the split continues from these K-values (skipped for `equilibrium = :lle`).
+2. Otherwise, a stability test of the feed (see [`Clapeyron.tpd`](@ref)). Stable feed: the result is single phase.
+   Unstable feed: the split starts from the stationary point with the lowest tm, as a vapour-liquid or a liquid-liquid
+   split depending on the phase of that point.
+3. SS, accelerated every `nacc` iterations (an acceleration is kept only if it lowers the Gibbs energy).
+4. If SS has not converged after `ss_iters` iterations: Newton's method on the Gibbs energy in the vapour mole numbers,
+   with a modified Cholesky factorization of the hessian, the bounds 0 < nᵥ < z and a backtracking line search, so that
+   each Newton step lowers the Gibbs energy. Where the decrease of a step is below the evaluation noise of the Gibbs
+   energy (near a critical point, or for PC-SAFT, whose noise is about 1e-12), the line search stops early; up to three
+   further Newton steps are then taken, each accepted only if it lowers max |Δln f| and does not raise the Gibbs energy
+   beyond that noise.
+5. A split that collapses to one phase in steps 3-4 is restarted once from the stability test if it started from the
+   Wilson K-values; if it started from a stationary point of an unstable feed, the flash has failed.
+6. Convergence check of a two-phase result (`Clapeyron.michelsen_converged`): max |ln fᵢ(x) - ln fᵢ(y)| ≤ 1e-8
+   over the components present in both phases, at the volumes of the returned compositions (the returned volumes); the
+   material balance closes; 0 ≤ β ≤ 1; both volumes are finite.
+7. With `check_stability = true`, a stability test of the converged two-phase result.
+
+With an initial point (`K0`, `x0` and `y0`, or `flash_result`), or with `stability = false`, steps 1, 2 and 5 are
+replaced by the Rachford-Rice-based initialisation described below; steps 3, 4, 6 and 7 apply.
+
+Activity-coefficient models, `GammaPhi` and correlation-based `CompositeModel`s, and `ESElectrolyteModel`s keep the
+Rachford-Rice-based procedure: Wilson K-values (or, with `equilibrium = :lle` or when the Wilson K-values suggest a
+single liquid, K-values from a liquid-liquid stability test), a start at the bubble or dew point when Rachford-Rice has
+no root in (0,1), 21 SS iterations, then BFGS (`Newton2` with `second_order = true`), and no convergence check. The
+stability-based procedure for activity models is planned as a later extension.
+
 ## Keyword Arguments:
 - `equilibrium`: `:vle` for liquid vapor equilibria, `:lle` for liquid liquid equilibria, `:unknown` if not specified.
+  `:vle` and `:lle` restrict the split to that kind. With `:unknown`, the stability test decides (equation-of-state
+  models), and a liquid-liquid result is compared with a `:vle` flash: the result with the lower Gibbs energy is kept,
+  and a converged result is preferred over one that failed the convergence check.
 - `K0`: initial guess for the K-values.
 - `x0`: initial guess for the composition of phase x.
 - `y0`: initial guess for the composition of phase y.
 - `vol0`: initial guesses for phase x and phase y volumes.
-- `K_tol`: tolerance to stop the calculation.
+- `K_tol`: tolerance on the change of the K-values that stops the successive substitution. It does not loosen the
+  convergence check (step 6).
 - `ss_iters`: number of Successive Substitution iterations to perform. By default 15 for equation-of-state models and 21 otherwise.
 - `nacc`: accelerate successive substitution method every nacc steps. Should be an integer bigger than 3. Set to 0 for no acceleration.
-- `second_order`: whether to solve the Gibbs energy minimization using the analytical hessian or not. By default `true` for equation-of-state models: Newton's method with a modified Cholesky factorization of the hessian and a backtracking line search, so that every step lowers the Gibbs energy. Otherwise `false` (BFGS) by default.
+- `second_order`: `true` to minimize the Gibbs energy with the analytical hessian, `false` for BFGS. By default
+  (`nothing`, resolved for the model) `true` for equation-of-state models (Newton's method of step 4) and `false`
+  otherwise; with `true`, the other models use `Newton2`, without the modified Cholesky factorization.
 - `noncondensables`: arrays with names (strings) of components non allowed on the liquid phase. In the case of LLE equilibria, corresponds to the `x` phase.
 - `nonvolatiles`: arrays with names (strings) of components non allowed on the vapour phase. In the case of LLE equilibria, corresponds to the `y` phase.
 - `flash_result::FlashResult`: can be provided instead of `x0`,`y0` and `vol0` for initial guesses.
 - `verbose` : if set to `true`, the method will display additional information in the REPL.
-- `stability`: equation-of-state models only. If `true` (default) and no initial point is given, the split starts from Wilson K-values when three successive substitution steps lower the Gibbs energy, otherwise from the stationary point of a stability test (Michelsen 1982b), and a single phase is only returned when the stability test confirms it. `false` keeps the Rachford-Rice-based initialisation.
+- `stability`: equation-of-state models only. If `true` (default) and no initial point is given, steps 1, 2 and 5: the
+  split starts from the Wilson K-values or from the stability test, and a single phase is only returned when the
+  stability test confirms it. `false` keeps the Rachford-Rice-based initialisation.
+- `strict`: equation-of-state models only. If `true`, an error is thrown instead of returning a NaN-filled result when
+  the convergence check fails, and when `check_stability` finds that a third phase exists. `false` by default.
+- `check_stability`: equation-of-state models only. If `true`, a converged two-phase result is tested for stability
+  (step 7). Both phases share the tangent plane, so one stability test is enough: phase x, with dᵢ = ln fᵢ(x), the
+  other phase being a trivial solution of the test. A trial phase with tm < -1e-8 means that a third phase exists: the
+  two-phase result is returned unchanged (with a message if `verbose`), or an error is thrown with `strict = true`.
+  Skipped when `noncondensables` or `nonvolatiles` keep a component out of a phase, as the tangent plane is then not an
+  equilibrium condition for that component. `false` by default.
 
 ## Result values
 
@@ -37,9 +86,24 @@ We will name the phase with non-zero phase fraction "active phase"; the phase wi
 A two-phase equilibria result will have two active phases and zero incipient phases, a one-phase equilibria result will have one active phase and one incipient phase.
 We can get the amount of active phases using [`Clapeyron.numphases(result,true)`](@ref Clapeyron.numphases), and check whatever phase is active via [`Clapeyron.is_active_phase`](@ref).
 
-### K-values on results with incipient phases
+### Failed results
 
-On a one-phase equilibria result, the K value calculated via `K = y ./ x` is not a valid equilibrium K with respect to the bulk composition.
+For equation-of-state models, a two-phase result that fails the convergence check (step 6), including a split that
+collapsed to one phase although the feed is unstable (step 5), is NaN-filled: NaN phase fractions, compositions,
+volumes and Gibbs energy. With `strict = true`, an error is thrown instead. For the other models, a failure of the
+Rachford-Rice material balance gives NaN phase fractions and volumes, with the feed as both compositions.
+
+### Incipient phase of single-phase results (equation-of-state models)
+
+When the stability test finds the feed stable (step 2), the active phase is the feed, as `x` (β = 0) on a liquid root
+or as `y` (β = 1) on a vapour root. The incipient phase is the non-trivial stationary point with the lowest tm found
+by the stability test (tm ≥ 0: the composition of the phase nearest to forming), or the feed itself if every trial
+converged to the feed (then `all(isone,K) == true`).
+
+### K-values on results with incipient phases (Rachford-Rice-based procedure)
+
+With the Rachford-Rice-based procedure (other models, an initial point, or `stability = false`), the K value calculated
+via `K = y ./ x` on a one-phase equilibria result is not a valid equilibrium K with respect to the bulk composition.
 This value is still useful, but some care is needed while handling this result. we can identify three cases:
 
 1.  "hard" liquid and "hard" vapour: In those cases, the converged K value has all Kᵢ > 1 (vapour result), or all Kᵢ < 1 (liquid result).
@@ -75,24 +139,41 @@ michelsen_use_opt_solver(::MichelsenTPFlash) = true
 
 `true` if `tp_flash_michelsen` initialises the split from the stability test and confirms a single phase with it
 (Michelsen 1982b; Michelsen & Mollerup 2007, ch. 10): `MichelsenTPFlash(stability = true)` with an equation-of-state
-model (one with a residual Helmholtz energy, `has_a_res`). Activity models, `GammaPhi` and correlation-based
-`CompositeModel`s reach the flash as a `PTFlashWrapper`, which has no `a_res`: they keep the Rachford-Rice-based flow.
+model (`michelsen_eos`). Activity models, `GammaPhi` and correlation-based `CompositeModel`s reach the flash as a
+`PTFlashWrapper`, which has no `a_res`: they keep the Rachford-Rice-based flow. `ESElectrolyteModel`s have their own
+`tp_flash_michelsen` (`electrolyte_flash.jl`), which does not use this trait.
 """
-michelsen_stability(method::MichelsenTPFlash,model) = method.stability && has_a_res(model)
+michelsen_stability(method::MichelsenTPFlash,model) = method.stability && michelsen_eos(model)
 
 """
     michelsen_eos(model)::Bool
 
-`true` if `MichelsenTPFlash` treats `model` as an equation-of-state model in its second-order stage (spec §7.2 step 5):
-an unset `ss_iters` (`nothing`) is 15 successive substitution iterations, three accelerations with `nacc = 5`, an unset
-`second_order` is `true`, and the second-order stage is Newton's method with a modified Cholesky step. Otherwise, as
-before: 21 iterations, `false` (BFGS), and `Newton2` with `second_order = true`. Equation-of-state models are those with
-a residual Helmholtz energy (`has_a_res`), as in `michelsen_stability`, but this does not depend on `method.stability`.
-`false` for `nothing` (no model known, as in `CEMFlash`'s conversion to `MultiPhaseTPFlash`) and for
+`true` if `MichelsenTPFlash` treats `model` as an equation-of-state model: a model with a residual Helmholtz energy
+(`has_a_res`). In the second-order stage, an unset `ss_iters` (`nothing`) is then 15 successive substitution
+iterations, three accelerations with `nacc = 5`, an unset `second_order` is `true`, and the second-order stage is
+Newton's method with a modified Cholesky step. Otherwise, as before: 21 iterations, `false` (BFGS), and `Newton2` with
+`second_order = true`. This does not depend on `method.stability`; `michelsen_stability` and `michelsen_checked` build
+on it. `false` for `nothing` (no model known, as in `CEMFlash`'s conversion to `MultiPhaseTPFlash`) and for
 `ESElectrolyteModel` (`electrolyte_flash.jl`).
 """
 michelsen_eos(model) = has_a_res(model)
 michelsen_eos(::Nothing) = false
+
+"""
+    michelsen_checked(method,model)::Bool
+
+`true` if `MichelsenTPFlash` checks the convergence of a two-phase result (`michelsen_converged`; a failed result is
+NaN-filled, or an error is thrown with `strict = true`) and runs the opt-in final stability check (`check_stability`):
+`MichelsenTPFlash` with an equation-of-state model (`michelsen_eos`), whatever `method.stability`. `RRTPFlash` and the
+other models keep their previous behaviour.
+"""
+michelsen_checked(method::MichelsenTPFlash,model) = michelsen_eos(model)
+michelsen_checked(method,model) = false
+
+#tolerance of the convergence check of a two-phase result: max |ln fᵢ(x) - ln fᵢ(y)| (Michelsen & Mollerup 2007, ch. 10)
+const MICHELSEN_LNF_TOL = 1e-8
+#final stability check (check_stability): a trial phase with a reduced tpd below this proves that a third phase exists
+const MICHELSEN_TM_UNSTABLE = -1e-8
 
 michelsen_itss(method::MichelsenTPFlash,model) = something(method.ss_iters,michelsen_eos(model) ? 15 : 21)
 michelsen_itss(method,model) = michelsen_itss(method)
@@ -220,24 +301,130 @@ tp_flash_impl(model::EoSModel,p,T,z,method::MichelsenTPFlash) = tp_flash_impl_mi
 
 function tp_flash_impl_michelsen(model,p,T,z,method)
     model_cached = __tpflash_cache_model(model,p,T,z,method.equilibrium)
-    result = tp_flash_michelsen_result(model_cached,p,T,z,method)
+    result,failure = tp_flash_michelsen_result(model_cached,p,T,z,method)
     # LLE initial point was chosen automatically -> check for more stable vapour phase
     if is_unknown(method.equilibrium) && result.data.vapour_idx == -1
-        result_vle = tp_flash_michelsen_result(model_cached,p,T,z,method,:vle)
-        result_vle.data.g < result.data.g && return result_vle
+        result_vle,failure_vle = tp_flash_michelsen_result(model_cached,p,T,z,method,:vle)
+        if michelsen_keep_vle(result,failure,result_vle,failure_vle)
+            result,failure = result_vle,failure_vle
+        end
+    end
+    if michelsen_checked(method,model_cached)
+        if failure !== nothing
+            method.strict && error("MichelsenTPFlash did not converge: $failure")
+        elseif method.check_stability
+            michelsen_check_stability(model_cached,p,T,result,method)
+        end
     end
     return result
 end
 
+#=
+LLE→VLE retry of tp_flash_impl_michelsen: keep the :vle result if it converged and has the lower Gibbs energy, or if
+it converged and the liquid-liquid result did not. `failure` (from tp_flash_michelsen_result) is `nothing` for a
+converged result, and always for the models without the convergence check, which keep the plain comparison of g.
+=#
+function michelsen_keep_vle(result,failure,result_vle,failure_vle)
+    return failure_vle === nothing && (failure !== nothing || result_vle.data.g < result.data.g)
+end
+
+#=
+Returns the FlashResult and `failure`: `nothing`, or the criterion of the convergence check that failed (with
+michelsen_checked). A checked two-phase result returns the volumes of its compositions (michelsen_convergence); a
+failed one is NaN-filled (fractions, compositions, volumes and g). Single-phase results (β = 0 or 1 by construction)
+are not checked.
+=#
 function tp_flash_michelsen_result(model,p,T,z,method,equilibrium = method.equilibrium)
     x,y,β,v,lle = tp_flash_michelsen(model,p,T,z,method,true,equilibrium)
+    failure = nothing
+    if michelsen_checked(method,model) && !(iszero(β) || isone(β))
+        failure,vx,vy = michelsen_convergence(model,p,T,z,x,y,β,v,(:liquid,lle ? :liquid : :vapour),MICHELSEN_LNF_TOL)
+        if failure === nothing
+            v = (vx,vy)
+        else
+            method.verbose && @info "MichelsenTPFlash did not converge: $failure. Returning a NaN-filled result."
+            β = zero(β)/zero(β)
+            x,y,v = fill(β,length(x)),fill(β,length(y)),(β,β)
+        end
+    end
     vapour_idx = lle ? -1 : 2
     volumes = [v[1],v[2]]
     comps = [x,y]
     βi = [1-β ,β]
     flash0 = FlashResult(comps,βi,volumes,FlashData(p,T,zero(β),vapour_idx))
     g = isnan(β) ? β : first(modified_gibbs(model,flash0))
-    return FlashResult(comps,βi,volumes,FlashData(p,T,g,vapour_idx))
+    return FlashResult(comps,βi,volumes,FlashData(p,T,g,vapour_idx)),failure
+end
+
+"""
+    michelsen_converged(model,p,T,z,x,y,β,vols::NTuple{2},phases;lnf_tol = 1e-8)::Bool
+
+Convergence check of a two-phase split of `MichelsenTPFlash` (Michelsen & Mollerup 2007, ch. 10). `x`, `y` are the
+phase compositions, `β` the phase fraction of `y`, `vols` estimates of the phase volumes and `phases` the volume roots
+of the phases (`(:liquid,:vapour)`, or `(:liquid,:liquid)` for a liquid-liquid split). `true` if
+- `0 ≤ β ≤ 1`;
+- the material balance closes (`material_balance_rr_converged`);
+- both phases have finite volumes, solved at their compositions starting from `vols` (from the `phases` roots if not
+  finite);
+- max |ln fᵢ(x) - ln fᵢ(y)| ≤ `lnf_tol` over the components present in both phases (xᵢ > 0 and yᵢ > 0), at those
+  volumes.
+"""
+function michelsen_converged(model,p,T,z,x,y,β,vols,phases;lnf_tol = MICHELSEN_LNF_TOL)
+    failure,_,_ = michelsen_convergence(model,p,T,z,x,y,β,vols,phases,lnf_tol)
+    return failure === nothing
+end
+
+#=
+michelsen_converged, returning (failure, vx, vy): `failure` is `nothing` if the split converged, otherwise the failed
+criterion as a message; vx, vy are the volumes of x and y solved at their compositions (NaN if the check stopped
+before). The volumes of tp_flash_michelsen belong to its last fugacity evaluation, before the final update of the
+compositions (about 1e-9 relative, up to 1e-6 in max |Δln f|): they are only the starting points here, and the
+fugacities are compared at volumes consistent with the compositions. modified_lnϕ: the fugacity coefficients of the
+flash itself (overloaded by wrappers such as MeanIonicApproach).
+=#
+function michelsen_convergence(model,p,T,z,x,y,β,vols,phases,lnf_tol)
+    nan = zero(β)/zero(β)
+    isnan(β) && return "no phase split (β = NaN)",nan,nan
+    0 <= β <= 1 || return "β = $β outside [0, 1]",nan,nan
+    material_balance_rr_converged((x,y),z,β) || return "material balance not closed",nan,nan
+    lnϕx,vx = modified_lnϕ(model,p,T,x,nothing;phase = phases[1],vol0 = vols[1])
+    lnϕy,vy = modified_lnϕ(model,p,T,y,nothing;phase = phases[2],vol0 = vols[2])
+    isfinite(vx) && isfinite(vy) || return "volume not finite (v = ($vx, $vy))",vx,vy
+    lnf_err = zero(Base.promote_eltype(lnϕx,lnϕy))
+    for i in eachindex(x)
+        if x[i] > 0 && y[i] > 0
+            lnf_err = max(lnf_err,abs(log(x[i]) + lnϕx[i] - log(y[i]) - lnϕy[i]))
+        end
+    end
+    lnf_err <= lnf_tol || return "max |Δln f| = $lnf_err",vx,vy
+    return nothing,vx,vy
+end
+
+#=
+Opt-in final stability check of a converged two-phase result (check_stability; Michelsen & Mollerup 2007, ch. 10).
+The phases share the tangent plane, so one stability test is enough: phase x, with dᵢ = ln xᵢ + ln φᵢ(x) at its
+volume, and phase y as a trivial solution, so that the other existing phase is not reported as a new one. A trial
+phase with tm < MICHELSEN_TM_UNSTABLE proves that a third phase exists: an error with `strict`, otherwise a message
+with `verbose`; the result is returned unchanged. Skipped when noncondensables or nonvolatiles keep a component out of
+a phase: the tangent plane is then not an equilibrium condition for that component.
+=#
+function michelsen_check_stability(model,p,T,result,method)
+    any(iszero,result.fractions) && return nothing
+    non_inx,non_iny = michelsen_non_inw(model,method)
+    if any(non_inx) || any(non_iny)
+        method.verbose && @info "check_stability: skipped, noncondensables or nonvolatiles constrain the split."
+        return nothing
+    end
+    x,y = result.compositions
+    lnϕx,_ = modified_lnϕ(model,p,T,x,nothing;vol0 = result.volumes[1])
+    _,tms,_,phases_w = tpd(model,p,T,x;di = log.(x) .+ lnϕx,trivial = [y])
+    isempty(tms) && return nothing
+    tm,i = findmin(tms)
+    tm < MICHELSEN_TM_UNSTABLE || return nothing
+    msg = "MichelsenTPFlash: two-phase result is unstable (tm = $tm); a third phase exists"
+    method.strict && error(msg)
+    method.verbose && @info "$msg (trial phase: $(phases_w[i]))."
+    return nothing
 end
 
 #=
@@ -514,20 +701,24 @@ function tp_flash_michelsen(model_full::EoSModel, p, T, z_full, method = Michels
         lb .= 0
         if second_order && michelsen_eos(model)
             #=
-            equation-of-state models (spec §7.2 step 5): Newton's method in the vapour mole numbers with a modified
-            Cholesky step (PositiveFactorizations: a hessian that is not positive definite is made so, so the step is a
-            descent direction), within the bounds 0 < nᵥ < z (BoundedLineSearch shortens the step to 0.99 of the
-            distance to a bound) and with Armijo backtracking, so every accepted step lowers G. If the line search
-            fails, the optimizer stops at the last accepted point. The gradient is ln fᵢ(y) - ln fᵢ(x) at the volumes of
-            that point: convergence on max|Δln f| <= g_abstol. A stop above g_abstol but below 1e-6 is the rounding
-            floor of G near a critical point: michelsen_newton_polish! continues on the gradient.
+            equation-of-state models: Newton's method in the vapour mole numbers with a modified Cholesky step
+            (PositiveFactorizations: a hessian that is not positive definite is made so, so the step is a descent
+            direction), within the bounds 0 < nᵥ < z (BoundedLineSearch shortens the step to 0.99 of the distance to a
+            bound) and with Armijo backtracking, so every accepted step lowers G. If the line search fails, the
+            optimizer stops at the last accepted point. The gradient is ln fᵢ(y) - ln fᵢ(x) at the volumes of that
+            point: convergence on max|Δln f| <= g_abstol. A stop above g_abstol but below 1e-4 is the noise floor of G:
+            the line search cannot see a decrease of about |g|²/(2λ) below the evaluation noise of G, which is about
+            1e-15 for cubics (|g| ~ 1e-9 to 1e-8 near a critical point) but about 1e-12 for PC-SAFT, where G from the
+            value evaluations of the line search and from the hessian evaluation differ at that level (|g| ~ 5e-6).
+            michelsen_newton_polish! continues on the gradient. lnf_err and polish_steps are diagnostics of this
+            branch only; the convergence check of the result is michelsen_converged (tp_flash_michelsen_result).
             =#
             opt_options = OptimizationOptions(g_abstol = 1e-10,f_abstol = 0.0,f_reltol = 0.0,maxiter = 100)
             sol = Solvers.optimize(flash_obj, ny_var0, LineSearch(Newton(linsolve = NLSolvers.positive_linsolve),Solvers.BoundedLineSearch(lb,ub)),opt_options)
             ny_var = Solvers.x_sol(sol)
             lnf_err = norm(sol.info.∇fz,Inf) #max|Δln f| at ny_var
             polish_steps = 0
-            if opt_options.g_abstol < lnf_err < 1e-6
+            if opt_options.g_abstol < lnf_err < 1e-4
                 ny_var,lnf_err,polish_steps = michelsen_newton_polish!(flash_obj,copy(ny_var),lb,ub,opt_options.g_abstol)
             end
             verbose && @info "second-order stage: $(sol.info.iter) Newton iterations, $polish_steps polish steps, max|Δln f| = $lnf_err"
@@ -578,7 +769,10 @@ verbose &&
 
 "
 
-    #convergence checks (TODO, seems to fail with activity models)
+    #convergence checks. Equation-of-state models (michelsen_checked): the full check of a two-phase result is
+    #michelsen_converged, in tp_flash_michelsen_result (which also reports a failed material balance). Other models:
+    #the material balance only (TODO, the full check seems to fail with activity models).
+    checked = michelsen_checked(method,model_full)
     status = β_result.status
     final_status = status
     verbose && status != RREq && @info "result is single-phase (does not satisfy Rachford-Rice constraints)."
@@ -598,7 +792,7 @@ verbose &&
         final_status = RRLiquid
     elseif status == RREq && β >= one(β) - eps(eltype(β))
         final_status = RRVapour
-    elseif !material_balance_rr_converged((x,y),z,β) #material balance failed
+    elseif !checked && !material_balance_rr_converged((x,y),z,β) #material balance failed
         verbose && @info "material balance failed."
         final_status = RRFailure
     end
@@ -661,13 +855,14 @@ end
 
 #=
 Gradient-merit polish of the safeguarded Newton stage of tp_flash_michelsen (equation-of-state models). Near the
-solution G is flat to rounding: close to a critical point (small hessian eigenvalue λ) the decrease of a Newton step,
-about |g|²/(2λ), falls below the rounding of G (~1e-15) once max|Δln f| ≈ sqrt(1e-15·λ), 1e-9 to 1e-8, and the
-Armijo test then rejects every step on rounding. G cannot rank the steps there, the gradient (the fugacity
-differences) still can. So: up to `maxsteps` full Newton steps with the same modified Cholesky hessian, kept inside
-the bounds as BoundedLineSearch does (0.99 of the distance to a bound), each accepted only if it lowers
-max|Δln f|; stop at g_abstol or at the first step that does not. Such a step is O(|g|/λ), far below any distance to
-the trivial solution, so it cannot carry the split uphill to a saddle; it can raise G by rounding only.
+solution G is flat to its evaluation noise: the decrease of a Newton step, about |g|²/(2λ) (λ a hessian eigenvalue),
+falls below the noise of G once max|Δln f| ≈ sqrt(noise·λ): 1e-9 to 1e-8 close to a critical point for cubics (noise
+~1e-15, small λ), about 5e-6 for PC-SAFT (noise ~1e-12). The Armijo test then rejects every step on noise. G cannot
+rank the steps there, the gradient (the fugacity differences) still can. So: up to `maxsteps` full Newton steps with
+the same modified Cholesky hessian, kept inside the bounds as BoundedLineSearch does (0.99 of the distance to a
+bound), each accepted only if it lowers max|Δln f| and does not raise G by more than 1e-12·(1 + |G|), the noise level;
+stop at g_abstol or at the first step that is not accepted. The G guard keeps the polish from carrying the split
+uphill (towards a saddle or the trivial solution).
 `obj` is the in-place objective of michelsen_optimization_obj, `x` (overwritten) the vapour mole numbers.
 Returns (x, max|Δln f| at x, accepted steps). The objective's volume cache is left at x.
 =#
@@ -675,21 +870,22 @@ function michelsen_newton_polish!(obj,x,lb,ub,g_abstol,maxsteps = 3)
     n = length(x)
     g,H = similar(x),similar(x,(n,n))
     d,x_new,g_new = similar(x),similar(x),similar(x)
-    obj.fgh(g,H,x)
+    fx,_,_ = obj.fgh(g,H,x)
     err = norm(g,Inf)
     steps = 0
     while steps < maxsteps && err > g_abstol
         NLSolvers.positive_linsolve(d,H,-g) #factorizes H in place
         α = Solvers.find_alpha_bounds(x,d,lb,ub)
         x_new .= x .+ α .* d
-        obj.fgh(g_new,H,x_new)
+        fx_new,_,_ = obj.fgh(g_new,H,x_new)
         err_new = norm(g_new,Inf)
-        if !(err_new < err)
+        if !(err_new < err) || fx_new > fx + 1e-12*(1 + abs(fx))
             obj.f(x) #back to the volumes of x
             break
         end
         x .= x_new
         g .= g_new
+        fx = fx_new
         err = err_new
         steps += 1
     end
