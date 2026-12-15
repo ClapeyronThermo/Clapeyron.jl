@@ -306,13 +306,23 @@ function tp_flash_michelsen(model_full::EoSModel, p, T, z_full, method = Michels
         K .= exp.(lnK)
         verbose && @info "x0,y0 provided, calculating K0 via Clapeyron.update_K!"
     elseif stability_flow
-        single_phase,phases,w,vw = michelsen_initial_split!(K,lnK,model,p,T,z,phases,equilibrium,dlnϕ_cache,method;wilson)
+        single_phase,phases,w,v_init = michelsen_initial_split!(K,lnK,model,p,T,z,phases,equilibrium,dlnϕ_cache,method;wilson)
         if single_phase
-            #stable feed: it is the active phase, β = 0 on a liquid root and 1 on a vapour root; incipient phase w = z
-            β = is_vapour(phases[1]) ? _1 : _0
-            x .= z ./ sum(z)
-            y .= w ./ sum(w)
-            return michelsen_output(x,y,β,(vw,vw),is_liquid(phasex) && is_liquid(phasey),z_nonzero,expand)
+            #stable feed (spec §7.2 step 3): it is the active phase, in x (β = 0) on a liquid root and in y (β = 1) on a
+            #vapour root; the incipient phase w (lowest-tm stationary point of the stability test, or z) takes the other
+            vz,vw = v_init
+            if is_vapour(phases[1])
+                β = _1
+                x .= w ./ sum(w)
+                y .= z ./ sum(z)
+                vols = (vw,vz)
+            else
+                β = _0
+                x .= z ./ sum(z)
+                y .= w ./ sum(w)
+                vols = (vz,vw)
+            end
+            return michelsen_output(x,y,β,vols,is_liquid(phasex) && is_liquid(phasey),z_nonzero,expand)
         end
         phasex,phasey = phases
         wilson_split = w === nothing
@@ -629,16 +639,16 @@ Michelsen & Mollerup 2007, ch. 10, pp. 265-267). `z` must not contain absent com
 1. Quick decision (skipped for `equilibrium = :lle` or `wilson = false`): Wilson K-values, then three successive
    substitution steps with Rachford-Rice. If the Gibbs energy of the split is below that of the feed, there are two
    phases and the split continues from these K-values.
-2. Otherwise, a stability test of the feed (`tpd2`, with `lle = true` for `:lle`). Stable: single phase. Unstable:
-   the K-values come from the stationary point `w` with the lowest tm, as an incipient phase of the feed
-   (see `michelsen_stationary_split!`).
+2. Otherwise, a stability test of the feed (`tpd2`, with `lle = true` for `:lle`). Stable: single phase, with the
+   lowest-tm non-trivial stationary point as its incipient phase. Unstable: the K-values come from the stationary
+   point `w` with the lowest tm, as an incipient phase of the feed (see `michelsen_stationary_split!`).
 
 `phases` are the phases (x, y) of the flash for `equilibrium`, `(:liquid,:vapour)` unless `:lle`.
 Returns `(single_phase, phases, w_incipient, v_incipient)`:
 - two phases: `K`, `lnK` hold the initial K-values and `phases` the phases of x and y. `w_incipient`, `v_incipient`
   are the stationary point and its molar volume, or `nothing, nothing` when the quick decision found the split.
-- single phase: `phases = (phase, phase)` with the phase of the feed root, and the incipient phase is the feed itself
-  (`w_incipient = z` and its molar volume).
+- single phase: `phases = (phase, phase)` with the phase of the feed root; `w_incipient` is the incipient phase (the
+  feed itself if the stability test found no non-trivial stationary point) and `v_incipient = (v_feed, v_w)`.
 """
 function michelsen_initial_split!(K,lnK,model,p,T,z,phases,equilibrium,dlnϕ_cache,method;wilson = true)
     if wilson && !is_lle(equilibrium)
@@ -691,18 +701,22 @@ order of increasing tm. The phase of a stationary point `w` is identified at its
 
 K = y/x: the split starts at the incipient phase, so Rachford-Rice starts at β = 0 (y = w) or β = 1 (x = w), and the
 first SS step gives Kᵢ = φᵢ(x)/φᵢ(y) at the stationary point.
+
+Stable feed (no candidate left): the incipient phase is the lowest-tm non-trivial stationary point the stability test
+converged to (`tpd2`'s `stationary`, tm ≥ 0), skipped like a candidate if it is liquid-liquid with `:vle`; if there is
+none, the feed itself. Returns `(true, (phase_z, phase_z), w, (v_z, v_w))`, `phase_z` the phase of the feed root.
 """
 function michelsen_stationary_split!(K,lnK,model,p,T,z,equilibrium,dlnϕ_cache,verbose = false)
     lle = is_lle(equilibrium)
     TT = eltype(K)
     cache = (similar(K),similar(K),similar(K),similar(K),Ref(zero(TT)),dlnϕ_cache)
-    result = tpd2(model,p,T,z,cache;reduced = true,lle)
+    stationary = Ref{Any}(nothing)
+    result = tpd2(model,p,T,z,cache;reduced = true,lle,stationary)
     phase_z = result.data.phase
     n = sum(z)
     for i in eachindex(result.tpd)
         w,vw = result.compositions[i],result.volumes[i]
-        phase_w = VT_identify_phase(model,vw,T,w)
-        is_unknown(phase_w) && (phase_w = result.phases[i])
+        phase_w = michelsen_root_phase(model,T,w,vw,result.phases[i])
         liquid_liquid = lle || (is_liquid(phase_z) && is_liquid(phase_w))
         if liquid_liquid
             is_vle(equilibrium) && continue
@@ -720,8 +734,22 @@ function michelsen_stationary_split!(K,lnK,model,p,T,z,equilibrium,dlnϕ_cache,v
         return false,phases,w,vw
     end
     vz = volume(model,p,T,z,phase = phase_z)
-    verbose && @info "stability test: feed ($phase_z) stable, single phase"
-    return true,(phase_z,phase_z),z,vz
+    st = stationary[]
+    if st !== nothing && st.tpd >= -TPD_TM_FLOOR
+        phase_w = michelsen_root_phase(model,T,st.w,st.volume,st.phase)
+        if !(is_vle(equilibrium) && is_liquid(phase_z) && is_liquid(phase_w))
+            verbose && @info "stability test: feed ($phase_z) stable, incipient phase w = $(st.w) ($phase_w), tm = $(st.tpd)"
+            return true,(phase_z,phase_z),st.w,(vz,st.volume)
+        end
+    end
+    verbose && @info "stability test: feed ($phase_z) stable, single phase, no non-trivial stationary point"
+    return true,(phase_z,phase_z),z,(vz,vz)
+end
+
+#phase of a composition w at its root volume vw (Π criterion), or `label` if that fails
+function michelsen_root_phase(model,T,w,vw,label)
+    phase = VT_identify_phase(model,vw,T,w)
+    return is_unknown(phase) ? label : phase
 end
 
 export MichelsenTPFlash

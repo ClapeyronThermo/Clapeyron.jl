@@ -306,3 +306,46 @@ end
         @test np_and_lnf(db(SRK, ["methane", "hydrogen sulfide"], [(1,2)=>0.08]), 4052000.0, 190.0, [0.5, 0.5], 2; stable = true)
     end
 end
+
+# Spec §7.2 step 3: a stable feed is returned as the active phase, and the incipient phase is the lowest-tm
+# non-trivial stationary point of the stability test (the feed itself only if every trial is trivial).
+# (Names inside the helpers differ from the testset's: an inner function assigning a testset local would rebind it.)
+@testset "MichelsenTPFlash: incipient phase of a stable feed" begin
+    "converged non-trivial stationary points of the successive-substitution stage of tpd's trial plan, with the reduced tpd at w"
+    function ss_stationary_points(model, p, T, z)
+        cache = CL.tpd_cache(model, p, T, z)
+        dz, phz, _ = CL.tpd_input_composition(model, p, T, z, false, cache)
+        K, wt, found = zeros(length(z)), zeros(length(z)), []
+        for s in CL.tpd_plan(model, z, CL.is_liquid(phz), false, true, true, true)
+            w0, phw, skip = CL.tpd_test_composition!(s, (model, p, T, z), wt, K, dz, false)
+            skip && continue
+            cache[4] .= dz
+            ws, _, vs, (_, trivial, converged) = CL.tpd_ss!(model, p, T, z, copy(w0), cache; phase = phw)
+            (converged && !trivial && CL.z_norm(z, ws) >= 1e-5) || continue
+            lnφs, _ = CL.lnϕ(model, p, T, ws; phase = phw, vol0 = vs)
+            push!(found, (w = copy(ws), tm = sum(ws .* (log.(ws) .+ lnφs .- dz))))
+        end
+        return found, dz
+    end
+    function incipient(model, p, T, z)
+        res = tp_flash2(model, p, T, z, MichelsenTPFlash())
+        i0 = findfirst(iszero, res.fractions)
+        return res, res.compositions[i0], res.volumes[i0]
+    end
+    # srk_h2s z = [0.5, 0.1, 0.4] at 58.77 bar: two phases at 292 K, a vapour 1-2 K above its dew point at 294 K
+    p, T, z = 5877e3, 294.0, [0.5, 0.1, 0.4]
+    r, w, v = incipient(srk_h2s, p, T, z)
+    pts, d = ss_stationary_points(srk_h2s, p, T, z)
+    best = argmin(q -> q.tm, pts)
+    tm = sum(w .* (log.(w) .+ log.(CL.VT_fugacity_coefficient(srk_h2s, v, T, w)) .- d))
+    @test CL.numphases(r, true) == 1
+    @test maximum(abs.(w .- z)) > 0.1                       # not the feed: the H2S-rich incipient liquid
+    @test w ≈ best.w atol = 1e-6
+    @test tm ≈ best.tm atol = 1e-8
+    @test tm >= 0
+    # every trial ends at the trivial solution: the incipient phase is the feed
+    z = [0.3, 0.4, 0.3]
+    @test isempty(ss_stationary_points(pr3, 100e5, 700.0, z)[1])
+    r, w, v = incipient(pr3, 100e5, 700.0, z)
+    @test CL.numphases(r, true) == 1 && w ≈ z
+end

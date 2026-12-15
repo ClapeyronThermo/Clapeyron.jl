@@ -209,6 +209,8 @@ Returns a Tuple, containing:
 A trial that ends at the trivial solution returns its last successive-substitution values instead (`tpd` discards it).
 With `break_first = true`, a trial that has not converged after `it_ss` iterations but has `tpd < -1e-10`
 (`-TPD_TM_FLOOR`) at `w` is returned without the second-order stage.
+`converged_ss` (internal): a `Ref{Bool}`, set to `true` when the returned point is one where the successive
+substitution converged (not trivial, no second-order stage).
 """
 function tpd_solver(model,p,T,z,w0,
     dz = nothing,
@@ -217,8 +219,10 @@ function tpd_solver(model,p,T,z,w0,
     break_first = false,
     tol_trivial = 1e-5,
     tol_equil = 1e-10,
-    it_ss = 30,lle = false)
+    it_ss = 30,lle = false,
+    converged_ss = nothing)
 
+    converged_ss === nothing || (converged_ss[] = false)
     w,_,_,dzz,vcache,_ = cache
 
     if dz === nothing
@@ -253,7 +257,10 @@ function tpd_solver(model,p,T,z,w0,
     #With break_first, an undecided trial that has tpd < 0 at w returns early.
     if !second_order || break_first
         tpd_w,vw_w = tpd_value!(cache,model,p,T,w,dzz,vw,phasew)
-        (!second_order || tpd_w < -TPD_TM_FLOOR) && return w,tpd_w,vw_w
+        if !second_order || tpd_w < -TPD_TM_FLOOR
+            converged_ss === nothing || (converged_ss[] = converged)
+            return w,tpd_w,vw_w
+        end
     end
 
     vcache[] = vw
@@ -545,7 +552,12 @@ function tpd(model,p,T,n,cache = nothing;reduced = false,break_first = false,lle
     return comps, values, phase_z, phase_w
 end
 
-function tpd2(model,_p,_T,_n,cache = nothing;reduced = false,break_first = false,lle = false,tol_trivial = 1e-5,strategy = :default, di = nothing, verbose = false, trivial = nothing)
+#=
+`stationary` (internal, tpd2 only): a `Ref` (initially `nothing`) that receives the lowest-tm stationary point found by
+the trials, whatever the sign of its tm (see `tpd_lowest_stationary!`), as (w, tpd, volume, phase), in the components
+of the model `_tpd` ran on. It does not change the result.
+=#
+function tpd2(model,_p,_T,_n,cache = nothing;reduced = false,break_first = false,lle = false,tol_trivial = 1e-5,strategy = :default, di = nothing, verbose = false, trivial = nothing, stationary = nothing)
     T,n = ustrip(_T,temperature),uzstrip(model,_n)
     p = ustrip(_p,pressure)
     z = n ./ sum(n)
@@ -573,7 +585,7 @@ function tpd2(model,_p,_T,_n,cache = nothing;reduced = false,break_first = false
     model_reduced_cached = __tpflash_cache_model(model_reduced,p,T,z,eq)
     dr = di === nothing ? nothing : di[idx_reduced]
     trivial_r = trivial === nothing ? nothing : [t[idx_reduced] for t in trivial]
-    result = _tpd(model_reduced_cached,p,T,zr,_cache,break_first,lle,tol_trivial,strategy,dr,verbose,trivial_r)
+    result = _tpd(model_reduced_cached,p,T,zr,_cache,break_first,lle,tol_trivial,strategy,dr,verbose,trivial_r,stationary)
 
     if reduced && !isempty(result.tpd)
         expanded_result = index_expansion(result,idx_reduced)
@@ -583,7 +595,7 @@ function tpd2(model,_p,_T,_n,cache = nothing;reduced = false,break_first = false
     return result
 end
 
-function _tpd(model,p,T,z,cache = tpd_cache(model,p,T,z),break_first = false,lle = false,tol_trivial = 1e-5,strategy = :default, di = nothing,verbose = false,trivial = nothing)
+function _tpd(model,p,T,z,cache = tpd_cache(model,p,T,z),break_first = false,lle = false,tol_trivial = 1e-5,strategy = :default, di = nothing,verbose = false,trivial = nothing,stationary = nothing)
     #step 0: initialize values
 
     cond = (model,p,T,z)
@@ -623,7 +635,9 @@ function _tpd(model,p,T,z,cache = tpd_cache(model,p,T,z),break_first = false,lle
         w,phasew,skip = tpd_test_composition!(strategy,cond,w_test,K,dz,verbose)
         skip && continue
         lle_yet && is_vapour(phasew) && continue
-        proposed = tpd_solver(model,p,T,z,w,dz,cache;break_first,tol_trivial,phasew)
+        converged_ss = stationary === nothing ? nothing : Ref(false)
+        proposed = tpd_solver(model,p,T,z,w,dz,cache;break_first,tol_trivial,phasew,converged_ss)
+        stationary === nothing || tpd_lowest_stationary!(stationary,proposed,converged_ss[],z,phasew,tol_trivial,trivial)
         added,status_code = add_to_tpd!(result,cond,proposed,phasez,phasew,tol_trivial,trivial,lle)
         verbose && @info """
         $(tpd_print_strategy(strategy))
@@ -896,6 +910,25 @@ function add_to_tpd!(result,cond,proposed,phasez,phasew,tol_trivial = 1e-5,trivi
     push!(phase_w,phasew)
     push!(volumes,volume(model,p,T,w,phase = phasew))
     return true,:success
+end
+
+#=
+Keeps in `stationary[]` the trial result (w, tpd, volume, phase = trial phase) with the lowest tpd among the trials
+that are non-trivial stationary points: successive substitution converged (`converged`; trials that end trivial, fail
+or go to the second-order stage do not count, the latter report no convergence), tpd finite, and w neither the feed nor
+one of the `trivial` compositions (z_norm ≥ tol_trivial). The sign of tpd is not checked: for a stable feed this is the
+incipient phase (Michelsen & Mollerup ch. 10). Ties keep the first one found.
+=#
+function tpd_lowest_stationary!(stationary,proposed,converged,z,phasew,tol_trivial = 1e-5,trivial = nothing)
+    w,tpd,v = proposed
+    (converged && isfinite(tpd)) || return stationary
+    z_norm(z,w) < tol_trivial && return stationary
+    trivial !== nothing && any(t -> z_norm(t,w) < tol_trivial,trivial) && return stationary
+    best = stationary[]
+    if best === nothing || tpd < best.tpd
+        stationary[] = (w = copy(w),tpd = tpd,volume = v,phase = phasew)
+    end
+    return stationary
 end
 
 function __z_test(z)
