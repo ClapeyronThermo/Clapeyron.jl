@@ -507,3 +507,105 @@ end
     m = CL.cem_polish_method(MichelsenTPFlash(stability = false, strict = true, check_stability = true), r)
     @test m isa MichelsenTPFlash && !m.stability && m.strict && m.check_stability
 end
+
+# Verification of a converged two-phase split and restart from the trial phase of its stability test (Michelsen &
+# Mollerup 2007, ch. 10): by default for splits that started from the stability test of the feed, with
+# check_stability = true for every converged two-phase result.
+"reduced Gibbs energy Σₖ βₖ Σᵢ xᵢₖ ln fᵢₖ (f in Pa) of a flash result, at its volumes"
+g_rt(model, p, T, r) = sum(r.fractions[k] * sum(x .* (log.(x) .+ log.(CL.VT_fugacity_coefficient(model, r.volumes[k], T, x)) .+ log(p)))
+                           for (k, x) in enumerate(r.compositions))
+"no trial phase with tm < -1e-8 from the tangent plane of phase 1 (phase 2 a trivial solution of the test)"
+function stable_split(model, p, T, r)
+    (x, y), v = r.compositions, r.volumes[1]
+    d = log.(x) .+ log.(CL.VT_fugacity_coefficient(model, v, T, x))
+    tms = tpd(model, p, T, x; di = d, trivial = [y])[2]
+    return isempty(tms) || minimum(tms) >= -1e-8
+end
+both_liquid(model, T, r) = all(k -> CL.VT_identify_phase(model, r.volumes[k], T, r.compositions[k]) == :liquid, 1:2)
+
+@testset "MichelsenTPFlash: verify-and-restart after a split from the stability test" begin
+    # Lapene et al. 2010 (toluene/benzene/water, PR, kij = 0), 343 K, 1 atm: two liquids. The split from the lowest-tm
+    # stationary point (a benzene-rich liquid against the vapour-like feed) converges to an unstable vapour-liquid split
+    # (G/RT 10.8258); the stability test of that split finds a water-rich liquid, and the restart from it with the
+    # benzene-rich liquid gives the liquid-liquid minimum (G/RT 10.77237, as the Rachford-Rice-based initialisation).
+    ω = [0.262, 0.212, 0.344]
+    wbt = PR(["toluene", "benzene", "water"]; userlocations = (; Tc = [593.0, 562.0, 647.0], Pc = [4.10e6, 4.89e6, 22.05e6],
+             Mw = [92.13, 78.11, 18.02], acentricfactor = ω, k = zeros(3, 3)), alpha_userlocations = (; acentricfactor = ω))
+    p, T, z = 101325.0, 343.0, [0.01, 0.70, 0.29]
+    rref = tp_flash2(wbt, p, T, z, MichelsenTPFlash(stability = false))
+    @test both_liquid(wbt, T, rref)
+    @test g_rt(wbt, p, T, rref) ≈ 10.772368 atol = 1e-6
+    for r in (tp_flash2(wbt, p, T, z, MichelsenTPFlash()), tp_flash2(wbt, p, T, z))
+        @test CL.numphases(r, true) == 2 && both_liquid(wbt, T, r)
+        @test lnf_spread(wbt, T, r) < 1e-8 && stable_split(wbt, p, T, r)
+        @test abs(g_rt(wbt, p, T, r) - g_rt(wbt, p, T, rref)) < 1e-6
+    end
+    xij, _, _ = tp_flash(wbt, p, T, z)
+    @test size(xij, 1) == 2
+    @test sort([xij[k, 3] for k in 1:2]) ≈ sort([x[3] for x in rref.compositions]) atol = 1e-6   # water in both liquids
+    # Lapene et al. 2010 heavy oil/water at 7 bar, 438.20 K: two liquids (the split from the heavy-liquid stationary
+    # point converges to a vapour-liquid split, unstable against a water-rich liquid)
+    lap7 = PR(["water", "C2-C11", "C12-C16", "C17-C21", "C22-C27", "C28-C35", "C36-C49", "C50+"];
+              userlocations = (; Tc = [647.37, 635.64, 701.24, 772.05, 826.3, 879.55, 936.97, 1260.0],
+                               Pc = [22.12e6, 2.411e6, 1.925e6, 1.51e6, 1.229e6, 0.994e6, 0.779e6, 0.6e6],
+                               Mw = [18.02, 143.66, 193.82, 263.4, 336.29, 430.48, 573.05, 1033.96],
+                               acentricfactor = [0.344, 0.4645, 0.6087, 0.788, 0.9467, 1.1042, 1.273, 1.65], k = zeros(8, 8)),
+              alpha_userlocations = (; acentricfactor = [0.344, 0.4645, 0.6087, 0.788, 0.9467, 1.1042, 1.273, 1.65]))
+    z7 = [0.983415, 0.000325, 0.003012, 0.00257, 0.002252, 0.001912, 0.001676, 0.004838]
+    r = tp_flash2(lap7, 7e5, 438.2, z7, MichelsenTPFlash())
+    @test CL.numphases(r, true) == 2 && both_liquid(lap7, 438.2, r)
+    @test lnf_spread(lap7, 438.2, r) < 1e-8 && stable_split(lap7, 7e5, 438.2, r)
+    # Stateva & Tsvetkov 1994, N2-rich mixture at 150.3 K, 40.53 bar: two liquids (the first split converges to an
+    # unstable vapour-liquid split, tm -3.9e-5)
+    r = tp_flash2(srk6a, 4.053e6, 150.3, z6, MichelsenTPFlash())
+    @test CL.numphases(r, true) == 2 && both_liquid(srk6a, 150.3, r)
+    @test lnf_spread(srk6a, 150.3, r) < 1e-8 && stable_split(srk6a, 4.053e6, 150.3, r)
+end
+
+@testset "MichelsenTPFlash: check_stability verifies every two-phase result and restarts" begin
+    # methane/nonane/water (PR, kij = 0), 350 K, 100 bar: a three-phase state. The split from the Wilson K-values is a
+    # vapour-liquid split, not verified by default. With check_stability = true its stability test finds a third phase,
+    # the restart gives a liquid-liquid split with a lower Gibbs energy, which is still unstable: `strict` throws.
+    c1c9w = PR(["methane", "nonane", "water"]); CL.set_k!(c1c9w, zeros(3, 3))
+    p, T, z = 100e5, 350.0, [0.4, 0.2, 0.4]
+    r0 = tp_flash2(c1c9w, p, T, z, MichelsenTPFlash())
+    r1 = tp_flash2(c1c9w, p, T, z, MichelsenTPFlash(check_stability = true))
+    @test !stable_split(c1c9w, p, T, r0)
+    @test all(isfinite, r1.fractions) && CL.numphases(r1, true) == 2 && lnf_spread(c1c9w, T, r1) < 1e-8
+    @test g_rt(c1c9w, p, T, r1) < g_rt(c1c9w, p, T, r0) - 1e-6
+    err = try
+        tp_flash2(c1c9w, p, T, z, MichelsenTPFlash(check_stability = true, strict = true)); nothing
+    catch e
+        e
+    end
+    @test err isa ErrorException && startswith(err.msg, "MichelsenTPFlash: two-phase result is unstable (tm = ")
+    # pr4 at 300 K, 20 bar (three phases): the restarts find no lower Gibbs energy; the result is returned, or thrown
+    zf = [0.30, 0.10, 0.20, 0.40]
+    rd = tp_flash2(pr4, 20e5, 300.0, zf, MichelsenTPFlash())
+    rc = tp_flash2(pr4, 20e5, 300.0, zf, MichelsenTPFlash(check_stability = true))
+    @test all(isfinite, rc.fractions) && g_rt(pr4, 20e5, 300.0, rc) <= g_rt(pr4, 20e5, 300.0, rd) + 1e-10
+    # pr4 at 280 K, 60 bar: butane at 5.6e-17 in the water-rich liquid is removed by the stability test of the result,
+    # whose trial phases come back without it; the restart is built with all four components
+    rs = tp_flash2(pr4, 60e5, 280.0, zf, MichelsenTPFlash(check_stability = true))
+    @test length(rs.compositions[1]) == 4 && all(isfinite, rs.fractions)
+    err = try
+        tp_flash2(pr4, 60e5, 280.0, zf, MichelsenTPFlash(check_stability = true, strict = true)); nothing
+    catch e
+        e
+    end
+    @test err isa ErrorException && occursin("a third phase exists", err.msg)
+end
+
+@testset "MichelsenTPFlash: the verification leaves a stable split unchanged" begin
+    # the flash result equals the split before the verification, bit for bit: a split from the Wilson K-values (not
+    # verified by default) and a stable split from the stability test (verified: no trial phase with tm < -1e-8)
+    z3 = [0.60, 0.35, 0.05]
+    c2w = PR(["ethane", "water"]); CL.set_k!(c2w, zeros(2, 2))
+    for (model, p, T, z) in ((pr3, 40e5, 320.0, z3), (c2w, 3412200.0, 288.33, [0.5, 0.5]))
+        for m in (MichelsenTPFlash(), MichelsenTPFlash(check_stability = true))
+            r = CL.tp_flash_impl(model, p, T, z, m)
+            r_split = first(CL.tp_flash_michelsen_result(model, p, T, z, m))
+            @test r.fractions == r_split.fractions && r.compositions == r_split.compositions && r.volumes == r_split.volumes
+        end
+    end
+end
