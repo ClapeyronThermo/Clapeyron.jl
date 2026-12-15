@@ -127,13 +127,13 @@ end
 function SuperAncillaries.crit_pure(model::iPCSAFT,data) 
     Tc,Pc,Vc = pcsaft_superanc_crit_pure(model,data)
     c = model.params.v_shift.values[1]
-    return Tc,Pc,Vc + c
+    return Tc,Pc,Vc - c
 end
 
 function SuperAncillaries.critical_density(model::iPCSAFT,data) 
     Vc = pcsaft_superanc_critical_density(model,data)
     c = model.params.v_shift.values[1]
-    return Vc + c
+    return Vc - c
 end
 
 SuperAncillaries.critical_temperature(model::iPCSAFT,data) = pcsaft_superanc_critical_temperature(model,data)

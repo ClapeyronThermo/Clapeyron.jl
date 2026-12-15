@@ -211,6 +211,13 @@ function tp_flash_K0(model,p,T,z)
 end
 
 function tp_flash_K0!(K,model,p,T,z,cache)
+
+    #=
+    data,valid = SuperAncillaries.data(model,saturation_pressure)
+    
+    =#
+
+
     K_calculated = tp_flash_fast_K0!(K,model,p,T,z)
 
     if K_calculated
@@ -226,6 +233,7 @@ function tp_flash_K0!(K,model,p,T,z,cache)
 end
 
 function tp_flash_fast_K0!(K,model,p,T,z)
+    K .= 1
     return false
 end
 

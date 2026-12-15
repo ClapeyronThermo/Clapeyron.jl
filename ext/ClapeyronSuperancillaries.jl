@@ -120,8 +120,8 @@ function C.SuperAncillaries.saturation_temperature(model::SuperancPCSAFT,p,metho
     N_Aσ3 = C.N_A*σ*σ*σ
 
     c = pcsaft_translation(model)
-    vc =  N_Aσ3/ρ̃c + c
-    Pc = C.pressure(model,vc,Tc)
+    vc =  N_Aσ3/ρ̃c
+    Pc = C.pressure(model,vc - c,Tc)
     nan = oftype(Pc,NaN)
     Pc < p && return nan,nan,nan
 
@@ -129,7 +129,7 @@ function C.SuperAncillaries.saturation_temperature(model::SuperancPCSAFT,p,metho
     Tlo = T̃min*ϵ
     ρ̃l_lo = ES._pcsaft_rholsat(zero(Pc),m⁻¹)
     vl_lo = N_Aσ3/ρ̃l_lo
-    plo = C.pressure(model,vl_lo,Tlo)
+    plo = C.pressure(model,vl_lo - c,Tlo)
     plo > p && return nan,nan,nan
     ps = N_Aσ3/(C.Rgas(model)*ϵ)
     p̄ = p*ps
@@ -140,7 +140,7 @@ function C.SuperAncillaries.saturation_temperature(model::SuperancPCSAFT,p,metho
         vli = N_Aσ3/ρ̃vi
         T̃i = T̃min + θ*(T̃c - T̃min)
         Ti = T̃i*ϵ
-        p̄_i = C.pressure(model,vli,Ti)*ps
+        p̄_i = C.pressure(model,vli - c,Ti)*ps
         return p̄ - p̄_i 
     end
 
@@ -152,7 +152,7 @@ function C.SuperAncillaries.saturation_temperature(model::SuperancPCSAFT,p,metho
     vl,vv = N_Aσ3/ρ̃l,N_Aσ3/ρ̃v
     T̃ = T̃min + θ_sol*(T̃c - T̃min)
     T = T̃*ϵ
-    return T,vl,vv
+    return T,vl - c,vv - c
 end
 
 end #module
