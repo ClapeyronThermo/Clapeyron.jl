@@ -122,7 +122,8 @@ function cubic_ab(model::CubicModel,V,T,z=SA[1.0])
     #and small models (static alpha)
 
     if nc == 1
-        return @f(mixing_rule1, model.mixing, α, a, b)
+        α1 = alpha_function_i(model,V,T,z,model.alpha,1)
+        return @f(mixing_rule1, model.mixing, α1, a, b)
     end
 
     if nc == 2
