@@ -12,9 +12,9 @@ Only two phases are supported. If `K0` is `nothing`, it will be calculated via t
 - `y0`: initial guess for the composition of phase y.
 - `vol0`: initial guesses for phase x and phase y volumes.
 - `K_tol`: tolerance to stop the calculation.
-- `ss_iters`: number of Successive Substitution iterations to perform.
+- `ss_iters`: number of Successive Substitution iterations to perform. By default 15 for equation-of-state models and 21 otherwise.
 - `nacc`: accelerate successive substitution method every nacc steps. Should be an integer bigger than 3. Set to 0 for no acceleration.
-- `second_order`: whether to solve the Gibbs energy minimization using the analytical hessian or not.
+- `second_order`: whether to solve the Gibbs energy minimization using the analytical hessian or not. By default `true` for equation-of-state models: Newton's method with a modified Cholesky factorization of the hessian and a backtracking line search, so that every step lowers the Gibbs energy. Otherwise `false` (BFGS) by default.
 - `noncondensables`: arrays with names (strings) of components non allowed on the liquid phase. In the case of LLE equilibria, corresponds to the `x` phase.
 - `nonvolatiles`: arrays with names (strings) of components non allowed on the vapour phase. In the case of LLE equilibria, corresponds to the `y` phase.
 - `flash_result::FlashResult`: can be provided instead of `x0`,`y0` and `vol0` for initial guesses.
@@ -57,9 +57,9 @@ struct MichelsenTPFlash{T} <: TPFlashMethod
     y0::Union{Vector{T},Nothing}
     v0::Union{Tuple{T,T},Nothing}
     K_tol::Float64
-    ss_iters::Int
+    ss_iters::Union{Int,Nothing} #nothing: resolved for the model at run time (michelsen_itss)
     nacc::Int
-    second_order::Bool
+    second_order::Union{Bool,Nothing} #nothing: resolved for the model at run time (michelsen_second_order)
     noncondensables::Union{Nothing,Vector{String}}
     nonvolatiles::Union{Nothing,Vector{String}}
     verbose::Bool
@@ -69,7 +69,6 @@ struct MichelsenTPFlash{T} <: TPFlashMethod
 end
 
 michelsen_use_opt_solver(::MichelsenTPFlash) = true
-michelsen_itss(method::MichelsenTPFlash) = method.ss_iters
 
 """
     michelsen_stability(method,model)::Bool
@@ -80,6 +79,25 @@ model (one with a residual Helmholtz energy, `has_a_res`). Activity models, `Gam
 `CompositeModel`s reach the flash as a `PTFlashWrapper`, which has no `a_res`: they keep the Rachford-Rice-based flow.
 """
 michelsen_stability(method::MichelsenTPFlash,model) = method.stability && has_a_res(model)
+
+"""
+    michelsen_eos(model)::Bool
+
+`true` if `MichelsenTPFlash` treats `model` as an equation-of-state model in its second-order stage (spec §7.2 step 5):
+an unset `ss_iters` (`nothing`) is 15 successive substitution iterations, three accelerations with `nacc = 5`, an unset
+`second_order` is `true`, and the second-order stage is Newton's method with a modified Cholesky step. Otherwise, as
+before: 21 iterations, `false` (BFGS), and `Newton2` with `second_order = true`. Equation-of-state models are those with
+a residual Helmholtz energy (`has_a_res`), as in `michelsen_stability`, but this does not depend on `method.stability`.
+`false` for `nothing` (no model known, as in `CEMFlash`'s conversion to `MultiPhaseTPFlash`) and for
+`ESElectrolyteModel` (`electrolyte_flash.jl`).
+"""
+michelsen_eos(model) = has_a_res(model)
+michelsen_eos(::Nothing) = false
+
+michelsen_itss(method::MichelsenTPFlash,model) = something(method.ss_iters,michelsen_eos(model) ? 15 : 21)
+michelsen_itss(method,model) = michelsen_itss(method)
+michelsen_second_order(method::MichelsenTPFlash,model) = something(method.second_order,michelsen_eos(model))
+michelsen_second_order(method,model) = false
 
 Base.eltype(method::MichelsenTPFlash{T}) where T = T
 
@@ -129,9 +147,9 @@ function MichelsenTPFlash(;equilibrium = :unknown,
                         y0 = nothing,
                         v0 = nothing,
                         K_tol = sqrt(eps(Float64)),
-                        ss_iters = 21,
+                        ss_iters = nothing,
                         nacc = 5,
-                        second_order = false,
+                        second_order = nothing,
                         noncondensables = nothing,
                         nonvolatiles = nothing,
                         flash_result = nothing,
@@ -233,9 +251,9 @@ function tp_flash_michelsen(model_full::EoSModel, p, T, z_full, method = Michels
     y0 = method.y0
     vol0 = method.v0
     K_tol = method.K_tol
-    itss = michelsen_itss(method)
+    itss = michelsen_itss(method,model_full)
     nacc = method.nacc
-    second_order = hasfield(typeof(method),:second_order) ? method.second_order : false
+    second_order = michelsen_second_order(method,model_full)
     use_opt_solver = michelsen_use_opt_solver(method)
     verbose = method.verbose
 
@@ -494,11 +512,33 @@ function tp_flash_michelsen(model_full::EoSModel, p, T, z_full, method = Michels
         ub .= @view z[in_equilibria]
         lb = similar(ny_var0)
         lb .= 0
-        opt_options = OptimizationOptions(f_abstol = 0.0,f_reltol = 0.0,g_reltol = K_tol,g_abstol = 1e-8,maxiter = 100)
-        if second_order
-            sol = Solvers.optimize(flash_obj, ny_var0, LineSearch(Newton2(ny_var0),Solvers.BoundedLineSearch(lb,ub)),opt_options)
+        if second_order && michelsen_eos(model)
+            #=
+            equation-of-state models (spec §7.2 step 5): Newton's method in the vapour mole numbers with a modified
+            Cholesky step (PositiveFactorizations: a hessian that is not positive definite is made so, so the step is a
+            descent direction), within the bounds 0 < nᵥ < z (BoundedLineSearch shortens the step to 0.99 of the
+            distance to a bound) and with Armijo backtracking, so every accepted step lowers G. If the line search
+            fails, the optimizer stops at the last accepted point. The gradient is ln fᵢ(y) - ln fᵢ(x) at the volumes of
+            that point: convergence on max|Δln f| <= g_abstol. A stop above g_abstol but below 1e-6 is the rounding
+            floor of G near a critical point: michelsen_newton_polish! continues on the gradient.
+            =#
+            opt_options = OptimizationOptions(g_abstol = 1e-10,f_abstol = 0.0,f_reltol = 0.0,maxiter = 100)
+            sol = Solvers.optimize(flash_obj, ny_var0, LineSearch(Newton(linsolve = NLSolvers.positive_linsolve),Solvers.BoundedLineSearch(lb,ub)),opt_options)
+            ny_var = Solvers.x_sol(sol)
+            lnf_err = norm(sol.info.∇fz,Inf) #max|Δln f| at ny_var
+            polish_steps = 0
+            if opt_options.g_abstol < lnf_err < 1e-6
+                ny_var,lnf_err,polish_steps = michelsen_newton_polish!(flash_obj,copy(ny_var),lb,ub,opt_options.g_abstol)
+            end
+            verbose && @info "second-order stage: $(sol.info.iter) Newton iterations, $polish_steps polish steps, max|Δln f| = $lnf_err"
         else
-            sol = Solvers.optimize(flash_obj, ny_var0, LineSearch(Solvers.BFGS(),Solvers.BoundedLineSearch(lb,ub,0.75,Static(1.0))),opt_options)
+            opt_options = OptimizationOptions(f_abstol = 0.0,f_reltol = 0.0,g_reltol = K_tol,g_abstol = 1e-8,maxiter = 100)
+            if second_order
+                sol = Solvers.optimize(flash_obj, ny_var0, LineSearch(Newton2(ny_var0),Solvers.BoundedLineSearch(lb,ub)),opt_options)
+            else
+                sol = Solvers.optimize(flash_obj, ny_var0, LineSearch(Solvers.BFGS(),Solvers.BoundedLineSearch(lb,ub,0.75,Static(1.0))),opt_options)
+            end
+            ny_var = Solvers.x_sol(sol)
         end
         #= TODO: do something with the values of the optimization procedure
         if abs(sol.info.fx) <= 4*eps(eltype(K))
@@ -506,7 +546,6 @@ function tp_flash_michelsen(model_full::EoSModel, p, T, z_full, method = Michels
         elseif sol.info.fx > sol.info.f0 + 4*eps(eltype(K))
 
         end =#
-        ny_var = Solvers.x_sol(sol)
         update_nxy!(nx,ny,ny_var,z,non_inx,non_iny)
         x .= nx ./ sum(nx)
         y .= ny ./ sum(ny)
@@ -618,6 +657,43 @@ function michelsen_output(x,y,β,vols,lle,z_nonzero,expand)
         y = index_expansion(y,z_nonzero)
     end
     return x,y,β,vols,lle
+end
+
+#=
+Gradient-merit polish of the safeguarded Newton stage of tp_flash_michelsen (equation-of-state models). Near the
+solution G is flat to rounding: close to a critical point (small hessian eigenvalue λ) the decrease of a Newton step,
+about |g|²/(2λ), falls below the rounding of G (~1e-15) once max|Δln f| ≈ sqrt(1e-15·λ), 1e-9 to 1e-8, and the
+Armijo test then rejects every step on rounding. G cannot rank the steps there, the gradient (the fugacity
+differences) still can. So: up to `maxsteps` full Newton steps with the same modified Cholesky hessian, kept inside
+the bounds as BoundedLineSearch does (0.99 of the distance to a bound), each accepted only if it lowers
+max|Δln f|; stop at g_abstol or at the first step that does not. Such a step is O(|g|/λ), far below any distance to
+the trivial solution, so it cannot carry the split uphill to a saddle; it can raise G by rounding only.
+`obj` is the in-place objective of michelsen_optimization_obj, `x` (overwritten) the vapour mole numbers.
+Returns (x, max|Δln f| at x, accepted steps). The objective's volume cache is left at x.
+=#
+function michelsen_newton_polish!(obj,x,lb,ub,g_abstol,maxsteps = 3)
+    n = length(x)
+    g,H = similar(x),similar(x,(n,n))
+    d,x_new,g_new = similar(x),similar(x),similar(x)
+    obj.fgh(g,H,x)
+    err = norm(g,Inf)
+    steps = 0
+    while steps < maxsteps && err > g_abstol
+        NLSolvers.positive_linsolve(d,H,-g) #factorizes H in place
+        α = Solvers.find_alpha_bounds(x,d,lb,ub)
+        x_new .= x .+ α .* d
+        obj.fgh(g_new,H,x_new)
+        err_new = norm(g_new,Inf)
+        if !(err_new < err)
+            obj.f(x) #back to the volumes of x
+            break
+        end
+        x .= x_new
+        g .= g_new
+        err = err_new
+        steps += 1
+    end
+    return x,err,steps
 end
 
 #Bool vectors over the components of model: not allowed in x (noncondensables), not allowed in y (nonvolatiles)

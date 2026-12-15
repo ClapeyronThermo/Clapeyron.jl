@@ -99,7 +99,9 @@ function cem_polish_solid(model,fluid,p,T,z,result,method::TPFlashMethod,lnf_tol
 end
 
 cem_solid_polish_method(m::MultiPhaseTPFlash) = m
-cem_solid_polish_method(m::MichelsenTPFlash) = MultiPhaseTPFlash(;K_tol = m.K_tol,ss_iters = m.ss_iters,nacc = m.nacc,second_order = m.second_order,verbose = m.verbose)
+#no model here: an unset ss_iters / second_order of the MichelsenTPFlash keeps its non-EoS value (21, false), as before
+cem_solid_polish_method(m::MichelsenTPFlash) = MultiPhaseTPFlash(;K_tol = m.K_tol,ss_iters = michelsen_itss(m,nothing),nacc = m.nacc,
+    second_order = michelsen_second_order(m,nothing),verbose = m.verbose)
 cem_solid_polish_method(m::TPFlashMethod) = MultiPhaseTPFlash()
 
 function cem_polish(model,fluid,p,T,z,result,method::TPFlashMethod,lnf_tol)
@@ -144,7 +146,8 @@ cem_polish_method(method::TPFlashMethod,result) = method
 
 function cem_polish_method(m::MichelsenTPFlash,result)
     if numphases(result) > 2
-        return MultiPhaseTPFlash(;K_tol = m.K_tol,ss_iters = m.ss_iters,nacc = m.nacc,second_order = m.second_order,verbose = m.verbose,flash_result = result)
+        return MultiPhaseTPFlash(;K_tol = m.K_tol,ss_iters = michelsen_itss(m,nothing),nacc = m.nacc,second_order = michelsen_second_order(m,nothing),
+            verbose = m.verbose,flash_result = result)
     end
     equilibrium = m.equilibrium
     if is_unknown(equilibrium)

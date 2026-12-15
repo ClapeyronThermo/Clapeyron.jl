@@ -349,3 +349,41 @@ end
     r, w, v = incipient(pr3, 100e5, 700.0, z)
     @test CL.numphases(r, true) == 1 && w ≈ z
 end
+
+# Spec §7.2 step 5: for equation-of-state models the second-order stage is a safeguarded (modified-Cholesky) Newton
+# method by default. Michelsen 1982b Table 1 point F (203.0 K, 57.0 atm) lies about 1 atm inside the envelope, below the
+# critical point (203.125 K, 58.108 atm): the two-phase point nearest the critical point for SRK with database constants
+# and kij = 0 (D, E and H, on the boundary, are single phase for this model). The paper prints no phase fractions or
+# compositions: the split is checked by fugacity equality and by a stability test of each phase.
+@testset "MichelsenTPFlash: run-time defaults of second_order and ss_iters" begin
+    wrapper = CL.__tpflash_cache_model(UNIFAC(["water", "hexane"]), 1e5, 300.0, [0.5, 0.5], :lle)   # activity models
+    m = MichelsenTPFlash()
+    @test m.second_order === nothing && m.ss_iters === nothing
+    @test CL.michelsen_second_order(m, pr3) && CL.michelsen_itss(m, pr3) == 15              # equation of state: Newton
+    @test !CL.michelsen_second_order(m, wrapper) && CL.michelsen_itss(m, wrapper) == 21     # others: BFGS, as before
+    m = MichelsenTPFlash(stability = false)                    # the defaults depend on the model, not on stability
+    @test CL.michelsen_second_order(m, pr3) && CL.michelsen_itss(m, pr3) == 15
+    m = MichelsenTPFlash(second_order = false, ss_iters = 4)   # explicit values are kept for every model
+    @test !CL.michelsen_second_order(m, pr3) && CL.michelsen_itss(m, pr3) == 4
+    m = MichelsenTPFlash(second_order = true, ss_iters = 30)
+    @test CL.michelsen_second_order(m, wrapper) && CL.michelsen_itss(m, wrapper) == 30
+    @test CL.index_reduction(m, [true, true]).ss_iters == 30
+    @test CL.Solvers.primalval(MichelsenTPFlash()).second_order === nothing
+end
+
+@testset "MichelsenTPFlash: safeguarded Newton stage near the critical point (M82b-T1-F)" begin
+    ng7 = SRK(["methane", "ethane", "propane", "butane", "pentane", "hexane", "nitrogen"])
+    CL.set_k!(ng7, zeros(7, 7))
+    p, T, z = 5.775525e6, 203.0, [0.9430, 0.0270, 0.0074, 0.0049, 0.0027, 0.0010, 0.0140]
+    r = tp_flash2(ng7, p, T, z, MichelsenTPFlash())
+    @test CL.numphases(r, true) == 2 && 0 < r.fractions[2] < 1
+    @test lnf_spread(ng7, T, r) < 1e-10    # below the G rounding floor of the line search (R34: gradient-merit polish)
+    for k in 1:2   # no new phase from the tangent plane of either phase, besides the other phase
+        x, v = r.compositions[k], r.volumes[k]
+        d = log.(x) .+ log.(CL.VT_fugacity_coefficient(ng7, v, T, x))
+        @test isempty(tpd(ng7, p, T, x; di = d, trivial = [r.compositions[3 - k]])[2])
+    end
+    rb = tp_flash2(ng7, p, T, z, MichelsenTPFlash(second_order = false))   # BFGS: the same split
+    @test rb.fractions ≈ r.fractions atol = 1e-7
+    @test maximum(maximum(abs.(rb.compositions[k] .- r.compositions[k])) for k in 1:2) < 1e-7
+end

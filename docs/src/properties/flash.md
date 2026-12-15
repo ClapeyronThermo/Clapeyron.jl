@@ -38,7 +38,7 @@ In the following table:
 
 **Notes:**
 
-1. `MichelsenTPFlash` can switch how it can solve the gibbs optimization problem via the `second_order::Bool` keyword, from L-BFGS (first order method) to Newton (second order Newton)  By default, `MichelsenTPFlash` uses a first order gibbs optimization solver.
+1. `MichelsenTPFlash` can switch how it can solve the gibbs optimization problem via the `second_order::Bool` keyword, from L-BFGS (first order method) to Newton (second order Newton). By default, `MichelsenTPFlash` uses Newton's method (with a modified Cholesky factorization of the hessian and a backtracking line search) for equation-of-state models, and a first order gibbs optimization solver for other models.
 
 1. `GeneralizedXYFlash` is a wrapper to the `xy_flash` method. While `xy_flash` can solve an arbitrary, multiphase, X-Y flash problem, `Clapeyron.jl is only capable at the moment of generating 2-phase initial points for some combinations of specifications.
 
