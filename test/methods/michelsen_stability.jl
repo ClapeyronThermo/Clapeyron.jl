@@ -169,3 +169,30 @@ end
     c, t, _, _ = tpd(pr3, 10e6, 370.0, [0.3, 0.4, 0.3])
     @test any(ti -> -1e-6 < ti < -1e-7, t)             # tm = -4.6e-7 at w = [0.3011, 0.3952, 0.3037]
 end
+
+@testset "tpd: lle keeps liquid candidates liquid, trivial keyword, labels on replacement (S6, R26-R27)" begin
+    p, T, z = 20e5, 300.0, [0.30, 0.10, 0.20, 0.40]
+    # lle = true: a liquid trial that ends on a vapour-like root is not a liquid candidate
+    r = CL.tpd2(pr4, p, T, z; lle = true)
+    @test !isempty(r.tpd)
+    @test all(i -> CL.VT_identify_phase(pr4, r.volumes[i], T, r.compositions[i]) == :liquid, eachindex(r.tpd))
+    # trivial: the listed composition is not returned, every other candidate is
+    c, _, _, _ = tpd(pr4, p, T, z)
+    c2, _, _, _ = tpd(pr4, p, T, z; trivial = [c[1]])
+    @test length(c2) == length(c) - 1
+    @test all(ci -> CL.z_norm(ci, c[1]) > 1e-5, c2)
+    res = CL.TPDResult(Vector{Float64}[], Float64[], Float64[], Symbol[], CL.TPDData(p, T, z, :vapour))
+    cond = (pr4, p, T, z)
+    w1 = [0.01, 0.01, 0.01, 0.97]
+    @test CL.add_to_tpd!(res, cond, (w1, -5.0, NaN), :vapour, :liquid, 1e-5, [w1 .* [1 + 1e-4, 1, 1, 1]]) == (false, :trivial_w)
+    @test CL.add_to_tpd!(res, cond, (w1, -5.0, NaN), :vapour, :liquid, 1e-5, [[0.97, 0.01, 0.01, 0.01]]) == (true, :success)
+    # a lower-tm copy from a trial of the other phase: the label is the identified phase of the kept root
+    # (CH4-rich at 300 K / 20 bar: one, vapour-like, root), whichever trial came first
+    wa = [0.97, 0.01, 0.01, 0.01]; wa2 = wa .* [1 + 1e-4, 1, 1, 1]; wa2 ./= sum(wa2)
+    wb = [0.90, 0.05, 0.04, 0.01]; wb2 = wb .* [1 + 1e-4, 1, 1, 1]; wb2 ./= sum(wb2)
+    @test CL.add_to_tpd!(res, cond, (wa, -1.0, NaN), :vapour, :vapour)[1]
+    @test CL.add_to_tpd!(res, cond, (wa2, -2.0, NaN), :vapour, :liquid) == (true, :replaced_similar_tpd)
+    @test CL.add_to_tpd!(res, cond, (wb, -1.0, NaN), :vapour, :liquid)[1]
+    @test CL.add_to_tpd!(res, cond, (wb2, -2.0, NaN), :vapour, :vapour) == (true, :replaced_similar_tpd)
+    @test res.phases == [:liquid, :vapour, :vapour]
+end

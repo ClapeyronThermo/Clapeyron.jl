@@ -207,8 +207,8 @@ Returns a Tuple, containing:
  - the reduced tangent plane distance at `w`, `Σwᵢ(ln wᵢ + ln φᵢ(w) - dᵢ)`, with `ln φ(w)` of the `phasew` root
  - the molar volume of that root `[m³·mol⁻¹]`
 A trial that ends at the trivial solution returns its last successive-substitution values instead (`tpd` discards it).
-With `break_first = true`, a trial that has not converged after `it_ss` iterations but has `tpd < 0` at `w` is returned
-without the second-order stage.
+With `break_first = true`, a trial that has not converged after `it_ss` iterations but has `tpd < -1e-10`
+(`-TPD_TM_FLOOR`) at `w` is returned without the second-order stage.
 """
 function tpd_solver(model,p,T,z,w0,
     dz = nothing,
@@ -525,7 +525,10 @@ Calculates the Tangent plane distance function (`tpd`). It returns:
 - a vector with symbols indicating the phase of the trial composition
 
 It iterates over each two-phase combination, starting from pure trial compositions, it does succesive substitution, then Gibbs optimization.
-Compositions closer than `tol_trivial` (`z_norm`) are one candidate, the one with the lowest `tpd`.
+Compositions closer than `tol_trivial` (`z_norm`) are one candidate: a later trial replaces the stored one only if its
+`tpd` is lower by more than `1e-10`, and if the two trials were of different phases, the candidate's phase is then the
+phase identified at its volume (`VT_identify_phase`).
+With `lle = true`, a liquid trial that ends on a vapour-like root is not returned.
 
 Keyword arguments:
 - `di`: the tangent plane vector `dᵢ` to use instead of `ln zᵢ + ln φᵢ(z)`.
@@ -621,7 +624,7 @@ function _tpd(model,p,T,z,cache = tpd_cache(model,p,T,z),break_first = false,lle
         skip && continue
         lle_yet && is_vapour(phasew) && continue
         proposed = tpd_solver(model,p,T,z,w,dz,cache;break_first,tol_trivial,phasew)
-        added,status_code = add_to_tpd!(result,cond,proposed,phasez,phasew,tol_trivial,trivial)
+        added,status_code = add_to_tpd!(result,cond,proposed,phasez,phasew,tol_trivial,trivial,lle)
         verbose && @info """
         $(tpd_print_strategy(strategy))
               Test composition:    $w_test
@@ -852,12 +855,15 @@ end
 Stores a trial result (w, tpd, v) as a candidate if it proves instability: tpd < -TPD_TM_FLOOR, w finite and
 non-negative, and w not the feed or one of the `trivial` compositions (z_norm < tol_trivial). Candidates are distinct by
 composition: a trial that reaches a stored composition (z_norm < tol_trivial) replaces it only if its tpd is lower by
-more than TPD_TM_FLOOR (a liquid and a vapour trial on the same single root tie, and the first one found stays).
-The phase stored is the trial phase, also for a liquid trial on a vapour-like root (near-critical): its tpd < 0 proves
-instability all the same, so it is kept (it used to be dropped as :wrong_phase).
+more than TPD_TM_FLOOR (differences within the noise floor are ties: the first one found stays). If the stored and the
+new trial were of different phases, the label of the kept candidate is the phase identified at its volume, so it does
+not depend on the order of the trials.
+The phase stored is otherwise the trial phase. With lle = false this includes a liquid trial on a vapour-like root
+(near-critical): its tpd < 0 proves instability all the same, so it is kept. With lle = true such a trial is rejected
+(:wrong_phase): `lle` asks for liquid phases only.
 =#
-function add_to_tpd!(result,cond,proposed,phasez,phasew,tol_trivial = 1e-5,trivial = nothing)
-    w,tpd,_ = proposed
+function add_to_tpd!(result,cond,proposed,phasez,phasew,tol_trivial = 1e-5,trivial = nothing,lle = false)
+    w,tpd,v = proposed
     comps,values,volumes,phase_w = result.compositions,result.tpd,result.volumes,result.phases
     model,p,T,z = cond
     isnan(tpd) && return false,:nan_tpd
@@ -866,13 +872,22 @@ function add_to_tpd!(result,cond,proposed,phasez,phasew,tol_trivial = 1e-5,trivi
     minimum(w) < 0 && return false,:negative_w
     z_norm(z,w) < tol_trivial && return false,:trivial_w
     trivial !== nothing && any(t -> z_norm(t,w) < tol_trivial,trivial) && return false,:trivial_w
+    #lle: suggested volume seems to be vapour, but a liquid phase was required.
+    if lle && is_liquid(phasew) && has_a_res(model) && v > 0.5*volume(BasicIdeal(),p,T,w)
+        !is_liquid(VT_identify_phase(model,v,T,w)) && return false,:wrong_phase
+    end
     for i in eachindex(comps)
         z_norm(comps[i],w) < tol_trivial || continue
         tpd >= values[i] - TPD_TM_FLOOR && return false,:similar_to_existing_tpd
+        vw = volume(model,p,T,w,phase = phasew)
+        if phase_w[i] != phasew && has_a_res(model) #trials of both phases reached it: label it by its root
+            phase_root = VT_identify_phase(model,vw,T,w)
+            is_unknown(phase_root) || (phasew = phase_root)
+        end
         values[i] = tpd
         comps[i] = deepcopy(w)
         phase_w[i] = phasew
-        volumes[i] = volume(model,p,T,w,phase = phasew)
+        volumes[i] = vw
         return true,:replaced_similar_tpd
     end
 
