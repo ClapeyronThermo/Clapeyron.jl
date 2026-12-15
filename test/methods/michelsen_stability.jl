@@ -53,3 +53,11 @@ end
     @test tm ≈ -5.3237 atol = 5e-4
     @test w[4] ≈ 1.0 atol = 5e-3
 end
+
+@testset "tpd keeps undecided trials (S3)" begin
+    p, T = 4053e3, 150.37
+    cache = CL.tpd_cache(srk6a, p, T, z6)
+    di, _, _ = CL.tpd_input_composition(srk6a, p, T, z6, false, cache)
+    _, tm, _ = CL.tpd_solver(srk6a, p, T, z6, [1.0, 0, 0, 0, 0, 0], di, cache; phasew = :liquid)
+    @test tm < -2e-4        # master abandons the pure-CH4 trial at tm ≈ -7e-6 (true stationary point ≈ -2.6e-4)
+end

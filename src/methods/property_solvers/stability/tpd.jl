@@ -211,8 +211,8 @@ function tpd_solver(model,p,T,z,w0,
     #early return, did not converge, but reached tpd < 0
     !converged && break_first && tpd < 0 && !trivial && (return w,tpd,vw)
 
-    #did not converge, but the phase is not trivial nor stable
-    if !converged && !stable && !trivial && !(model isa ESElectrolyteModel)
+    #undecided trial (neither converged nor trivial; an unconverged trial is never `stable`): second-order stage
+    if !converged && !trivial && !(model isa ESElectrolyteModel)
         vcache[] = vw
         w,tpd,vw = tpd_optimization(model,p,T,z,w,dzz,cache,phasew)
     end
@@ -283,14 +283,30 @@ function tpd_optimization(model,p,T,z,w0,di,cache = tpd_cache(model,p,T,z,K0),ph
     return w,tpd,vw
 end
 
-#TPD pure solver.
+#=
+TPD pure solver: successive substitution ln Wᵢ ← dᵢ - ln φᵢ(W) (Michelsen 1982a eq. 19) in mole numbers W; cache slot 1
+holds w = W/ΣW. Every ln φ evaluation counts as one iteration (`maxiter`). For the plain update (not electrolytes, whose
+updates are constrained), following Michelsen 1982a and Michelsen & Mollerup ch. 10:
+- DEM acceleration (`dem!`) on ln W of the last three plain SS iterates, after every 5 plain SS updates. The accelerated
+  point costs one ln φ evaluation and replaces the plain iterate only if its tm is lower (and finite).
+- Screening for the trivial solution W = z, at every evaluated point from the result of the 3rd SS update on (iteration 4;
+  the iteration-3 point is only two updates from the start):
+    tm = g*(W) = 1 + Σᵢ Wᵢ (ln Wᵢ + ln φᵢ(W) - dᵢ - 1)      (1982a eq. 14; tm of M&M ch. 10)
+    β  = Σᵢ (Wᵢ - zᵢ)(ln Wᵢ + ln φᵢ(W) - dᵢ)                  (eq. 23: dg*/ds at s = 1 on W(s) = z + s(W - z), eq. B3)
+    r  = 2tm/β                                                (eq. 24)
+  trivial if tm < 1e-3 and |r - 1| < 0.2 (eq. 31); the trial then returns the screened point and its tpd.
+- tm < 0 at any evaluated point proves instability (eq. 18): such a trial is never trivial (by screening or by K_norm)
+  and never stable.
+`stable` is true only for a converged stationary point with tm ≥ 0. A trial that ends neither converged nor trivial is
+undecided; `tpd_solver` sends it to the second-order stage.
+=#
 function _tpd_ss!(model,p,T,z,w0,phase,cache,tol_equil,tol_trivial,maxiter)
 
     TT = Base.promote_eltype(model,p,T,z,w0)
     #is this a trivial solution?
     trivial = false
-    stable = true
     converged = false
+    negative_tm = false
     iter = 0
     done = false
     liquid_overpressure = false
@@ -300,9 +316,55 @@ function _tpd_ss!(model,p,T,z,w0,phase,cache,tol_equil,tol_trivial,maxiter)
     w ./= sum(w0)
     tpd,S,S_norm,v = TT(Inf),TT(Inf),TT(Inf),TT(NaN)
     K_norm = TT(NaN)
+    plain_ss = !(model isa ElectrolyteModel) #acceleration and screening need the plain update W = exp(d - ln φ)
+    if plain_ss
+        lnW3,lnW4,lnW5,lnW_dem,w_ss,lnϕ_ss = similar(w),similar(w),similar(w),similar(w),similar(w),similar(w)
+    else
+        lnW3,lnW4,lnW5,lnW_dem,w_ss,lnϕ_ss = w,w,w,w,w,w
+    end
+    nss = 0 #plain SS updates since the start or the last acceleration
     while !done
         iter += 1
         lnϕw,v,liquid_overpressure = tpd_lnϕ_and_v!(Hϕ,model,p,T,w,v,liquid_overpressure,phase)
+        if plain_ss
+            ΣW = iter == 1 ? one(TT) : S #the start is taken as W = w0/Σw0
+            tm,r = tpd_ss_screen(w,ΣW,lnϕw,di,z)
+            if nss == 5 && iter < maxiter
+                nss = 0
+                dem!(lnW_dem,lnW5,lnW4,lnW3) #lnW5 is ln W at the current point
+                w_ss .= w
+                lnϕ_ss .= lnϕw
+                S_ss,v_ss,tm_ss,r_ss = S,v,tm,r
+                for i in eachindex(w)
+                    w[i] = w_ss[i] > 0 ? exp(lnW_dem[i]) : zero(eltype(w)) #a component absent from W stays absent
+                end
+                S_dem = sum(w)
+                accept = false
+                if isfinite(S_dem) && S_dem > 0
+                    w ./= S_dem
+                    iter += 1
+                    lnϕw,v,liquid_overpressure = tpd_lnϕ_and_v!(Hϕ,model,p,T,w,v,liquid_overpressure,phase)
+                    tm,r = tpd_ss_screen(w,S_dem,lnϕw,di,z)
+                    accept = isfinite(tm) && tm < tm_ss
+                end
+                if accept
+                    S = S_dem
+                else
+                    w .= w_ss
+                    lnϕw .= lnϕ_ss
+                    S,v,tm,r = S_ss,v_ss,tm_ss,r_ss
+                end
+            end
+            negative_tm = negative_tm || tm < 0
+            if iter >= 4 && !negative_tm && tm < 1e-3 && abs(r - 1) < 0.2 #eq. 31, from the 3rd SS update on
+                trivial = true
+                tpd = zero(tm)
+                for i in eachindex(w)
+                    w[i] > 0 && (tpd += w[i]*(log(w[i]) + lnϕw[i] - di[i]))
+                end
+                break
+            end
+        end
         S_old = S
         #simple loop, overloaded for electrolyte models
         #=
@@ -314,18 +376,24 @@ function _tpd_ss!(model,p,T,z,w0,phase,cache,tol_equil,tol_trivial,maxiter)
         end
         =#
         S,tpd,K_norm = __tpd_ss_update!(w,model,di,z,lnϕw,phase)
+        if plain_ss
+            nss += 1
+            nss == 3 && tpd_ss_lnW!(lnW3,w,S)
+            nss == 4 && tpd_ss_lnW!(lnW4,w,S)
+            nss == 5 && tpd_ss_lnW!(lnW5,w,S)
+        end
 
         S_norm = abs(S_old - S)
         # Two convergence criteria:
         # - Approaching trivial solution (K-values are all 1)
         # - Equilibrium for a small amount of the "other" phase,
         #   the single-phase conditions are not stable.
-        trivial = K_norm < tol_trivial #|| !isfinite(R_norm)
+        trivial = !negative_tm && K_norm < tol_trivial #|| !isfinite(R_norm)
         converged = S_norm < tol_equil #|| tpd < 0
 
         # Termination of loop
         ok = trivial || converged
-        done = ok || iter == maxiter
+        done = ok || iter >= maxiter
         done = done && iter > 1
 
         if !isfinite(K_norm)
@@ -333,13 +401,37 @@ function _tpd_ss!(model,p,T,z,w0,phase,cache,tol_equil,tol_trivial,maxiter)
             trivial = true
         end
     end
-    #@show S,iter,S_norm
-    if isfinite(S)
-        stable = trivial || S <= 1 + tol_trivial
-    else
-        stable = true
-    end
+    stable = converged && tpd >= 0 && !negative_tm
     return (w,tpd,v,(stable,trivial,converged))
+end
+
+#Michelsen 1982a screening quantities at W = ΣW*w, with lnϕw = ln φ(W): tm = g*(W) (eq. 14) and r = 2tm/β (eqs. 23-24).
+function tpd_ss_screen(w,ΣW,lnϕw,d,z)
+    zz = sum(z)
+    tm = one(Base.promote_eltype(w,ΣW,lnϕw,d))
+    β = zero(tm)
+    for i in eachindex(w)
+        Wi = ΣW*w[i]
+        zi = z[i]/zz #d is built from the normalised feed, so the trivial solution is W = z/Σz
+        if Wi > 0
+            gi = log(Wi) + lnϕw[i] - d[i]
+            tm += Wi*(gi - 1)
+            β += (Wi - zi)*gi
+        elseif zi > 0
+            β += Inf #(Wᵢ - zᵢ) ln Wᵢ → +∞ as Wᵢ → 0: far from the trivial solution
+        end
+    end
+    return tm,2*tm/β
+end
+
+#ln W of the SS iterate W = S*w, for dem!. A component absent from W (wᵢ = 0) is held at 0, so it does not enter the
+#dominant-eigenvalue estimate.
+function tpd_ss_lnW!(lnW,w,S)
+    logS = log(S)
+    for i in eachindex(w)
+        lnW[i] = w[i] > 0 ? log(w[i]) + logS : zero(logS)
+    end
+    return lnW
 end
 
 function __tpd_ss_update!(w,model,d,z,lnϕw,phasew)
