@@ -18,7 +18,7 @@ function lnf_spread(model, T, r)
     return maximum(abs.(lnf[1] .- lnf[2])[both])
 end
 
-@testset "tpd objective consistency (S1)" begin
+@testset "tpd objective consistency" begin
     p, T, z = 20e5, 300.0, [0.30, 0.10, 0.20, 0.40]
     cache = CL.tpd_cache(pr4, p, T, z)
     di, _, _ = CL.tpd_input_composition(pr4, p, T, z, false, cache)
@@ -35,7 +35,7 @@ end
     @test G_fg ≈ G_h atol = 1e-10
 end
 
-@testset "tpd second-order stage reaches the minimum, not a saddle (S2)" begin
+@testset "tpd second-order stage reaches the minimum, not a saddle" begin
     p, T, z = 20e5, 300.0, [0.30, 0.10, 0.20, 0.40]
     cache = CL.tpd_cache(pr4, p, T, z)
     di, _, _ = CL.tpd_input_composition(pr4, p, T, z, false, cache)
@@ -55,7 +55,7 @@ end
     @test w[4] ≈ 1.0 atol = 5e-3
 end
 
-@testset "tpd keeps undecided trials (S3)" begin
+@testset "tpd keeps undecided trials" begin
     p, T = 4053e3, 150.37
     cache = CL.tpd_cache(srk6a, p, T, z6)
     di, _, _ = CL.tpd_input_composition(srk6a, p, T, z6, false, cache)
@@ -63,7 +63,7 @@ end
     @test tm < -2e-4        # master abandons the pure-CH4 trial at tm ≈ -7e-6 (true stationary point ≈ -2.6e-4)
 end
 
-@testset "tpd finds the shielded CH4-rich liquid (S4, Stateva & Tsvetkov 1994)" begin
+@testset "tpd finds the shielded CH4-rich liquid (Stateva & Tsvetkov 1994)" begin
     p, T = 5877e3, 211.4
     y = [0.893315, 0.0518732, 0.0548115]      # vapour of the converged VL split at these conditions
     c, t, _, _ = tpd(srk_h2s, p, T, y)
@@ -126,7 +126,7 @@ end
     @test all(isfinite, lnϕw) && isfinite(v)
 end
 
-@testset "tpd API: di, trivial solutions, break_first value (S6)" begin
+@testset "tpd API: di, trivial solutions, break_first value" begin
     zv = [0.30, 0.10, 0.20, 0.40]                       # single vapour at 460 K, 2 bar
     @test isempty(tpd(pr4, 2e5, 460.0, zv)[2])
     @test !isempty(tpd(pr4, 2e5, 460.0, zv; di = fill(100.0, 4))[2])   # master ignores di
@@ -142,7 +142,7 @@ end
     @test t[1] ≈ sum(w .* (log.(w) .+ lnφw .- d)) atol = 1e-8
 end
 
-@testset "tpd candidates: returned volume, negative w, de-duplication, near-feed proofs (S6)" begin
+@testset "tpd candidates: returned volume, negative w, de-duplication, near-feed proofs" begin
     # a second-order result returns the molar volume of the returned composition (was that volume / ΣW)
     p, T = 4053e3, 150.37
     cache = CL.tpd_cache(srk6a, p, T, z6)
@@ -171,7 +171,7 @@ end
     @test any(ti -> -1e-6 < ti < -1e-7, t)             # tm = -4.6e-7 at w = [0.3011, 0.3952, 0.3037]
 end
 
-@testset "tpd: lle keeps liquid candidates liquid, trivial keyword, labels on replacement (S6, R26-R27)" begin
+@testset "tpd: lle keeps liquid candidates liquid, trivial keyword, labels on replacement" begin
     p, T, z = 20e5, 300.0, [0.30, 0.10, 0.20, 0.40]
     # lle = true: a liquid trial that ends on a vapour-like root is not a liquid candidate
     r = CL.tpd2(pr4, p, T, z; lle = true)
@@ -248,7 +248,7 @@ end
     @test all(isfinite, rv.fractions) && iszero(rv.compositions[2][2]) && lnf_spread(pr3, 320.0, rv) < 1e-8
 end
 
-# Test-matrix cases (dev/vlle_study/test_matrix, before1 = master 9857771b3) where MichelsenTPFlash() fails on master
+# Literature and benchmark cases where MichelsenTPFlash() fails on master (9857771b3)
 # and the truth has <= 2 phases: phase count, and fugacity equality for two phases. Where master returns a converged
 # but unstable split (the right phase count), also: no tm < 0 from the tangent plane of phase 1, besides phase 2.
 @testset "MichelsenTPFlash: matrix cases failing on master" begin
@@ -265,49 +265,48 @@ end
         d = log.(x) .+ log.(CL.VT_fugacity_coefficient(model, v, T, x))
         return isempty(tpd(model, p, T, x; di = d, trivial = [y])[2])
     end
-    @testset "HCW25-F2-C1C9H2O-T310-P240bar" begin              # master: single liquid, unstable (tm -9.6)
+    @testset "PR methane/nonane/water, 310 K, 240 bar" begin              # master: single liquid, unstable (tm -9.6)
         @test np_and_lnf(db(PR, ["methane", "nonane", "water"]), 240e5, 310.0, [0.4, 0.2, 0.4], 2)
     end
-    @testset "LAP10-F4-wn2c10c20-T450-P200bar" begin            # master: single liquid, unstable (tm -0.97)
+    @testset "PR N2/C10/C20/water, 450 K, 200 bar" begin            # master: single liquid, unstable (tm -0.97)
         m = pr_given(["nitrogen", "C10", "C20", "water"], [126.2, 622.0, 782.0, 647.0], [3.4e6, 2.53e6, 1.46e6, 22.05e6],
                      [0.04, 0.443, 0.816, 0.344], [28.0, 134.0, 275.0, 18.0])
         @test np_and_lnf(m, 200e5, 450.0, [0.1, 0.1, 0.25, 0.55], 2)
     end
-    @testset "M82b-T1-I-T213p0-P70" begin                       # master: single phase, unstable (tm -3.1e-4)
+    @testset "SRK 7-component natural gas, 213 K, 70 atm (Michelsen 1982b, Table 1, point I)" begin                       # master: single phase, unstable (tm -3.1e-4)
         m = db(SRK, ["methane", "ethane", "propane", "butane", "pentane", "hexane", "nitrogen"])
         @test np_and_lnf(m, 7092750.0, 213.0, [0.943, 0.027, 0.0074, 0.0049, 0.0027, 0.001, 0.014], 2)
     end
-    @testset "MM07-C12F13-c1co2h2s-LL" begin                    # master: single liquid, unstable (tm -4.5e-3)
+    @testset "SRK methane/CO2/H2S, 170 K, 19.5 bar, liquid-liquid" begin                    # master: single liquid, unstable (tm -4.5e-3)
         m = db(SRK, ["methane", "carbon dioxide", "hydrogen sulfide"], [(1,2)=>0.12, (2,3)=>0.12, (1,3)=>0.08])
         @test np_and_lnf(m, 1950000.0, 170.0, [0.03, 0.5, 0.47], 2)
     end
-    @testset "TPmemo-F3-3c-T240-P5MPa-LL" begin                 # master: single liquid, unstable (tm -10)
+    @testset "SRK methane/CO2/water, 240 K, 50 bar, liquid-liquid" begin                 # master: single liquid, unstable (tm -10)
         @test np_and_lnf(db(SRK, ["methane", "carbon dioxide", "water"]), 5e6, 240.0, [0.05, 0.9, 0.05], 2)
     end
-    @testset "HCW25-T3e-nC6-H2O-T353p15" begin                  # master: β = [NaN, NaN], no error
+    @testset "PR hexane/water, 353.15 K, 5.03 bar" begin                  # master: β = [NaN, NaN], no error
         @test np_and_lnf(db(PR, ["hexane", "water"]), 502800.0, 353.15, [0.5, 0.5], 2)
     end
-    @testset "MM07-C4F3-ng6-T330-P60bar-SRK" begin              # master: β = [NaN, NaN], no error
+    @testset "SRK 6-component natural gas, 330 K, 60 bar" begin              # master: β = [NaN, NaN], no error
         m = db(SRK, ["nitrogen", "methane", "ethane", "propane", "butane", "pentane"])
         @test np_and_lnf(m, 60e5, 330.0, [0.304, 0.5479, 0.0708, 0.0367, 0.0208, 0.0198], 1)
     end
-    @testset "RMPS-F7-C2C7-z0.2654-T480-P60bar" begin           # master: β = [NaN, NaN], no error
+    @testset "PR ethane/heptane (z₁ = 0.2654), 480 K, 60 bar" begin           # master: β = [NaN, NaN], no error
         m = pr_given(["ethane", "heptane"], [305.4, 540.3], [4.82e6, 2.74e6], [0.098, 0.305], [30.07, 100.2])
         @test np_and_lnf(m, 60e5, 480.0, [0.2654, 0.7346], 1)
     end
     c2w = db(PR, ["ethane", "water"])                           # master: converged VL split, unstable (tm -5e-3 .. -3e-4)
-    for (id, T, p) in (("HCW25-T3a-C2-H2O-T288p33", 288.33, 3412200.0), ("HCW25-T3a-C2-H2O-T293p15", 293.15, 3788300.0),
-                       ("HCW25-T3a-C2-H2O-T303p30", 303.3, 4614600.0))
-        @testset "$id" begin
+    for (T, p) in ((288.33, 3412200.0), (293.15, 3788300.0), (303.3, 4614600.0))
+        @testset "PR ethane/water, $T K, $(round(p/1e5, digits = 1)) bar" begin
             @test np_and_lnf(c2w, p, T, [0.5, 0.5], 2; stable = true)
         end
     end
-    @testset "MM07-C11F1-c1h2s-P4052" begin                     # master: converged VL split, unstable (tm -5.0e-3)
+    @testset "SRK methane/H2S, 190 K, 40.52 bar" begin                     # master: converged VL split, unstable (tm -5.0e-3)
         @test np_and_lnf(db(SRK, ["methane", "hydrogen sulfide"], [(1,2)=>0.08]), 4052000.0, 190.0, [0.5, 0.5], 2; stable = true)
     end
 end
 
-# Spec §7.2 step 3: a stable feed is returned as the active phase, and the incipient phase is the lowest-tm
+# A stable feed is returned as the active phase, and the incipient phase is the lowest-tm
 # non-trivial stationary point of the stability test (the feed itself only if every trial is trivial).
 # (Names inside the helpers differ from the testset's: an inner function assigning a testset local would rebind it.)
 @testset "MichelsenTPFlash: incipient phase of a stable feed" begin
@@ -350,7 +349,7 @@ end
     @test CL.numphases(r, true) == 1 && w ≈ z
 end
 
-# Spec §7.2 step 5: for equation-of-state models the second-order stage is a safeguarded (modified-Cholesky) Newton
+# For equation-of-state models the second-order stage is a safeguarded (modified-Cholesky) Newton
 # method by default. Michelsen 1982b Table 1 point F (203.0 K, 57.0 atm) lies about 1 atm inside the envelope, below the
 # critical point (203.125 K, 58.108 atm): the two-phase point nearest the critical point for SRK with database constants
 # and kij = 0 (D, E and H, on the boundary, are single phase for this model). The paper prints no phase fractions or
@@ -371,13 +370,13 @@ end
     @test CL.Solvers.primalval(MichelsenTPFlash()).second_order === nothing
 end
 
-@testset "MichelsenTPFlash: safeguarded Newton stage near the critical point (M82b-T1-F)" begin
+@testset "MichelsenTPFlash: safeguarded Newton stage near the critical point (Michelsen 1982b, Table 1, point F)" begin
     ng7 = SRK(["methane", "ethane", "propane", "butane", "pentane", "hexane", "nitrogen"])
     CL.set_k!(ng7, zeros(7, 7))
     p, T, z = 5.775525e6, 203.0, [0.9430, 0.0270, 0.0074, 0.0049, 0.0027, 0.0010, 0.0140]
     r = tp_flash2(ng7, p, T, z, MichelsenTPFlash())
     @test CL.numphases(r, true) == 2 && 0 < r.fractions[2] < 1
-    @test lnf_spread(ng7, T, r) < 1e-10    # below the G rounding floor of the line search (R34: gradient-merit polish)
+    @test lnf_spread(ng7, T, r) < 1e-10    # below the G rounding floor of the line search (gradient-merit polish of the Newton stage)
     for k in 1:2   # no new phase from the tangent plane of either phase, besides the other phase
         x, v = r.compositions[k], r.volumes[k]
         d = log.(x) .+ log.(CL.VT_fugacity_coefficient(ng7, v, T, x))
@@ -445,7 +444,7 @@ end
 
 # The volumes of a two-phase result belong to the returned compositions (the last successive substitution step updates
 # the compositions after its volumes were solved). Before, max |Δln f| at the returned volumes was 1.7e-8 (srk_h2s,
-# 292 K) and 8.6e-7 (LAP10-F7 heavy oil, 438.45 K), against 3.1e-9 and 5.8e-11 at volumes solved for the compositions.
+# 292 K) and 8.6e-7 (heavy oil mixture, 438.45 K), against 3.1e-9 and 5.8e-11 at volumes solved for the compositions.
 @testset "MichelsenTPFlash: volumes of the returned compositions" begin
     p, T, z = 5877e3, 292.0, [0.5, 0.1, 0.4]
     r = tp_flash2(srk_h2s, p, T, z, MichelsenTPFlash())
@@ -493,7 +492,7 @@ end
     res1(g) = CL.FlashResult([[0.5, 0.5], [0.4, 0.6]], [1.0, 0.0], [1e-4, 1e-3], CL.FlashData(1e5, 300.0, g, 2))
     @test !CL.michelsen_keep_vle(res(NaN), "max |Δln f| = 1.4e-6", res1(-1.0), nothing)
     @test CL.michelsen_keep_vle(res(-1.0), nothing, res1(-2.0), nothing)                     # both converged: lower g
-    # PR hexane/water (HCW25-T3e) with 3 SS iterations: the liquid-liquid split stops at max |Δln f| = 1.4e-6 (2 Newton
+    # PR hexane/water at 353.15 K, 5.03 bar with 3 SS iterations: the liquid-liquid split stops at max |Δln f| = 1.4e-6 (2 Newton
     # iterations, no polish step accepted) and the :vle retry finds one liquid, with a higher g. The result is the failed
     # split (NaN; `strict` throws), not that single liquid.
     hw = PR(["hexane", "water"]); CL.set_k!(hw, zeros(2, 2))

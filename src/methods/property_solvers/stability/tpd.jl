@@ -142,7 +142,7 @@ end
 
 #=
 ln φ(w) and the molar volume v of a tpd trial at p; `_vol` skips the volume solve.
-Michelsen 1982a (pp. 11-12): a liquid trial rich in light or supercritical components may have no liquid-like root at p.
+Michelsen (1982a, pp. 11-12): a liquid trial rich in light or supercritical components may have no liquid-like root at p.
 With `first_iter = true` and a liquid `phase`, when the root at p is not liquid-like (VT_identify_phase != :liquid, or
 no root), ln φ and v are evaluated at the first of 1.2p, 2p, 5p that has a liquid-like root, and `overpressure = true` is
 returned. If none has one, the result at p is returned with `overpressure = false`. The caller uses an elevated-pressure
@@ -273,9 +273,9 @@ end
 
 #=
 Second-order stage: minimises tm(W) in α = 2√W (W = α²/4, α unconstrained) with a trust-region Newton method
-(Michelsen 1982a; Michelsen & Mollerup ch. 9, restricted step):
+(Michelsen (1982a); Michelsen & Mollerup (2007), ch. 9, restricted step):
 - only tm-decreasing steps are accepted (trust-region ratio test, eigen-based sub-problem: indefinite H is fine);
-- converged when either Σ(Δα)² < 1e-10 on an accepted step (Michelsen 1982a, eq. 30) or ‖∇tm(α)‖∞ ≤ 1e-8;
+- converged when either Σ(Δα)² < 1e-10 on an accepted step (Michelsen (1982a), eq. 30) or ‖∇tm(α)‖∞ ≤ 1e-8;
 - the lowest-tm point evaluated is returned, so the result never ends above its start.
 =#
 function tpd_optimization(model,p,T,z,w0,di,cache = tpd_cache(model,p,T,z,K0),phasew = :liquid)
@@ -304,7 +304,7 @@ function tpd_optimization(model,p,T,z,w0,di,cache = tpd_cache(model,p,T,z,K0),ph
         return ok ? fx : oftype(fx,NaN),∇f,∇²f
     end
     prob = OptimizationProblem(obj = NLSolvers.ScalarObjective(f = obj.f,g = obj.g,fg = obj.fg,fgh = fgh,h = obj.h),inplace = true)
-    #Convergence: Michelsen 1982a eq. 30 tests the step, Σ(Δα)² < 1e-10. NLSolvers checks x_norm(x - z) ≤ x_abstol
+    #Convergence: Michelsen (1982a) eq. 30 tests the step, Σ(Δα)² < 1e-10. NLSolvers checks x_norm(x - z) ≤ x_abstol
     #after every accepted step (x - z = the step), so x_norm = Σ(·)² with x_abstol = 1e-10 is eq. 30. The gradient
     #test ‖∇f‖∞ ≤ 1e-8 is the alternative stop. The f tests are off: 0.0 cannot fire on a tm-decreasing step.
     opt_options = OptimizationOptions(x_abstol = 1e-10,x_reltol = 0.0,x_norm = Δα -> sum(abs2,Δα),g_abstol = 1e-8,
@@ -325,10 +325,10 @@ function tpd_optimization(model,p,T,z,w0,di,cache = tpd_cache(model,p,T,z,K0),ph
 end
 
 #=
-TPD pure solver: successive substitution ln Wᵢ ← dᵢ - ln φᵢ(W) (Michelsen 1982a eq. 19) in mole numbers W; cache slot 1
+TPD pure solver: successive substitution ln Wᵢ ← dᵢ - ln φᵢ(W) (Michelsen (1982a) eq. 19) in mole numbers W; cache slot 1
 holds w = W/ΣW. Every evaluated point counts as one iteration (`maxiter`). For the plain update (not electrolytes, whose
-updates are constrained), following Michelsen 1982a and Michelsen & Mollerup ch. 10:
-- Liquid trials without a liquid-like root at p (1982a pp. 11-12): the first SS update uses ln φ at an elevated pressure
+updates are constrained), following Michelsen (1982a) and Michelsen & Mollerup (2007), ch. 10:
+- Liquid trials without a liquid-like root at p (Michelsen (1982a), pp. 11-12): the first SS update uses ln φ at an elevated pressure
   (see `tpd_lnϕ_and_v!`). tm and every decision at that start point use ln φ at p, evaluated as well (same iteration).
   The volume solve at p for the next point starts from x0_volume (vol0 = NaN), and its |ΔΣW| is not a convergence test
   (it compares ΣW from the elevated-pressure update with ΣW at p).
@@ -336,7 +336,7 @@ updates are constrained), following Michelsen 1982a and Michelsen & Mollerup ch.
   point costs one ln φ evaluation and replaces the plain iterate only if its tm is lower (and finite).
 - Screening for the trivial solution W = z, at every evaluated point from the result of the 3rd SS update on (iteration 4;
   the iteration-3 point is only two updates from the start):
-    tm = g*(W) = 1 + Σᵢ Wᵢ (ln Wᵢ + ln φᵢ(W) - dᵢ - 1)      (1982a eq. 14; tm of M&M ch. 10)
+    tm = g*(W) = 1 + Σᵢ Wᵢ (ln Wᵢ + ln φᵢ(W) - dᵢ - 1)      (Michelsen (1982a) eq. 14; tm of Michelsen & Mollerup (2007), ch. 10)
     β  = Σᵢ (Wᵢ - zᵢ)(ln Wᵢ + ln φᵢ(W) - dᵢ)                  (eq. 23: dg*/ds at s = 1 on W(s) = z + s(W - z), eq. B3)
     r  = 2tm/β                                                (eq. 24)
   trivial if tm < 1e-3 and |r - 1| < 0.2 (eq. 31) and the tpd at w = W/ΣW is not negative: by eq. 18,
@@ -471,7 +471,7 @@ function _tpd_ss!(model,p,T,z,w0,phase,cache,tol_equil,tol_trivial,maxiter)
     return (w,tpd,v,(stable,trivial,converged))
 end
 
-#Michelsen 1982a screening quantities at W = ΣW*w, with lnϕw = ln φ(W): tm = g*(W) (eq. 14) and r = 2tm/β (eqs. 23-24).
+#Michelsen (1982a) screening quantities at W = ΣW*w, with lnϕw = ln φ(W): tm = g*(W) (eq. 14) and r = 2tm/β (eqs. 23-24).
 function tpd_ss_screen(w,ΣW,lnϕw,d,z)
     zz = sum(z)
     tm = one(Base.promote_eltype(w,ΣW,lnϕw,d))
@@ -531,7 +531,7 @@ Calculates the Tangent plane distance function (`tpd`). It returns:
 - a vector with symbols indicating the phase of the input composition
 - a vector with symbols indicating the phase of the trial composition
 
-It iterates over each two-phase combination, starting from pure trial compositions, it does succesive substitution, then Gibbs optimization.
+It iterates over each two-phase combination, starting from pure trial compositions, it does succesive substitution (accelerated with the dominant eigenvalue method [3]), then a second-order minimisation of the tangent plane distance, after Michelsen [1] and Michelsen & Mollerup [2, ch. 10].
 Compositions closer than `tol_trivial` (`z_norm`) are one candidate: a later trial replaces the stored one only if its
 `tpd` is lower by more than `1e-10`, and if the two trials were of different phases, the candidate's phase is then the
 phase identified at its volume (`VT_identify_phase`).
@@ -544,6 +544,10 @@ Keyword arguments:
 
 If the vectors are empty, then the procedure couldn't find a negative `tpd`. That is an indication that the phase is (almost) surely stable.
 
+## References
+1. Michelsen, M.L. (1982a). The isothermal flash problem. Part I. Stability. Fluid Phase Equilibria, 9, 1-19. [doi:10.1016/0378-3812(82)85001-2](https://doi.org/10.1016/0378-3812(82)85001-2)
+2. Michelsen, M.L., & Mollerup, J.M. (2007). Thermodynamic Models: Fundamentals & Computational Aspects, 2nd ed. Tie-Line Publications, Holte, Denmark. ISBN 87-989961-3-4.
+3. Crowe, A.M., & Nishio, M. (1975). Convergence promotion in the simulation of chemical processes - the general dominant eigenvalue method. AIChE Journal, 21(3), 528-533. [doi:10.1002/aic.690210314](https://doi.org/10.1002/aic.690210314)
 """
 function tpd(model,p,T,n,cache = nothing;reduced = false,break_first = false,lle = false,tol_trivial = 1e-5,strategy = :default, di = nothing, verbose = false, trivial = nothing)
     result = tpd2(model,p,T,n,cache;reduced,break_first,lle,tol_trivial,strategy,di,verbose,trivial)
@@ -917,7 +921,7 @@ Keeps in `stationary[]` the trial result (w, tpd, volume, phase = trial phase) w
 that are non-trivial stationary points: successive substitution converged (`converged`; trials that end trivial, fail
 or go to the second-order stage do not count, the latter report no convergence), tpd finite, and w neither the feed nor
 one of the `trivial` compositions (z_norm ≥ tol_trivial). The sign of tpd is not checked: for a stable feed this is the
-incipient phase (Michelsen & Mollerup ch. 10). Ties keep the first one found.
+incipient phase (Michelsen & Mollerup (2007), ch. 10). Ties keep the first one found.
 =#
 function tpd_lowest_stationary!(stationary,proposed,converged,z,phasew,tol_trivial = 1e-5,trivial = nothing)
     w,tpd,v = proposed

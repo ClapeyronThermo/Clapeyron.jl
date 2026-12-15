@@ -8,16 +8,18 @@ Only two phases are supported. If `K0` is `nothing`, it will be calculated via t
 ## Procedure
 
 For equation-of-state models (models with a residual Helmholtz energy, except `ESElectrolyteModel`s, which have their
-own flash), after Michelsen (1982a, 1982b) and Michelsen & Mollerup (2007, ch. 9-10):
+own flash), after Michelsen [1, 2] and Michelsen & Mollerup [3, ch. 9-10]:
 
-1. Wilson K-values and three successive substitution (SS) steps with Rachford-Rice. If the split lowers the Gibbs
-   energy of the feed, the feed is unstable and the split continues from these K-values (skipped for `equilibrium = :lle`).
+1. Wilson K-values ([3, ch. 10]) and three successive substitution (SS) steps with the Rachford-Rice equation [4]. If the split lowers
+   the Gibbs energy of the feed, the feed is unstable and the split continues from these K-values (skipped for `equilibrium = :lle`).
 2. Otherwise, a stability test of the feed (see [`Clapeyron.tpd`](@ref)). Stable feed: the result is single phase.
    Unstable feed: the split starts from the stationary point with the lowest tm, as a vapour-liquid or a liquid-liquid
    split depending on the phase of that point.
-3. SS, accelerated every `nacc` iterations (an acceleration is kept only if it lowers the Gibbs energy).
+3. SS, accelerated every `nacc` iterations with the dominant eigenvalue method [5] (an acceleration is kept only if it
+   lowers the Gibbs energy).
 4. If SS has not converged after `ss_iters` iterations: Newton's method on the Gibbs energy in the vapour mole numbers,
-   with a modified Cholesky factorization of the hessian, the bounds 0 < nᵥ < z and a backtracking line search, so that
+   with a modified Cholesky factorization of the hessian [7], the bounds 0 < nᵥ < z and a backtracking (Armijo) line
+   search [6], so that
    each Newton step lowers the Gibbs energy. Where the decrease of a step is below the evaluation noise of the Gibbs
    energy (near a critical point, or for PC-SAFT, whose noise is about 1e-12), the line search stops early; up to three
    further Newton steps are then taken, each accepted only if it lowers max |Δln f| and does not raise the Gibbs energy
@@ -28,14 +30,17 @@ own flash), after Michelsen (1982a, 1982b) and Michelsen & Mollerup (2007, ch. 9
    `K_tol`, if it is set above its default) over the components present in both phases, at the volumes of the returned
    compositions (the returned volumes); the material balance closes; 0 ≤ β ≤ 1; both volumes are finite.
 7. Verification of a converged two-phase split that started from a stationary point of the stability test (step 2,
-   also after the restart of step 5), after Michelsen & Mollerup (2007, ch. 10): a stability test of the split (phase
+   also after the restart of step 5), after [3, ch. 10]: a stability test of the split (phase
    x, with dᵢ = ln fᵢ(x); phase y is a trivial solution of the test). A trial phase w with tm < -1e-8 shows that the
    split is not the minimum of the Gibbs energy: two new splits start from w paired with each phase of the split
    (x and w, y and w; the phase of each composition is identified at its volume root, a liquid-liquid pair is skipped
    with `equilibrium = :vle`, a vapour-vapour pair always). The converged two-phase split with the lowest Gibbs energy
    is kept; a new split that fails the convergence check of step 6 never replaces a converged one. This costs one more
    stability test, only on splits that already needed the stability test of the feed; splits decided by the Wilson
-   K-values of step 1 are verified only with `check_stability = true`.
+   K-values of step 1 are verified only with `check_stability = true`. With `equilibrium = :unknown`, the flash is also
+   run as `:vle` when the first result is a liquid-liquid split (a vapour-liquid result with the lower Gibbs energy is
+   kept); the verification is by default also done on a vapour-liquid result kept this way, if the split of either
+   flash came from the stability test.
 8. With `check_stability = true`, step 7 applies to every converged two-phase result (also from the Wilson K-values,
    with `stability = false`, or from an initial point). If the kept split is still unstable, a third phase exists: the
    two-phase result is returned (with a message if `verbose`), or an error is thrown with `strict = true`.
@@ -126,6 +131,15 @@ This value is still useful, but some care is needed while handling this result. 
 1.  "trivial" result: No separation could be done, and the flash procedure converged to the trivial result `K .= 1`.
     The phase is still identified (so the active phase can still be identified as liquid or vapour), no incipient phase could be found.
     In this case, `all(isone,K) == true`.
+
+## References
+1. Michelsen, M.L. (1982a). The isothermal flash problem. Part I. Stability. Fluid Phase Equilibria, 9, 1-19. [doi:10.1016/0378-3812(82)85001-2](https://doi.org/10.1016/0378-3812(82)85001-2)
+2. Michelsen, M.L. (1982b). The isothermal flash problem. Part II. Phase-split calculation. Fluid Phase Equilibria, 9, 21-40. [doi:10.1016/0378-3812(82)85002-4](https://doi.org/10.1016/0378-3812(82)85002-4)
+3. Michelsen, M.L., & Mollerup, J.M. (2007). Thermodynamic Models: Fundamentals & Computational Aspects, 2nd ed. Tie-Line Publications, Holte, Denmark. ISBN 87-989961-3-4.
+4. Rachford, H.H., & Rice, J.D. (1952). Procedure for use of electronic digital computers in calculating flash vaporization hydrocarbon equilibrium. Journal of Petroleum Technology, 4(10), 19-3. [doi:10.2118/952327-G](https://doi.org/10.2118/952327-G)
+5. Crowe, A.M., & Nishio, M. (1975). Convergence promotion in the simulation of chemical processes - the general dominant eigenvalue method. AIChE Journal, 21(3), 528-533. [doi:10.1002/aic.690210314](https://doi.org/10.1002/aic.690210314)
+6. Nocedal, J., & Wright, S.J. (2006). Numerical Optimization, 2nd ed. Springer, New York. [doi:10.1007/978-0-387-40065-5](https://doi.org/10.1007/978-0-387-40065-5)
+7. Holy, T. PositiveFactorizations.jl: positive definite factorization of a symmetric matrix by modifying the diagonal of its LDLᵀ factorization (modified Cholesky). <https://github.com/timholy/PositiveFactorizations.jl>
 """
 struct MichelsenTPFlash{T} <: TPFlashMethod
     equilibrium::Symbol
@@ -349,7 +363,7 @@ end
 LLE→VLE retry of tp_flash_impl_michelsen: keep the :vle result if it converged and has the lower Gibbs energy, or if
 it is a converged two-phase split and the liquid-liquid result failed. A single-phase :vle result does not replace a
 failed liquid-liquid split: the :vle flash ignores the liquid-liquid instability that started that split, so its one
-phase is not an answer (PR hexane/water, HCW25-T3e, with ss_iters = 3 would return a single liquid). `failure` (from
+phase is not an answer (PR hexane/water at 353.15 K, 5.03 bar, with ss_iters = 3 would return a single liquid). `failure` (from
 tp_flash_michelsen_result) is `nothing` for a converged result, and always for the models without the convergence
 check, which keep the plain comparison of g.
 =#
@@ -634,7 +648,7 @@ function tp_flash_michelsen(model_full::EoSModel, p, T, z_full, method = Michels
     elseif stability_flow
         single_phase,phases,w,v_init = michelsen_initial_split!(K,lnK,model,p,T,z,phases,equilibrium,dlnϕ_cache,method;wilson)
         if single_phase
-            #stable feed (spec §7.2 step 3): it is the active phase, in x (β = 0) on a liquid root and in y (β = 1) on a
+            #stable feed: it is the active phase, in x (β = 0) on a liquid root and in y (β = 1) on a
             #vapour root; the incipient phase w (lowest-tm stationary point of the stability test, or z) takes the other
             vz,vw = v_init
             if is_vapour(phases[1])
