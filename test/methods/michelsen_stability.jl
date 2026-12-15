@@ -1,4 +1,5 @@
 using Clapeyron, Test
+using Clapeyron: tp_flash2
 const CL = Clapeyron
 symk(n, pairs) = (k = zeros(n, n); for ((i, j), v) in pairs; k[i, j] = v; k[j, i] = v; end; k)
 const pr4 = PR(["methane", "carbon dioxide", "butane", "water"])
@@ -195,4 +196,113 @@ end
     @test CL.add_to_tpd!(res, cond, (wb, -1.0, NaN), :vapour, :liquid)[1]
     @test CL.add_to_tpd!(res, cond, (wb2, -2.0, NaN), :vapour, :vapour) == (true, :replaced_similar_tpd)
     @test res.phases == [:liquid, :vapour, :vapour]
+end
+
+@testset "MichelsenTPFlash: stability-based flow (EoS)" begin
+    zf = [0.30, 0.10, 0.20, 0.40]
+    @test tp_flash2(pr4, 2e5, 460.0, zf, MichelsenTPFlash()).fractions ≈ [0.0, 1.0]          # stable vapour
+    @test tp_flash2(pr4, 200e5, 300.0, [0.0, 1e-4, 0.0, 0.9999], MichelsenTPFlash()).fractions ≈ [1.0, 0.0]  # stable liquid
+    @test tp_flash2(pr4, 20e5, 300.0, [0.0, 0.0, 1.0, 0.0], MichelsenTPFlash()).fractions ≈ [1.0, 0.0]       # pure nC4 liquid
+    z3 = [0.60, 0.35, 0.05]
+    r = tp_flash2(pr3, 40e5, 320.0, z3, MichelsenTPFlash())
+    @test lnf_spread(pr3, 320.0, r) < 1e-8
+    @test r.fractions ≈ [0.347899, 0.652101] atol = 1e-5
+    r_old = tp_flash2(pr3, 40e5, 320.0, z3, MichelsenTPFlash(stability = false))   # old initialisation still selectable
+    @test r_old.fractions ≈ r.fractions atol = 1e-8
+    rz = tp_flash2(pr4, 20e5, 300.0, [0.5, 0.0, 0.5, 0.0], MichelsenTPFlash())   # zero components
+    @test length(rz.compositions[1]) == 4 && all(isfinite, rz.fractions)
+    rt = tp_flash2(pr3, 40e5, 320.0, [0.6, 0.4 - 1e-10, 1e-10], MichelsenTPFlash()) # trace component
+    @test all(isfinite, rt.fractions) && lnf_spread(pr3, 320.0, rt) < 1e-8
+    f(T) = tp_flash2(pr3, 40e5, T, z3, MichelsenTPFlash()).fractions[2]
+    @test CL.ForwardDiff.derivative(f, 320.0) ≈ (f(320.0 + 1e-4) - f(320.0 - 1e-4)) / 2e-4 rtol = 1e-4
+end
+
+@testset "MichelsenTPFlash: scope, keywords, pure feed, absent and constrained components" begin
+    # the stability-based flow: MichelsenTPFlash with equation-of-state models only
+    @test CL.michelsen_stability(MichelsenTPFlash(), pr3)
+    @test !CL.michelsen_stability(MichelsenTPFlash(stability = false), pr3)
+    @test !CL.michelsen_stability(RRTPFlash(), pr3)
+    wrapper = CL.__tpflash_cache_model(UNIFAC(["water", "hexane"]), 1e5, 300.0, [0.5, 0.5], :lle)   # activity models
+    @test !CL.michelsen_stability(MichelsenTPFlash(), wrapper)
+    m = MichelsenTPFlash()
+    @test m.stability && !m.strict && !m.check_stability
+    z3 = [0.60, 0.35, 0.05]
+    r = tp_flash2(pr3, 40e5, 320.0, z3, MichelsenTPFlash())
+    m = MichelsenTPFlash(flash_result = r, stability = false, strict = true, check_stability = true)
+    @test !m.stability && m.strict && m.check_stability
+    @test CL.index_reduction(m, [true, true, true]).check_stability
+    # a single-component feed takes the pure path: the pure-component liquid
+    rp = tp_flash2(pr4, 20e5, 300.0, [0.0, 0.0, 1.0, 0.0], MichelsenTPFlash())
+    @test rp.compositions[1] == [0.0, 0.0, 1.0, 0.0]
+    @test rp.volumes[1] ≈ volume(pr4, 20e5, 300.0, [0.0, 0.0, 1.0, 0.0], phase = :liquid) rtol = 1e-12
+    # absent components through tp_flash_impl (no index reduction before the flash): full-length output, zeros kept
+    za = [0.5, 0.0, 0.5, 0.0]
+    ri = CL.tp_flash_impl(pr4, 20e5, 300.0, za, MichelsenTPFlash())
+    rz = tp_flash2(pr4, 20e5, 300.0, za, MichelsenTPFlash())
+    @test length(ri.compositions[2]) == 4 && iszero(ri.compositions[1][2]) && iszero(ri.compositions[2][4])
+    @test ri.fractions ≈ rz.fractions && ri.compositions ≈ rz.compositions
+    # noncondensables / nonvolatiles through the stability-based flow: converged, no NaN, constraint kept
+    rn = tp_flash2(pr3, 40e5, 320.0, z3, MichelsenTPFlash(noncondensables = ["methane"]))
+    @test all(isfinite, rn.fractions) && iszero(rn.compositions[1][3]) && lnf_spread(pr3, 320.0, rn) < 1e-8
+    rv = tp_flash2(pr3, 40e5, 320.0, z3, MichelsenTPFlash(nonvolatiles = ["water"]))
+    @test all(isfinite, rv.fractions) && iszero(rv.compositions[2][2]) && lnf_spread(pr3, 320.0, rv) < 1e-8
+end
+
+# Test-matrix cases (dev/vlle_study/test_matrix, before1 = master 9857771b3) where MichelsenTPFlash() fails on master
+# and the truth has <= 2 phases: phase count, and fugacity equality for two phases. Where master returns a converged
+# but unstable split (the right phase count), also: no tm < 0 from the tangent plane of phase 1, besides phase 2.
+@testset "MichelsenTPFlash: matrix cases failing on master" begin
+    pr_given(comps, Tc, Pc, ω, Mw) = PR(comps; userlocations = (; Tc, Pc, Mw, acentricfactor = ω, k = zeros(length(comps), length(comps))),
+                                        alpha_userlocations = (; acentricfactor = ω))
+    db(M, comps, kij = []) = (m = M(comps); CL.set_k!(m, symk(length(comps), kij)); m)   # database constants, the case's kij
+    function np_and_lnf(model, p, T, z, np; stable = false)
+        r = tp_flash2(model, p, T, z, MichelsenTPFlash())
+        CL.numphases(r, true) == np || return false
+        np == 1 && return true
+        lnf_spread(model, T, r) < 1e-8 || return false
+        stable || return true
+        (x, y), v = r.compositions, r.volumes[1]
+        d = log.(x) .+ log.(CL.VT_fugacity_coefficient(model, v, T, x))
+        return isempty(tpd(model, p, T, x; di = d, trivial = [y])[2])
+    end
+    @testset "HCW25-F2-C1C9H2O-T310-P240bar" begin              # master: single liquid, unstable (tm -9.6)
+        @test np_and_lnf(db(PR, ["methane", "nonane", "water"]), 240e5, 310.0, [0.4, 0.2, 0.4], 2)
+    end
+    @testset "LAP10-F4-wn2c10c20-T450-P200bar" begin            # master: single liquid, unstable (tm -0.97)
+        m = pr_given(["nitrogen", "C10", "C20", "water"], [126.2, 622.0, 782.0, 647.0], [3.4e6, 2.53e6, 1.46e6, 22.05e6],
+                     [0.04, 0.443, 0.816, 0.344], [28.0, 134.0, 275.0, 18.0])
+        @test np_and_lnf(m, 200e5, 450.0, [0.1, 0.1, 0.25, 0.55], 2)
+    end
+    @testset "M82b-T1-I-T213p0-P70" begin                       # master: single phase, unstable (tm -3.1e-4)
+        m = db(SRK, ["methane", "ethane", "propane", "butane", "pentane", "hexane", "nitrogen"])
+        @test np_and_lnf(m, 7092750.0, 213.0, [0.943, 0.027, 0.0074, 0.0049, 0.0027, 0.001, 0.014], 2)
+    end
+    @testset "MM07-C12F13-c1co2h2s-LL" begin                    # master: single liquid, unstable (tm -4.5e-3)
+        m = db(SRK, ["methane", "carbon dioxide", "hydrogen sulfide"], [(1,2)=>0.12, (2,3)=>0.12, (1,3)=>0.08])
+        @test np_and_lnf(m, 1950000.0, 170.0, [0.03, 0.5, 0.47], 2)
+    end
+    @testset "TPmemo-F3-3c-T240-P5MPa-LL" begin                 # master: single liquid, unstable (tm -10)
+        @test np_and_lnf(db(SRK, ["methane", "carbon dioxide", "water"]), 5e6, 240.0, [0.05, 0.9, 0.05], 2)
+    end
+    @testset "HCW25-T3e-nC6-H2O-T353p15" begin                  # master: β = [NaN, NaN], no error
+        @test np_and_lnf(db(PR, ["hexane", "water"]), 502800.0, 353.15, [0.5, 0.5], 2)
+    end
+    @testset "MM07-C4F3-ng6-T330-P60bar-SRK" begin              # master: β = [NaN, NaN], no error
+        m = db(SRK, ["nitrogen", "methane", "ethane", "propane", "butane", "pentane"])
+        @test np_and_lnf(m, 60e5, 330.0, [0.304, 0.5479, 0.0708, 0.0367, 0.0208, 0.0198], 1)
+    end
+    @testset "RMPS-F7-C2C7-z0.2654-T480-P60bar" begin           # master: β = [NaN, NaN], no error
+        m = pr_given(["ethane", "heptane"], [305.4, 540.3], [4.82e6, 2.74e6], [0.098, 0.305], [30.07, 100.2])
+        @test np_and_lnf(m, 60e5, 480.0, [0.2654, 0.7346], 1)
+    end
+    c2w = db(PR, ["ethane", "water"])                           # master: converged VL split, unstable (tm -5e-3 .. -3e-4)
+    for (id, T, p) in (("HCW25-T3a-C2-H2O-T288p33", 288.33, 3412200.0), ("HCW25-T3a-C2-H2O-T293p15", 293.15, 3788300.0),
+                       ("HCW25-T3a-C2-H2O-T303p30", 303.3, 4614600.0))
+        @testset "$id" begin
+            @test np_and_lnf(c2w, p, T, [0.5, 0.5], 2; stable = true)
+        end
+    end
+    @testset "MM07-C11F1-c1h2s-P4052" begin                     # master: converged VL split, unstable (tm -5.0e-3)
+        @test np_and_lnf(db(SRK, ["methane", "hydrogen sulfide"], [(1,2)=>0.08]), 4052000.0, 190.0, [0.5, 0.5], 2; stable = true)
+    end
 end
