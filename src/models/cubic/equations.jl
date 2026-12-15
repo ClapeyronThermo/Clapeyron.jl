@@ -137,7 +137,7 @@ function cubic_ab(model::CubicModel,V,T,z=SA[1.0])
     end
     
     if nc == 4
-        α4 = α_function_static(Val(3),model,V,T,z,model.alpha)
+        α4 = α_function_static(Val(4),model,V,T,z,model.alpha)
         return @f(mixing_rule, model.mixing, α4, a, b)
     end
 
