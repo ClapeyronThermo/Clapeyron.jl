@@ -50,7 +50,7 @@ function α_function(model,V,T,z,alpha)
     return α
 end
 
-function α_function_static(val::Val{N},model,V,T,z,alpha)
+function α_function_static(val::Val{N},model,V,T,z,alpha) where N
     α = ntuple(i -> alpha_function_i(model,V,T,z,alpha,i),val)
     return SVector(α)
 end
