@@ -296,11 +296,20 @@ function tpd_optimization(model,p,T,z,w0,di,cache = tpd_cache(model,p,T,z,K0),ph
 end
 
 #=
+A tm or tpd above -TPD_TM_FLOOR is rounding noise, not a proof of instability. At the trivial solution (SS from W = z
+in the feed phase) the rounding reaches 4e-13 on the cubic test states (srk6a, 200 K); genuine near-critical minima are
+far below (pr3, 370 K / 10 MPa: -4.6e-7).
+=#
+const TPD_TM_FLOOR = 1e-10
+
+#=
 TPD pure solver: successive substitution ln Wᵢ ← dᵢ - ln φᵢ(W) (Michelsen 1982a eq. 19) in mole numbers W; cache slot 1
 holds w = W/ΣW. Every evaluated point counts as one iteration (`maxiter`). For the plain update (not electrolytes, whose
 updates are constrained), following Michelsen 1982a and Michelsen & Mollerup ch. 10:
 - Liquid trials without a liquid-like root at p (1982a pp. 11-12): the first SS update uses ln φ at an elevated pressure
   (see `tpd_lnϕ_and_v!`). tm and every decision at that start point use ln φ at p, evaluated as well (same iteration).
+  The volume solve at p for the next point starts from x0_volume (vol0 = NaN), and its |ΔΣW| is not a convergence test
+  (it compares ΣW from the elevated-pressure update with ΣW at p).
 - DEM acceleration (`dem!`) on ln W of the last three plain SS iterates, after every 5 plain SS updates. The accelerated
   point costs one ln φ evaluation and replaces the plain iterate only if its tm is lower (and finite).
 - Screening for the trivial solution W = z, at every evaluated point from the result of the 3rd SS update on (iteration 4;
@@ -308,9 +317,13 @@ updates are constrained), following Michelsen 1982a and Michelsen & Mollerup ch.
     tm = g*(W) = 1 + Σᵢ Wᵢ (ln Wᵢ + ln φᵢ(W) - dᵢ - 1)      (1982a eq. 14; tm of M&M ch. 10)
     β  = Σᵢ (Wᵢ - zᵢ)(ln Wᵢ + ln φᵢ(W) - dᵢ)                  (eq. 23: dg*/ds at s = 1 on W(s) = z + s(W - z), eq. B3)
     r  = 2tm/β                                                (eq. 24)
-  trivial if tm < 1e-3 and |r - 1| < 0.2 (eq. 31); the trial then returns the screened point and its tpd.
-- tm < 0 at any evaluated point proves instability (eq. 18): such a trial is never trivial (by screening or by K_norm)
-  and never stable.
+  trivial if tm < 1e-3 and |r - 1| < 0.2 (eq. 31) and the tpd at w = W/ΣW is not negative: by eq. 18,
+  g*(W) = ΣW g(w) + (1 - ΣW + ΣW ln ΣW), so tm ≥ 0 does not give g(w) ≥ 0 when ΣW ≠ 1. The trial then returns the
+  screened point and its tpd; a negative tpd there counts as tm < 0 and the iteration goes on.
+- tm < 0 (below -TPD_TM_FLOOR) at any evaluated point proves instability (eq. 18): such a trial is never trivial (not by
+  screening, K_norm or the non-finite K_norm exit) and never stable.
+- A non-finite or zero ΣW (no volume root, NaN ln φ, overflow) ends the trial as failed: tpd = NaN, neither converged
+  nor trivial. (A NaN w would otherwise give K_norm = 0, since NaN > 0 is false.)
 `stable` is true only for a converged stationary point with tm ≥ 0. A trial that ends neither converged nor trivial is
 undecided; `tpd_solver` sends it to the second-order stage.
 =#
@@ -336,17 +349,17 @@ function _tpd_ss!(model,p,T,z,w0,phase,cache,tol_equil,tol_trivial,maxiter)
         lnW3,lnW4,lnW5,lnW_dem,w_ss,lnϕ_ss = w,w,w,w,w,w
     end
     nss = 0 #plain SS updates since the start or the last acceleration
+    op_prev = false #the previous SS update used ln φ at an elevated pressure
     while !done
         iter += 1
         first_iter = iter == 1 && plain_ss
-        v0 = v
+        v0 = op_prev ? TT(NaN) : v #after an overpressure start, x0_volume chooses the start of the volume solve at p
         lnϕw,v,overpressure = tpd_lnϕ_and_v!(Hϕ,model,p,T,w,v0,first_iter,phase)
         overpressure &= first_iter #PTFlashWrapper's activity path returns true for every liquid evaluation
         if overpressure
-            #the elevated-pressure ln φ drives the first SS update only, and its volume seeds the next volume solve;
-            #tm and every decision at this point use ln φ at p
+            #the elevated-pressure ln φ drives the first SS update only; tm, every decision and v at this point are at p
             lnϕ_op = copy(lnϕw)
-            lnϕw,_,_ = tpd_lnϕ_and_v!(Hϕ,model,p,T,w,v0,false,phase)
+            lnϕw,v,_ = tpd_lnϕ_and_v!(Hϕ,model,p,T,w,v0,false,phase)
         end
         if plain_ss
             ΣW = iter == 1 ? one(TT) : S #the start is taken as W = w0/Σw0
@@ -377,14 +390,18 @@ function _tpd_ss!(model,p,T,z,w0,phase,cache,tol_equil,tol_trivial,maxiter)
                     S,v,tm,r = S_ss,v_ss,tm_ss,r_ss
                 end
             end
-            negative_tm = negative_tm || tm < 0
+            negative_tm = negative_tm || tm < -TPD_TM_FLOOR
             if iter >= 4 && !negative_tm && tm < 1e-3 && abs(r - 1) < 0.2 #eq. 31, from the 3rd SS update on
-                trivial = true
-                tpd = zero(tm)
+                tpd_w = zero(tm)
                 for i in eachindex(w)
-                    w[i] > 0 && (tpd += w[i]*(log(w[i]) + lnϕw[i] - di[i]))
+                    w[i] > 0 && (tpd_w += w[i]*(log(w[i]) + lnϕw[i] - di[i]))
                 end
-                break
+                if tpd_w >= -TPD_TM_FLOOR #eq. 18: tm ≥ 0 does not give tpd(w) ≥ 0 when ΣW ≠ 1
+                    trivial = true
+                    tpd = tpd_w
+                    break
+                end
+                negative_tm = true
             end
         end
         S_old = S
@@ -398,6 +415,11 @@ function _tpd_ss!(model,p,T,z,w0,phase,cache,tol_equil,tol_trivial,maxiter)
         end
         =#
         S,tpd,K_norm = __tpd_ss_update!(w,model,di,z,overpressure ? lnϕ_op : lnϕw,phase)
+        if !(isfinite(S) && S > 0) #failed iterate (NaN ln φ, overflow): w is not finite, so K_norm says nothing
+            tpd = zero(tpd)/zero(tpd)
+            trivial = converged = false
+            break
+        end
         if plain_ss
             nss += 1
             nss == 3 && tpd_ss_lnW!(lnW3,w,S)
@@ -410,20 +432,23 @@ function _tpd_ss!(model,p,T,z,w0,phase,cache,tol_equil,tol_trivial,maxiter)
         # - Approaching trivial solution (K-values are all 1)
         # - Equilibrium for a small amount of the "other" phase,
         #   the single-phase conditions are not stable.
-        trivial = !negative_tm && K_norm < tol_trivial #|| !isfinite(R_norm)
-        converged = S_norm < tol_equil #|| tpd < 0
+        trivial = !negative_tm && K_norm < tol_trivial
+        converged = S_norm < tol_equil && !op_prev #S_old came from the elevated-pressure update
+        op_prev = overpressure
 
         # Termination of loop
         ok = trivial || converged
         done = ok || iter >= maxiter
         done = done && iter > 1
 
+        #K_norm = Inf with a finite w: wᵢ > 0 where zᵢ = 0 (a user `di`), or the electrolyte overloads' ln 0 for the
+        #salts zeroed in vapour trials. Kept as an exit; trivial unless tm < 0 was seen.
         if !isfinite(K_norm)
             done = true
-            trivial = true
+            trivial = !negative_tm
         end
     end
-    stable = converged && tpd >= 0 && !negative_tm
+    stable = converged && tpd >= -TPD_TM_FLOOR && !negative_tm
     return (w,tpd,v,(stable,trivial,converged))
 end
 

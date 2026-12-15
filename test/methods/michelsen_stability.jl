@@ -69,3 +69,58 @@ end
     @test !isempty(t) && minimum(t) < -5e-4   # independent verifier: tm = -7.93e-4
     @test c[argmin(t)][1] ≈ 0.7745 atol = 5e-3
 end
+
+@testset "tpd SS robustness: trivial solution, screened sign, failed iterates, overpressure" begin
+    # SS from the feed itself in the feed phase is the trivial solution: rounding (|tm| ~ 1e-16 - 1e-13) is not tm < 0
+    for (model, p, T, z) in ((pr4, 20e5, 300.0, [0.30, 0.10, 0.20, 0.40]), (pr4, 60e5, 280.0, [0.30, 0.10, 0.20, 0.40]),
+                             (pr3, 10e6, 370.0, [0.3, 0.4, 0.3]), (srk6a, 4053e3, 150.37, z6), (srk6a, 2e6, 200.0, z6),
+                             (srk_h2s, 5877e3, 211.4, [0.5, 0.1, 0.4]))
+        cache = CL.tpd_cache(model, p, T, z)
+        d, phz, _ = CL.tpd_input_composition(model, p, T, z, false, cache)
+        cache[4] .= d
+        _, _, _, (stable, trivial, _) = CL.tpd_ss!(model, p, T, z, copy(z), cache; phase = phz)
+        @test trivial
+        @test stable
+    end
+    p, T = 5877e3, 211.4
+    y = [0.893315, 0.0518732, 0.0548115]
+    cache = CL.tpd_cache(srk_h2s, p, T, y)
+    d, _, _ = CL.tpd_input_composition(srk_h2s, p, T, y, false, cache)
+    # Michelsen 1982a eq. 18: g*(W) = B g(W/B) + (1 - B + B ln B), so g* >= 0 does not give tpd >= 0 when B = ΣW != 1.
+    # With the plane 1e-5 above the feed, SS from this start meets the screen (g* < 1e-3, |r - 1| < 0.2) at tpd = -3.3e-7.
+    cache[4] .= d .+ 1e-5
+    _, tm, _, (stable, trivial, _) = CL.tpd_ss!(srk_h2s, p, T, y, [0.86, 0.04, 0.10], cache; phase = :vapour)
+    @test !trivial
+    @test !stable
+    @test tm < -5e-6                       # the trial goes on to the feed point, tpd = -1e-5 for this plane
+    # a non-finite iterate (here exp overflow after tm < 0 at the start) ends the trial as failed: non-finite tpd
+    cache[4] .= d .+ [1000.0, 0.0, 0.0]
+    _, tm, _, (stable, trivial, converged) = CL.tpd_ss!(srk_h2s, p, T, y, [0.3, 0.3, 0.4], cache; phase = :vapour)
+    @test !isfinite(tm)
+    @test !stable && !trivial && !converged
+    # after an overpressure start, |ΔS| at iteration 2 compares ΣW at 2p with ΣW at p: it is not a convergence test
+    cache[4] .= d
+    _, _, _, (_, _, converged) = CL.tpd_ss!(srk_h2s, p, T, y, [1.0, 0.0, 0.0], cache; phase = :liquid, tol_equil = 10.0, maxiter = 2)
+    @test !converged
+    _, _, _, (_, _, converged) = CL.tpd_ss!(srk_h2s, p, T, y, [1.0, 0.0, 0.0], cache; phase = :vapour, tol_equil = 10.0, maxiter = 2)
+    @test converged                        # without the overpressure the same |ΔS| test counts
+end
+
+@testset "tpd_lnϕ_and_v! overpressure contract (Michelsen 1982a pp. 11-12)" begin
+    p, T = 5877e3, 211.4
+    w = [1.0, 0.0, 0.0]                    # pure CH4 at the srk_h2s y-state: vapour root at p, liquid-like at 2p
+    Hϕ = CL.tpd_cache(srk_h2s, p, T, w)[end]
+    lnϕw, v, op = CL.tpd_lnϕ_and_v!(Hϕ, srk_h2s, p, T, w, nothing, true, :liquid)
+    lnϕ2p, v2p = CL.lnϕ(srk_h2s, 2p, T, w; phase = :liquid)
+    @test op
+    @test v ≈ v2p rtol = 1e-12
+    @test lnϕw ≈ lnϕ2p rtol = 1e-12
+    @test CL.VT_identify_phase(srk_h2s, CL.volume(srk_h2s, 1.2p, T, w; phase = :liquid), T, w) != :liquid   # 2p is the first factor
+    _, _, op = CL.tpd_lnϕ_and_v!(Hϕ, srk_h2s, p, T, w, nothing, true, :vapour)
+    @test !op
+    # T above every Tc, and CH4 stays gas-like up to 5p (at 100 bar, 2p would already be liquid-like by Π)
+    Hϕ = CL.tpd_cache(srk_h2s, 20e5, 400.0, w)[end]
+    lnϕw, v, op = CL.tpd_lnϕ_and_v!(Hϕ, srk_h2s, 20e5, 400.0, w, nothing, true, :liquid)
+    @test !op
+    @test all(isfinite, lnϕw) && isfinite(v)
+end
