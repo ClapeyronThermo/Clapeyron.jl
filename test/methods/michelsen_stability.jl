@@ -413,14 +413,14 @@ end
     @test startswith(failure, "max |Δln f| = ")
     @test startswith(CL.michelsen_convergence(pr3, 40e5, 320.0, z3, x .+ δ, y, β, v, (:liquid, :vapour), 1e-8)[1], "material balance")
     @test CL.michelsen_converged(pr3, 40e5, 320.0, z3, x, y, β, (NaN, NaN), (:liquid, :vapour))     # volumes from the roots
-    # successive substitution stopped by a loose K_tol after two iterations (no second-order stage) at 2.7e-7:
-    # NaN fractions, compositions and volumes; `strict` throws with the measured max |Δln f|
-    m = MichelsenTPFlash(K_tol = 1e-2, ss_iters = 2)
-    rf = tp_flash2(pr3, 40e5, 320.0, z3, m)
+    # a second-order stage that stops short (default K_tol): BFGS after one successive substitution step on the VLLE
+    # state of pr4 ends at max |Δln f| = 3.6e-3. NaN fractions, compositions and volumes; `strict` throws with that value
+    zf = [0.30, 0.10, 0.20, 0.40]
+    rf = tp_flash2(pr4, 20e5, 300.0, zf, MichelsenTPFlash(ss_iters = 1, second_order = false))
     @test length(rf.fractions) == 2 && all(isnan, rf.fractions) && all(isnan, rf.volumes)
     @test all(c -> all(isnan, c), rf.compositions)
     err = try
-        tp_flash2(pr3, 40e5, 320.0, z3, MichelsenTPFlash(K_tol = 1e-2, ss_iters = 2, strict = true)); nothing
+        tp_flash2(pr4, 20e5, 300.0, zf, MichelsenTPFlash(ss_iters = 1, second_order = false, strict = true)); nothing
     catch e
         e
     end
@@ -429,6 +429,18 @@ end
     @test !CL.michelsen_checked(RRTPFlash(), pr3) && CL.michelsen_checked(MichelsenTPFlash(), pr3)
     wrapper = CL.__tpflash_cache_model(UNIFAC(["water", "hexane"]), 1e5, 300.0, [0.5, 0.5], :lle)
     @test !CL.michelsen_checked(MichelsenTPFlash(), wrapper)
+end
+
+# A K_tol set above its default loosens the convergence check to K_tol (at the default it is 1e-8): successive
+# substitution stopped by K_tol = 1e-4 after two steps (no second-order stage) is at max |Δln f| = 2.7e-7, accepted.
+@testset "MichelsenTPFlash: a loosened K_tol loosens the convergence check" begin
+    z3 = [0.60, 0.35, 0.05]
+    r = tp_flash2(pr3, 40e5, 320.0, z3, MichelsenTPFlash(K_tol = 1e-4, ss_iters = 2))
+    @test all(isfinite, r.fractions) && 1e-8 < lnf_spread(pr3, 320.0, r) <= 1e-4
+    @test r.fractions ≈ tp_flash2(pr3, 40e5, 320.0, z3, MichelsenTPFlash()).fractions rtol = 1e-4
+    @test MichelsenTPFlash().K_tol == CL.MICHELSEN_K_TOL
+    @test CL.michelsen_lnf_tol(MichelsenTPFlash()) == 1e-8 && CL.michelsen_lnf_tol(MichelsenTPFlash(K_tol = 1e-12)) == 1e-8
+    @test CL.michelsen_lnf_tol(MichelsenTPFlash(K_tol = 1e-4)) == 1e-4
 end
 
 # The volumes of a two-phase result belong to the returned compositions (the last successive substitution step updates
@@ -477,6 +489,17 @@ end
     @test !CL.michelsen_keep_vle(res(NaN), "no phase split (β = NaN)", res(NaN), "max |Δln f| = 1.0e-3")
     @test CL.michelsen_keep_vle(res(-1.0), nothing, res(-2.0), nothing)                      # both converged: lower g
     @test !CL.michelsen_keep_vle(res(-2.0), nothing, res(-1.0), nothing)
+    # a single-phase :vle result does not replace a failed liquid-liquid split (it ignores the LL instability)
+    res1(g) = CL.FlashResult([[0.5, 0.5], [0.4, 0.6]], [1.0, 0.0], [1e-4, 1e-3], CL.FlashData(1e5, 300.0, g, 2))
+    @test !CL.michelsen_keep_vle(res(NaN), "max |Δln f| = 1.4e-6", res1(-1.0), nothing)
+    @test CL.michelsen_keep_vle(res(-1.0), nothing, res1(-2.0), nothing)                     # both converged: lower g
+    # PR hexane/water (HCW25-T3e) with 3 SS iterations: the liquid-liquid split stops at max |Δln f| = 1.4e-6 (2 Newton
+    # iterations, no polish step accepted) and the :vle retry finds one liquid, with a higher g. The result is the failed
+    # split (NaN; `strict` throws), not that single liquid.
+    hw = PR(["hexane", "water"]); CL.set_k!(hw, zeros(2, 2))
+    r = tp_flash2(hw, 502800.0, 353.15, [0.5, 0.5], MichelsenTPFlash(ss_iters = 3))
+    @test all(isnan, r.fractions)
+    @test_throws ErrorException tp_flash2(hw, 502800.0, 353.15, [0.5, 0.5], MichelsenTPFlash(ss_iters = 3, strict = true))
 end
 
 @testset "MichelsenTPFlash: CEM polish keeps stability, strict and check_stability" begin

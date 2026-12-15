@@ -24,9 +24,9 @@ own flash), after Michelsen (1982a, 1982b) and Michelsen & Mollerup (2007, ch. 9
    beyond that noise.
 5. A split that collapses to one phase in steps 3-4 is restarted once from the stability test if it started from the
    Wilson K-values; if it started from a stationary point of an unstable feed, the flash has failed.
-6. Convergence check of a two-phase result (`Clapeyron.michelsen_converged`): max |ln fᵢ(x) - ln fᵢ(y)| ≤ 1e-8
-   over the components present in both phases, at the volumes of the returned compositions (the returned volumes); the
-   material balance closes; 0 ≤ β ≤ 1; both volumes are finite.
+6. Convergence check of a two-phase result (`Clapeyron.michelsen_converged`): max |ln fᵢ(x) - ln fᵢ(y)| ≤ 1e-8 (or
+   `K_tol`, if it is set above its default) over the components present in both phases, at the volumes of the returned
+   compositions (the returned volumes); the material balance closes; 0 ≤ β ≤ 1; both volumes are finite.
 7. With `check_stability = true`, a stability test of the converged two-phase result.
 
 With an initial point (`K0`, `x0` and `y0`, or `flash_result`), or with `stability = false`, steps 1, 2 and 5 are
@@ -42,13 +42,13 @@ stability-based procedure for activity models is planned as a later extension.
 - `equilibrium`: `:vle` for liquid vapor equilibria, `:lle` for liquid liquid equilibria, `:unknown` if not specified.
   `:vle` and `:lle` restrict the split to that kind. With `:unknown`, the stability test decides (equation-of-state
   models), and a liquid-liquid result is compared with a `:vle` flash: the result with the lower Gibbs energy is kept,
-  and a converged result is preferred over one that failed the convergence check.
+  and a converged two-phase `:vle` result is preferred over a liquid-liquid one that failed the convergence check.
 - `K0`: initial guess for the K-values.
 - `x0`: initial guess for the composition of phase x.
 - `y0`: initial guess for the composition of phase y.
 - `vol0`: initial guesses for phase x and phase y volumes.
-- `K_tol`: tolerance on the change of the K-values that stops the successive substitution. It does not loosen the
-  convergence check (step 6).
+- `K_tol`: tolerance on the change of the K-values that stops the successive substitution (default `sqrt(eps(Float64))`).
+  A `K_tol` above its default also loosens the convergence check (step 6) to max |Δln f| ≤ `K_tol`.
 - `ss_iters`: number of Successive Substitution iterations to perform. By default 15 for equation-of-state models and 21 otherwise.
 - `nacc`: accelerate successive substitution method every nacc steps. Should be an integer bigger than 3. Set to 0 for no acceleration.
 - `second_order`: `true` to minimize the Gibbs energy with the analytical hessian, `false` for BFGS. By default
@@ -170,10 +170,20 @@ other models keep their previous behaviour.
 michelsen_checked(method::MichelsenTPFlash,model) = michelsen_eos(model)
 michelsen_checked(method,model) = false
 
+#default K_tol of MichelsenTPFlash
+const MICHELSEN_K_TOL = sqrt(eps(Float64))
 #tolerance of the convergence check of a two-phase result: max |ln fᵢ(x) - ln fᵢ(y)| (Michelsen & Mollerup 2007, ch. 10)
 const MICHELSEN_LNF_TOL = 1e-8
 #final stability check (check_stability): a trial phase with a reduced tpd below this proves that a third phase exists
 const MICHELSEN_TM_UNSTABLE = -1e-8
+
+#=
+tolerance of the convergence check used by the flash: MICHELSEN_LNF_TOL at the default K_tol (or a tighter one), and
+K_tol when the user sets it above its default. A loosened K_tol stops the successive substitution before the
+second-order stage (which only runs if the K-values changed by more than K_tol), so a fixed 1e-8 would turn every such
+result into a failure. Not max(1e-8, K_tol): the default K_tol (1.49e-8) would loosen the check at default settings.
+=#
+michelsen_lnf_tol(method) = method.K_tol <= MICHELSEN_K_TOL ? MICHELSEN_LNF_TOL : method.K_tol
 
 michelsen_itss(method::MichelsenTPFlash,model) = something(method.ss_iters,michelsen_eos(model) ? 15 : 21)
 michelsen_itss(method,model) = michelsen_itss(method)
@@ -227,7 +237,7 @@ function MichelsenTPFlash(;equilibrium = :unknown,
                         x0 = nothing,
                         y0 = nothing,
                         v0 = nothing,
-                        K_tol = sqrt(eps(Float64)),
+                        K_tol = MICHELSEN_K_TOL,
                         ss_iters = nothing,
                         nacc = 5,
                         second_order = nothing,
@@ -321,11 +331,16 @@ end
 
 #=
 LLE→VLE retry of tp_flash_impl_michelsen: keep the :vle result if it converged and has the lower Gibbs energy, or if
-it converged and the liquid-liquid result did not. `failure` (from tp_flash_michelsen_result) is `nothing` for a
-converged result, and always for the models without the convergence check, which keep the plain comparison of g.
+it is a converged two-phase split and the liquid-liquid result failed. A single-phase :vle result does not replace a
+failed liquid-liquid split: the :vle flash ignores the liquid-liquid instability that started that split, so its one
+phase is not an answer (PR hexane/water, HCW25-T3e, with ss_iters = 3 would return a single liquid). `failure` (from
+tp_flash_michelsen_result) is `nothing` for a converged result, and always for the models without the convergence
+check, which keep the plain comparison of g.
 =#
 function michelsen_keep_vle(result,failure,result_vle,failure_vle)
-    return failure_vle === nothing && (failure !== nothing || result_vle.data.g < result.data.g)
+    failure_vle === nothing || return false
+    two_phase_vle = !any(iszero,result_vle.fractions)
+    return result_vle.data.g < result.data.g || (failure !== nothing && two_phase_vle)
 end
 
 #=
@@ -338,7 +353,7 @@ function tp_flash_michelsen_result(model,p,T,z,method,equilibrium = method.equil
     x,y,β,v,lle = tp_flash_michelsen(model,p,T,z,method,true,equilibrium)
     failure = nothing
     if michelsen_checked(method,model) && !(iszero(β) || isone(β))
-        failure,vx,vy = michelsen_convergence(model,p,T,z,x,y,β,v,(:liquid,lle ? :liquid : :vapour),MICHELSEN_LNF_TOL)
+        failure,vx,vy = michelsen_convergence(model,p,T,z,x,y,β,v,(:liquid,lle ? :liquid : :vapour),michelsen_lnf_tol(method))
         if failure === nothing
             v = (vx,vy)
         else
@@ -706,12 +721,15 @@ function tp_flash_michelsen(model_full::EoSModel, p, T, z_full, method = Michels
             direction), within the bounds 0 < nᵥ < z (BoundedLineSearch shortens the step to 0.99 of the distance to a
             bound) and with Armijo backtracking, so every accepted step lowers G. If the line search fails, the
             optimizer stops at the last accepted point. The gradient is ln fᵢ(y) - ln fᵢ(x) at the volumes of that
-            point: convergence on max|Δln f| <= g_abstol. A stop above g_abstol but below 1e-4 is the noise floor of G:
-            the line search cannot see a decrease of about |g|²/(2λ) below the evaluation noise of G, which is about
-            1e-15 for cubics (|g| ~ 1e-9 to 1e-8 near a critical point) but about 1e-12 for PC-SAFT, where G from the
-            value evaluations of the line search and from the hessian evaluation differ at that level (|g| ~ 5e-6).
-            michelsen_newton_polish! continues on the gradient. lnf_err and polish_steps are diagnostics of this
-            branch only; the convergence check of the result is michelsen_converged (tp_flash_michelsen_result).
+            point: convergence on max|Δln f| <= g_abstol. A stop above g_abstol is the noise floor of G: the line
+            search cannot see a decrease of about |g|²/(2λ) below the evaluation noise of G, which is about 1e-15 for
+            cubics (|g| ~ 1e-9 to 1e-8 near a critical point) but about 1e-12 for PC-SAFT, where G from the value
+            evaluations of the line search and from the hessian evaluation differ at that level (the Newton stage
+            stops at 5.6e-6 on a PC-SAFT vapour-liquid split). michelsen_newton_polish! continues on the
+            gradient below 1e-4: above the PC-SAFT floor with a margin of about 20. What bounds a polish started that
+            far out is its G guard (no step may raise G by more than 1e-12·(1 + |G|), the noise level), not the gate.
+            lnf_err and polish_steps are diagnostics of this branch only; the convergence check of the result is
+            michelsen_converged (tp_flash_michelsen_result).
             =#
             opt_options = OptimizationOptions(g_abstol = 1e-10,f_abstol = 0.0,f_reltol = 0.0,maxiter = 100)
             sol = Solvers.optimize(flash_obj, ny_var0, LineSearch(Newton(linsolve = NLSolvers.positive_linsolve),Solvers.BoundedLineSearch(lb,ub)),opt_options)
