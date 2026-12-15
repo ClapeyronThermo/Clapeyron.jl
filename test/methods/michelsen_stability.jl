@@ -61,3 +61,11 @@ end
     _, tm, _ = CL.tpd_solver(srk6a, p, T, z6, [1.0, 0, 0, 0, 0, 0], di, cache; phasew = :liquid)
     @test tm < -2e-4        # master abandons the pure-CH4 trial at tm ≈ -7e-6 (true stationary point ≈ -2.6e-4)
 end
+
+@testset "tpd finds the shielded CH4-rich liquid (S4, Stateva & Tsvetkov 1994)" begin
+    p, T = 5877e3, 211.4
+    y = [0.893315, 0.0518732, 0.0548115]      # vapour of the converged VL split at these conditions
+    c, t, _, _ = tpd(srk_h2s, p, T, y)
+    @test !isempty(t) && minimum(t) < -5e-4   # independent verifier: tm = -7.93e-4
+    @test c[argmin(t)][1] ≈ 0.7745 atol = 5e-3
+end

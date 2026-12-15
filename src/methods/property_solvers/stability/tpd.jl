@@ -140,23 +140,35 @@ function _tpd_sum!(cache,model,p,T,w,di,v)
     return tpd
 end
 
-function tpd_lnϕ_and_v!(cache,model,p,T,w,vol0,liquid_overpressure = false,phase = :liquid,_vol = nothing)
+#=
+ln φ(w) and the molar volume v of a tpd trial at p; `_vol` skips the volume solve.
+Michelsen 1982a (pp. 11-12): a liquid trial rich in light or supercritical components may have no liquid-like root at p.
+With `first_iter = true` and a liquid `phase`, when the root at p is not liquid-like (VT_identify_phase != :liquid, or
+no root), ln φ and v are evaluated at the first of 1.2p, 2p, 5p that has a liquid-like root, and `overpressure = true` is
+returned. If none has one, the result at p is returned with `overpressure = false`. The caller uses an elevated-pressure
+ln φ for its first SS update only.
+=#
+function tpd_lnϕ_and_v!(cache,model,p,T,w,vol0,first_iter = false,phase = :liquid,_vol = nothing)
     if _vol === nothing
         vol = volume(model,p,T,w;phase,vol0)
     else
         vol = _vol*one(Base.promote_eltype(model,p,T,w))
     end
-
-    fxy,v = lnϕ!(cache,model,p,T,w;vol)
-    overpressure = false
-    if isnan(v) && liquid_overpressure && is_liquid(phase)
-        overpressure = true
-        #michelsen recomendation: when doing tpd, sometimes, the liquid cannot be created at the
-        #specified conditions. try elevating the pressure at the first iter.
-        fxy,v = lnϕ!(cache,model,1.2p,T,w,phase = phase)
+    if first_iter && is_liquid(phase) && !tpd_liquid_like(model,vol,T,w)
+        for k in (1.2,2.0,5.0)
+            pk = k*p
+            volk = volume(model,pk,T,w;phase)
+            if tpd_liquid_like(model,volk,T,w)
+                fxy,v = lnϕ!(cache,model,pk,T,w;vol = volk)
+                return fxy,v,true
+            end
+        end
     end
-    return fxy,v,overpressure
+    fxy,v = lnϕ!(cache,model,p,T,w;vol)
+    return fxy,v,false
 end
+
+tpd_liquid_like(model,v,T,w) = !isnan(v) && VT_identify_phase(model,v,T,w) == :liquid
 
 """
     w,tpd,vw = tpd_solver(model,p,T,z,w0,dz = nothing;
@@ -285,8 +297,10 @@ end
 
 #=
 TPD pure solver: successive substitution ln Wᵢ ← dᵢ - ln φᵢ(W) (Michelsen 1982a eq. 19) in mole numbers W; cache slot 1
-holds w = W/ΣW. Every ln φ evaluation counts as one iteration (`maxiter`). For the plain update (not electrolytes, whose
+holds w = W/ΣW. Every evaluated point counts as one iteration (`maxiter`). For the plain update (not electrolytes, whose
 updates are constrained), following Michelsen 1982a and Michelsen & Mollerup ch. 10:
+- Liquid trials without a liquid-like root at p (1982a pp. 11-12): the first SS update uses ln φ at an elevated pressure
+  (see `tpd_lnϕ_and_v!`). tm and every decision at that start point use ln φ at p, evaluated as well (same iteration).
 - DEM acceleration (`dem!`) on ln W of the last three plain SS iterates, after every 5 plain SS updates. The accelerated
   point costs one ln φ evaluation and replaces the plain iterate only if its tm is lower (and finite).
 - Screening for the trivial solution W = z, at every evaluated point from the result of the 3rd SS update on (iteration 4;
@@ -309,7 +323,6 @@ function _tpd_ss!(model,p,T,z,w0,phase,cache,tol_equil,tol_trivial,maxiter)
     negative_tm = false
     iter = 0
     done = false
-    liquid_overpressure = false
     w,_,fz,di,_,Hϕ = cache
     fz .= exp.(di) .* p
     w .= w0
@@ -325,7 +338,16 @@ function _tpd_ss!(model,p,T,z,w0,phase,cache,tol_equil,tol_trivial,maxiter)
     nss = 0 #plain SS updates since the start or the last acceleration
     while !done
         iter += 1
-        lnϕw,v,liquid_overpressure = tpd_lnϕ_and_v!(Hϕ,model,p,T,w,v,liquid_overpressure,phase)
+        first_iter = iter == 1 && plain_ss
+        v0 = v
+        lnϕw,v,overpressure = tpd_lnϕ_and_v!(Hϕ,model,p,T,w,v0,first_iter,phase)
+        overpressure &= first_iter #PTFlashWrapper's activity path returns true for every liquid evaluation
+        if overpressure
+            #the elevated-pressure ln φ drives the first SS update only, and its volume seeds the next volume solve;
+            #tm and every decision at this point use ln φ at p
+            lnϕ_op = copy(lnϕw)
+            lnϕw,_,_ = tpd_lnϕ_and_v!(Hϕ,model,p,T,w,v0,false,phase)
+        end
         if plain_ss
             ΣW = iter == 1 ? one(TT) : S #the start is taken as W = w0/Σw0
             tm,r = tpd_ss_screen(w,ΣW,lnϕw,di,z)
@@ -343,7 +365,7 @@ function _tpd_ss!(model,p,T,z,w0,phase,cache,tol_equil,tol_trivial,maxiter)
                 if isfinite(S_dem) && S_dem > 0
                     w ./= S_dem
                     iter += 1
-                    lnϕw,v,liquid_overpressure = tpd_lnϕ_and_v!(Hϕ,model,p,T,w,v,liquid_overpressure,phase)
+                    lnϕw,v,_ = tpd_lnϕ_and_v!(Hϕ,model,p,T,w,v,false,phase)
                     tm,r = tpd_ss_screen(w,S_dem,lnϕw,di,z)
                     accept = isfinite(tm) && tm < tm_ss
                 end
@@ -375,7 +397,7 @@ function _tpd_ss!(model,p,T,z,w0,phase,cache,tol_equil,tol_trivial,maxiter)
             S += wi
         end
         =#
-        S,tpd,K_norm = __tpd_ss_update!(w,model,di,z,lnϕw,phase)
+        S,tpd,K_norm = __tpd_ss_update!(w,model,di,z,overpressure ? lnϕ_op : lnϕw,phase)
         if plain_ss
             nss += 1
             nss == 3 && tpd_ss_lnW!(lnW3,w,S)
