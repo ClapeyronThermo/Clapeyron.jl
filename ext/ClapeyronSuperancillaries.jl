@@ -16,7 +16,7 @@ function can_superanc(model::SuperancPCSAFT)
 end
 
 pcsaft_translation(model) = zero(eltype(model))
-pcsaft_translation(model::iPCSAFT) = model.params.v_shift.values[1]
+pcsaft_translation(model::C.iPCSAFT) = model.params.v_shift.values[1]
 
 function Δσ(model,T)
     if model isa C.pharmaPCSAFT
