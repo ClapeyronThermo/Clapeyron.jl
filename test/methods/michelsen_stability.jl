@@ -751,3 +751,18 @@ end
         @test isequal(r.fractions, r_rr.fractions) && isequal(r.compositions, r_rr.compositions)
     end
 end
+
+# equilibrium = :lle on a feed without a liquid-like root: the liquid-liquid stability test has no trial phase for such
+# a feed, which does not prove it stable. The Rachford-Rice-based liquid-liquid initialisation is used instead (as with
+# stability = false); for pr4 at 350 K, 50 bar it finds no split: a failed result (NaN; `strict` throws), not the
+# vapour as a stable single phase.
+@testset "MichelsenTPFlash: equilibrium = :lle on a feed without a liquid root" begin
+    p, T = 50e5, 350.0
+    for z in ([0.3, 0.1, 0.2, 0.4], [0.3, 0.0, 0.2, 0.5])
+        r = tp_flash2(pr4, p, T, z, MichelsenTPFlash(equilibrium = :lle))
+        r_rr = tp_flash2(pr4, p, T, z, MichelsenTPFlash(equilibrium = :lle, stability = false))
+        @test !any(iszero, r.fractions)
+        @test isequal(r.fractions, r_rr.fractions)
+        @test_throws ErrorException tp_flash2(pr4, p, T, z, MichelsenTPFlash(equilibrium = :lle, strict = true))
+    end
+end

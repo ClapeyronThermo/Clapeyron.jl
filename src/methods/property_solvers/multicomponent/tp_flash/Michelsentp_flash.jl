@@ -13,8 +13,9 @@ own flash), after Michelsen [1, 2] and Michelsen & Mollerup [3, ch. 9-10]:
 1. Wilson K-values ([3, ch. 10]) and three successive substitution (SS) steps with the Rachford-Rice equation [4]. If the split lowers
    the Gibbs energy of the feed, the feed is unstable and the split continues from these K-values (skipped for `equilibrium = :lle`).
 2. Otherwise, a stability test of the feed (see [`Clapeyron.tpd`](@ref)). Stable feed: the result is single phase,
-   except with `noncondensables` or `nonvolatiles`, which the stability test does not take into account: then the
-   constrained split from the Rachford-Rice-based initialisation described below, as with `stability = false`.
+   except with `noncondensables` or `nonvolatiles`, which the stability test does not take into account, and with
+   `equilibrium = :lle` for a feed without a liquid-like root, for which the liquid-liquid stability test has no trial
+   phase: these continue with the Rachford-Rice-based initialisation described below, as with `stability = false`.
    Unstable feed: the split starts from the stationary point with the lowest tm, as a vapour-liquid or a liquid-liquid
    split depending on the phase of that point.
 3. SS, accelerated every `nacc` iterations with the dominant eigenvalue method [5] (an acceleration is kept only if it
@@ -576,7 +577,8 @@ from_test (internal): `nothing`, or a Ref{Bool} set to true if the split started
 stability test of the feed (michelsen_stationary_split!, also after the restart of a collapsed Wilson split).
 rr_init (internal): true runs the Rachford-Rice-based initialisation instead of the stability-based flow, as
 `stability = false`. Used when the stability-based flow would return the feed as one phase although noncondensables or
-nonvolatiles constrain the split (the stability test does not take them into account).
+nonvolatiles constrain the split (the stability test does not take them into account), or with :lle for a feed
+without a liquid-like root (tpd2 with lle = true has no trial phase for it).
 =#
 function tp_flash_michelsen(model_full::EoSModel, p, T, z_full, method = MichelsenTPFlash(), reduced = false, equilibrium = method.equilibrium;
                             wilson = true, start = nothing, from_test = nothing, rr_init = false)
@@ -668,10 +670,11 @@ function tp_flash_michelsen(model_full::EoSModel, p, T, z_full, method = Michels
         verbose && @info "x0,y0 provided, calculating K0 via Clapeyron.update_K!"
     elseif stability_flow
         single_phase,phases,w,v_init = michelsen_initial_split!(K,lnK,model,p,T,z,phases,equilibrium,dlnϕ_cache,method;wilson,stationary_start)
-        if single_phase && (any(non_inx) || any(non_iny))
+        if single_phase && (any(non_inx) || any(non_iny) || (is_lle(equilibrium) && is_vapour(phases[1])))
             #the stability test is unconstrained: with noncondensables/nonvolatiles a stable feed is not the answer.
-            #The constrained split from the Rachford-Rice-based initialisation, as with stability = false.
-            verbose && @info "feed stable, but noncondensables/nonvolatiles constrain the split: Rachford-Rice-based initialisation."
+            #With :lle, tpd2 has no liquid trial phase for a feed without a liquid-like root, which does not prove the
+            #feed stable. Both continue with the Rachford-Rice-based initialisation, as with stability = false.
+            verbose && @info "feed stable by the stability test, but noncondensables/nonvolatiles constrain the split or :lle has no liquid feed root: Rachford-Rice-based initialisation."
             x,y,β,vols,lle = tp_flash_michelsen(model,p,T,z,method,true,equilibrium;rr_init = true)
             return michelsen_output(x,y,β,vols,lle,z_nonzero,expand)
         elseif single_phase
