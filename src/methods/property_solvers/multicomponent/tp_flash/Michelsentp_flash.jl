@@ -38,7 +38,11 @@ own flash), after Michelsen [1, 2] and Michelsen & Mollerup [3, ch. 9-10]:
    tried once, and the first split that converges (two phases, step 6) is kept. If none does, the flash has failed.
 6. Convergence check of a two-phase result (`Clapeyron.michelsen_converged`): max |ln fᵢ(x) - ln fᵢ(y)| ≤ 1e-8 (or
    `K_tol`, if it is set above its default) over the components present in both phases, at the volumes of the returned
-   compositions (the returned volumes); the material balance closes; 0 ≤ β ≤ 1; both volumes are finite.
+   compositions (the returned volumes); the material balance closes; 0 ≤ β ≤ 1; both volumes are finite. Where the
+   flash would otherwise fail (also after the comparison with `:vle` described under `equilibrium`), a two-phase result
+   of step 4 that fails the check only on max |Δln f| gets one extra round: SS from its K-values (at least 15
+   iterations, also with a smaller `ss_iters`), then step 4 again; the new result is kept if it is a two-phase split
+   that passes the check.
 7. Verification of a converged two-phase split that started from a stationary point of the stability test (step 2,
    also after the restart of step 5), after [3, ch. 10]: a stability test of the split (phase
    x, with dᵢ = ln fᵢ(x); phase y is a trivial solution of the test). A trial phase w with tm < -1e-8 shows that the
@@ -232,7 +236,8 @@ result into a failure. Not max(1e-8, K_tol): the default K_tol (1.49e-8) would l
 =#
 michelsen_lnf_tol(method) = method.K_tol <= MICHELSEN_K_TOL ? MICHELSEN_LNF_TOL : method.K_tol
 
-michelsen_itss(method::MichelsenTPFlash,model) = something(method.ss_iters,michelsen_eos(model) ? 15 : 21)
+michelsen_itss(method::MichelsenTPFlash,model) = something(method.ss_iters,michelsen_default_itss(model))
+michelsen_default_itss(model) = michelsen_eos(model) ? 15 : 21
 michelsen_itss(method,model) = michelsen_itss(method)
 michelsen_second_order(method::MichelsenTPFlash,model) = something(method.second_order,michelsen_eos(model))
 michelsen_second_order(method,model) = false
@@ -358,16 +363,31 @@ tp_flash_impl(model::EoSModel,p,T,z,method::MichelsenTPFlash) = tp_flash_impl_mi
 
 function tp_flash_impl_michelsen(model,p,T,z,method)
     model_cached = __tpflash_cache_model(model,p,T,z,method.equilibrium)
-    result,failure,from_test = tp_flash_michelsen_result(model_cached,p,T,z,method)
+    extra = Ref{Any}(nothing)
+    result,failure,from_test = tp_flash_michelsen_result(model_cached,p,T,z,method;extra_round = extra)
+    vle = nothing
     # LLE initial point was chosen automatically -> check for more stable vapour phase
     if is_unknown(method.equilibrium) && result.data.vapour_idx == -1
-        result_vle,failure_vle,from_test_vle = tp_flash_michelsen_result(model_cached,p,T,z,method,:vle)
+        extra_vle = Ref{Any}(nothing)
+        result_vle,failure_vle,from_test_vle = tp_flash_michelsen_result(model_cached,p,T,z,method,:vle;extra_round = extra_vle)
         from_test |= from_test_vle
+        vle = (result_vle,failure_vle,extra_vle)
         if michelsen_keep_vle(result,failure,result_vle,failure_vle)
             result,failure = result_vle,failure_vle
         end
     end
     if michelsen_checked(method,model_cached)
+        if failure !== nothing
+            #the flash would fail (the kept result is the first one: a failed :vle result is never kept). One extra
+            #round for each result that stopped above the tolerance after the second-order stage, then the choice again
+            result,failure = michelsen_extra_round(model_cached,p,T,z,method,method.equilibrium,result,failure,extra)
+            if vle !== nothing
+                result_vle,failure_vle = michelsen_extra_round(model_cached,p,T,z,method,:vle,vle...)
+                if michelsen_keep_vle(result,failure,result_vle,failure_vle)
+                    result,failure = result_vle,failure_vle
+                end
+            end
+        end
         if failure !== nothing
             method.strict && error("MichelsenTPFlash did not converge: $failure")
         elseif from_test || method.check_stability
@@ -392,6 +412,23 @@ function michelsen_keep_vle(result,failure,result_vle,failure_vle)
 end
 
 #=
+One extra round (procedure step 6), only where the flash would otherwise fail (tp_flash_impl_michelsen): `extra[]`
+holds (K, phases) of a two-phase split from the second-order stage that failed the convergence check only on
+max |Δln f| (set by tp_flash_michelsen_result), or `nothing`. A new split from these K-values (successive substitution
+with at least the default number of iterations, also with a smaller ss_iters, then the second-order stage) replaces
+the failed result if it is a two-phase split that passes the check (a collapse to one phase is not the convergence
+of that split); otherwise the failed result is kept as it is. Returns (result, failure).
+=#
+function michelsen_extra_round(model,p,T,z,method,equilibrium,result,failure,extra)
+    (failure === nothing || extra[] === nothing) && return result,failure
+    method.verbose && @info "MichelsenTPFlash: $failure after the second-order stage, one extra round from that split."
+    min_ss_iters = michelsen_default_itss(model)
+    new_result,new_failure,_ = tp_flash_michelsen_result(model,p,T,z,method,equilibrium;start = extra[],min_ss_iters)
+    new_failure === nothing && !any(iszero,new_result.fractions) && return new_result,new_failure
+    return result,failure
+end
+
+#=
 Returns the FlashResult, `failure` and `from_test`. `failure`: `nothing`, or the criterion of the convergence check
 that failed (with michelsen_checked). A checked two-phase result returns the volumes of its compositions
 (michelsen_convergence); a failed one is NaN-filled (fractions, compositions, volumes and g). A single-phase result
@@ -399,12 +436,15 @@ that failed (with michelsen_checked). A checked two-phase result returns the vol
 finite (e.g. no root of that phase at the feed composition). Its incipient phase is not checked: a valid single-phase
 result can carry a NaN volume there (no root of that phase at the incipient composition). `from_test`: the split
 started from a stationary point of the stability test of the feed (michelsen_stationary_split!, stability-based flow).
-`start`: see tp_flash_michelsen.
+`start`, `min_ss_iters`: see tp_flash_michelsen. `extra_round`: `nothing`, or a Ref that receives the start
+(K, phases) of the extra round (michelsen_extra_round) when a two-phase split from the second-order stage fails the
+check only on max |Δln f|.
 =#
-function tp_flash_michelsen_result(model,p,T,z,method,equilibrium = method.equilibrium;start = nothing)
+function tp_flash_michelsen_result(model,p,T,z,method,equilibrium = method.equilibrium;start = nothing,extra_round = nothing,min_ss_iters = 0)
     from_test = Ref(false)
+    from_stage2 = Ref(false)
     if michelsen_checked(method,model)
-        x,y,β,v,lle = tp_flash_michelsen(model,p,T,z,method,true,equilibrium;start,from_test)
+        x,y,β,v,lle = tp_flash_michelsen(model,p,T,z,method,true,equilibrium;start,from_test,from_stage2,min_ss_iters)
     else
         #other models, including the electrolyte method of tp_flash_michelsen, which takes no keywords: a call with
         #keywords would dispatch to the equation-of-state method
@@ -414,6 +454,13 @@ function tp_flash_michelsen_result(model,p,T,z,method,equilibrium = method.equil
     if michelsen_checked(method,model) && !(iszero(β) || isone(β))
         failure,vx,vy = michelsen_convergence(model,p,T,z,x,y,β,v,(:liquid,lle ? :liquid : :vapour),michelsen_lnf_tol(method))
         failure === nothing && (v = (vx,vy))
+        #michelsen_convergence returns finite volumes with a failure only for max |Δln f| (after 0 ≤ β ≤ 1, the
+        #material balance and the volumes passed). The extra round starts from the K-values of the split, in the
+        #components with zᵢ > 0 (those of tp_flash_michelsen)
+        if extra_round !== nothing && from_stage2[] && failure !== nothing && isfinite(vx) && isfinite(vy)
+            idx = any(iszero,z) ? index_reduction(model,z)[2] : trues(length(z))
+            extra_round[] = (K = y[idx] ./ x[idx],phases = (:liquid,lle ? :liquid : :vapour))
+        end
     elseif michelsen_checked(method,model)
         #single phase: the active phase is x for β = 0 and y for β = 1
         w_active,v_active = iszero(β) ? (x,v[1]) : (y,v[2])
@@ -595,16 +642,19 @@ rr_init (internal): true runs the Rachford-Rice-based initialisation instead of 
 `stability = false`. Used when the stability-based flow would return the feed as one phase although noncondensables or
 nonvolatiles constrain the split (the stability test does not take them into account), or with :lle for a feed
 without a liquid-like root (tpd2 with lle = true has no trial phase for it).
+from_stage2 (internal): `nothing`, or a Ref{Bool} set to whether the returned split comes from the second-order stage
+(also through the restarts and retries of this call).
+min_ss_iters (internal): lower bound of the number of SS iterations (the extra round, michelsen_extra_round).
 =#
 function tp_flash_michelsen(model_full::EoSModel, p, T, z_full, method = MichelsenTPFlash(), reduced = false, equilibrium = method.equilibrium;
-                            wilson = true, start = nothing, from_test = nothing, rr_init = false)
+                            wilson = true, start = nothing, from_test = nothing, rr_init = false, from_stage2 = nothing, min_ss_iters = 0)
 
     K0 = method.K0
     x0 = method.x0
     y0 = method.y0
     vol0 = start === nothing ? method.v0 : nothing #the volume guesses of an initial point belong to its phases
     K_tol = method.K_tol
-    itss = michelsen_itss(method,model_full)
+    itss = max(michelsen_itss(method,model_full),min_ss_iters)
     nacc = method.nacc
     second_order = michelsen_second_order(method,model_full)
     use_opt_solver = michelsen_use_opt_solver(method)
@@ -694,7 +744,7 @@ function tp_flash_michelsen(model_full::EoSModel, p, T, z_full, method = Michels
             #With :lle, tpd2 has no liquid trial phase for a feed without a liquid-like root, which does not prove the
             #feed stable. Both continue with the Rachford-Rice-based initialisation, as with stability = false.
             verbose && @info "feed stable by the stability test, but noncondensables/nonvolatiles constrain the split or :lle has no liquid feed root: Rachford-Rice-based initialisation."
-            x,y,β,vols,lle = tp_flash_michelsen(model,p,T,z,method,true,equilibrium;rr_init = true)
+            x,y,β,vols,lle = tp_flash_michelsen(model,p,T,z,method,true,equilibrium;rr_init = true,from_stage2)
             return michelsen_output(x,y,β,vols,lle,z_nonzero,expand)
         elseif single_phase
             #stable feed: it is the active phase, in x (β = 0) on a liquid root and in y (β = 1) on a
@@ -870,6 +920,7 @@ function tp_flash_michelsen(model_full::EoSModel, p, T, z_full, method = Michels
     #split has collapsed to one phase (see below). An SS converged on the boundary keeps its single-phase result.
     stage2 = error_lnK > K_tol && it == itss && status == RREq && use_opt_solver
     ss_collapsed = stability_flow && stage2 && (iszero(β) || isone(β))
+    from_stage2 === nothing || (from_stage2[] = stage2 && !ss_collapsed)
     verbose && ss_collapsed && @info "successive substitution ended on the phase boundary (β = $β): the split collapsed to one phase."
 
     # Stage 2: Minimization of Gibbs energy
@@ -952,7 +1003,7 @@ function tp_flash_michelsen(model_full::EoSModel, p, T, z_full, method = Michels
         if wilson_split
             #the Wilson split had ΔG < 0: test the feed, restart once from its stationary point (or return its single phase)
             verbose && @info "split from the Wilson K-values collapsed to one phase, restarting from the stability test."
-            x,y,β,vols,lle = tp_flash_michelsen(model,p,T,z,method,true,equilibrium;wilson = false,from_test)
+            x,y,β,vols,lle = tp_flash_michelsen(model,p,T,z,method,true,equilibrium;wilson = false,from_test,from_stage2)
             return michelsen_output(x,y,β,vols,lle,z_nonzero,expand)
         else
             st = stationary_start[]
@@ -963,7 +1014,7 @@ function tp_flash_michelsen(model_full::EoSModel, p, T, z_full, method = Michels
                 #noncondensables/nonvolatiles, as for a stable feed: the constrained Rachford-Rice-based initialisation.
                 verbose && @info "split from a stationary point with tm = $(st.tm) ≥ $MICHELSEN_TM_UNSTABLE collapsed to one phase: the feed is one phase."
                 if any(non_inx) || any(non_iny)
-                    x,y,β,vols,lle = tp_flash_michelsen(model,p,T,z,method,true,equilibrium;rr_init = true)
+                    x,y,β,vols,lle = tp_flash_michelsen(model,p,T,z,method,true,equilibrium;rr_init = true,from_stage2)
                     return michelsen_output(x,y,β,vols,lle,z_nonzero,expand)
                 end
                 β,vols = michelsen_feed_phase!(x,y,z,w,st.phase,(volume(model,p,T,z,phase = st.phase),v_init))
@@ -973,7 +1024,7 @@ function tp_flash_michelsen(model_full::EoSModel, p, T, z_full, method = Michels
             #New splits from the next stationary points of the same stability test, then from the Rachford-Rice-based
             #initialisation (michelsen_collapse_retry). A split from `start` (st === nothing) is not retried.
             if st !== nothing
-                retry = michelsen_collapse_retry(model,p,T,z,method,equilibrium,st,wilson)
+                retry = michelsen_collapse_retry(model,p,T,z,method,equilibrium,st,wilson,from_stage2)
                 retry === nothing || return michelsen_output(retry...,z_nonzero,expand)
             end
             verbose && @info "split from the stationary point of the stability test collapsed to one phase: no converged result."
@@ -1102,9 +1153,9 @@ michelsen_stationary_split!, a liquid-liquid one skipped with :vle), as `start` 
 K-values), except when this stability test is the restart after a collapsed split from the Wilson K-values
 (wilson = false). Returns the output of tp_flash_michelsen for the first new split that converges (two phases and the
 convergence check, michelsen_convergence), or `nothing`. That split came from the stability test, so it is verified
-afterwards (michelsen_verify, step 7).
+afterwards (michelsen_verify, step 7). `from_stage2`: passed to the new splits (see tp_flash_michelsen).
 =#
-function michelsen_collapse_retry(model,p,T,z,method,equilibrium,st,wilson)
+function michelsen_collapse_retry(model,p,T,z,method,equilibrium,st,wilson,from_stage2)
     test,verbose = st.test,method.verbose
     lnf_tol = michelsen_lnf_tol(method)
     K = similar(z,Base.promote_eltype(model,p,T,z))
@@ -1114,12 +1165,12 @@ function michelsen_collapse_retry(model,p,T,z,method,equilibrium,st,wilson)
         phases = michelsen_stationary_K!(K,z,w,st.phase,michelsen_root_phase(model,T,w,vw,test.phases[j]),equilibrium)
         phases === nothing && continue
         verbose && @info "retry from the stationary point with tm = $(test.tpd[j]) at w = $w, phases $phases"
-        split = tp_flash_michelsen(model,p,T,z,method,true,equilibrium;start = (K = K,phases = phases,stationary = true))
+        split = tp_flash_michelsen(model,p,T,z,method,true,equilibrium;start = (K = K,phases = phases,stationary = true),from_stage2)
         michelsen_split_converged(model,p,T,z,split,lnf_tol) && return split
     end
     wilson || return nothing
     verbose && @info "retry from the Rachford-Rice-based initialisation (Wilson K-values)"
-    split = tp_flash_michelsen(model,p,T,z,method,true,equilibrium;rr_init = true)
+    split = tp_flash_michelsen(model,p,T,z,method,true,equilibrium;rr_init = true,from_stage2)
     michelsen_split_converged(model,p,T,z,split,lnf_tol) && return split
     return nothing
 end

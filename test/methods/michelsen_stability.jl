@@ -412,14 +412,15 @@ end
     @test startswith(failure, "max |Δln f| = ")
     @test startswith(CL.michelsen_convergence(pr3, 40e5, 320.0, z3, x .+ δ, y, β, v, (:liquid, :vapour), 1e-8)[1], "material balance")
     @test CL.michelsen_converged(pr3, 40e5, 320.0, z3, x, y, β, (NaN, NaN), (:liquid, :vapour))     # volumes from the roots
-    # a second-order stage that stops short (default K_tol): BFGS after one successive substitution step on the VLLE
-    # state of pr4 ends at max |Δln f| = 3.6e-3. NaN fractions, compositions and volumes; `strict` throws with that value
-    zf = [0.30, 0.10, 0.20, 0.40]
-    rf = tp_flash2(pr4, 20e5, 300.0, zf, MichelsenTPFlash(ss_iters = 1, second_order = false))
+    # a second-order stage that stops short (default K_tol), also after the extra round: BFGS after one successive
+    # substitution step on pr4 at 350 K, 50 bar with :vle and stability = false ends at max |Δln f| = 5.9e-8 (BFGS stops
+    # on its own gradient test, in scaled variables). NaN fractions, compositions and volumes; `strict` throws with that value
+    zf, kwf = [0.30, 0.10, 0.20, 0.40], (; equilibrium = :vle, stability = false, ss_iters = 1, second_order = false)
+    rf = tp_flash2(pr4, 50e5, 350.0, zf, MichelsenTPFlash(; kwf...))
     @test length(rf.fractions) == 2 && all(isnan, rf.fractions) && all(isnan, rf.volumes)
     @test all(c -> all(isnan, c), rf.compositions)
     err = try
-        tp_flash2(pr4, 20e5, 300.0, zf, MichelsenTPFlash(ss_iters = 1, second_order = false, strict = true)); nothing
+        tp_flash2(pr4, 50e5, 350.0, zf, MichelsenTPFlash(; kwf..., strict = true)); nothing
     catch e
         e
     end
@@ -493,12 +494,14 @@ end
     @test !CL.michelsen_keep_vle(res(NaN), "max |Δln f| = 1.4e-6", res1(-1.0), nothing)
     @test CL.michelsen_keep_vle(res(-1.0), nothing, res1(-2.0), nothing)                     # both converged: lower g
     # PR hexane/water at 353.15 K, 5.03 bar with 3 SS iterations: the liquid-liquid split stops at max |Δln f| = 1.4e-6 (2 Newton
-    # iterations, no polish step accepted) and the :vle retry finds one liquid, with a higher g. The result is the failed
-    # split (NaN; `strict` throws), not that single liquid.
+    # iterations, no polish step accepted) and the :vle retry finds one liquid, with a higher g. The result is not that
+    # single liquid: the extra round of the convergence check (successive substitution from the stopped split, then the
+    # second-order stage again) converges the liquid-liquid split of the default settings (before: the failed split, NaN).
     hw = PR(["hexane", "water"]); CL.set_k!(hw, zeros(2, 2))
     r = tp_flash2(hw, 502800.0, 353.15, [0.5, 0.5], MichelsenTPFlash(ss_iters = 3))
-    @test all(isnan, r.fractions)
-    @test_throws ErrorException tp_flash2(hw, 502800.0, 353.15, [0.5, 0.5], MichelsenTPFlash(ss_iters = 3, strict = true))
+    r_def = tp_flash2(hw, 502800.0, 353.15, [0.5, 0.5], MichelsenTPFlash())
+    @test CL.numphases(r, true) == 2 && r.data.vapour_idx == -1 && lnf_spread(hw, 353.15, r) < 1e-8
+    @test r.fractions ≈ r_def.fractions atol = 1e-7
 end
 
 @testset "MichelsenTPFlash: CEM polish keeps stability, strict and check_stability" begin
@@ -676,16 +679,20 @@ end
     end
     # pr4 without CO2 at 350 K, 50 bar (a split from the Wilson K-values): BFGS from x = y = z ended on the feed as a
     # single vapour (tm = -37 against a water-rich liquid), returned as a converged result. From the Rachford-Rice split
-    # it stops above the convergence check (max |Δln f| = 1.2e-2): a NaN-filled failure, as with ss_iters = 1
-    r4 = tp_flash2(pr4, 50e5, 350.0, [0.3, 0.0, 0.2, 0.5], MichelsenTPFlash(ss_iters = 0, second_order = false))
-    @test all(isnan, r4.fractions) && all(isnan, r4.volumes)
-    @test all(c -> isequal(c, [NaN, 0.0, NaN, NaN]), r4.compositions)      # the absent CO2 keeps its zero
+    # it stops above the convergence check (max |Δln f| = 1.2e-2); the extra round after it (successive substitution from
+    # that split, then BFGS again) converges to the vapour-liquid split of the default settings (a three-phase state)
+    z4 = [0.3, 0.0, 0.2, 0.5]
+    r4 = tp_flash2(pr4, 50e5, 350.0, z4, MichelsenTPFlash(ss_iters = 0, second_order = false))
+    r4_def = tp_flash2(pr4, 50e5, 350.0, z4, MichelsenTPFlash())
+    @test CL.numphases(r4, true) == 2 && lnf_spread(pr4, 350.0, r4) < 1e-8
+    @test all(c -> iszero(c[2]), r4.compositions)      # the absent CO2 keeps its zero
+    @test r4.fractions ≈ r4_def.fractions atol = 1e-7
     err = try
-        tp_flash2(pr4, 50e5, 350.0, [0.3, 0.0, 0.2, 0.5], MichelsenTPFlash(ss_iters = 0, second_order = false, strict = true)); nothing
+        tp_flash2(pr4, 50e5, 350.0, z4, MichelsenTPFlash(ss_iters = 0, second_order = false, strict = true)); nothing
     catch e
         e
     end
-    @test err isa ErrorException && startswith(err.msg, "MichelsenTPFlash did not converge: max |Δln f| = ")
+    @test err === nothing
     # SRK 7-component natural gas at 203 K, 57 atm (Michelsen 1982b, Table 1, point F): the split starts from a
     # stationary point of the stability test, whose initial point includes the first composition step, so ss_iters = 0
     # gives the verified split of ss_iters = 1 (before: NaN, the Rachford-Rice root of the stationary-point K-values is
@@ -762,6 +769,29 @@ end
         @test maximum(maximum(abs.(r.compositions[k] .- r_rr.compositions[k])) for k in 1:2) < 1e-7
         err = try
             tp_flash2(wh, p, T, z, MichelsenTPFlash(strict = true)); nothing
+        catch e
+            e
+        end
+        @test err === nothing
+    end
+end
+
+# A two-phase split from the second-order stage that fails the convergence check only on max |Δln f|, where the flash
+# would otherwise fail, gets one extra round: successive substitution from its K-values (at least the default 15
+# iterations), then the second-order stage again (before: a failure, NaN). PC-SAFT water/hexane at 300 K, 1 bar with
+# ss_iters = 1 (Newton stopped at max |Δln f| = 3.1e-6), and pr4 at 350 K, 50 bar, :vle with ss_iters = 1 and BFGS
+# (stopped at 1.4e-6): the splits of the default settings.
+@testset "MichelsenTPFlash: one extra round when the second-order stage ends above the tolerance" begin
+    wh = PCSAFT(["water", "hexane"])
+    for (model, p, T, z, kw) in ((wh, 1e5, 300.0, [0.5, 0.5], (; ss_iters = 1)),
+                                 (pr4, 50e5, 350.0, [0.3, 0.1, 0.2, 0.4], (; equilibrium = :vle, ss_iters = 1, second_order = false)))
+        r = tp_flash2(model, p, T, z, MichelsenTPFlash(; kw...))
+        r_def = tp_flash2(model, p, T, z, MichelsenTPFlash(; equilibrium = get(kw, :equilibrium, :unknown)))
+        @test CL.numphases(r, true) == 2 && lnf_spread(model, T, r) < 1e-8
+        @test r.fractions ≈ r_def.fractions atol = 1e-7
+        @test maximum(maximum(abs.(r.compositions[k] .- r_def.compositions[k])) for k in 1:2) < 1e-7
+        err = try
+            tp_flash2(model, p, T, z, MichelsenTPFlash(; kw..., strict = true)); nothing
         catch e
             e
         end
