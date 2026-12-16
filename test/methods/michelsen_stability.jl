@@ -661,3 +661,21 @@ end
         @test g_rt(wbt, p, T, rl) ≈ 10.772368 atol = 1e-6
     end
 end
+
+# With ss_iters = 0 no successive substitution step builds the phase compositions from the K-values: the second-order
+# stage starts from the Rachford-Rice split of the initial K-values (before, from x = y = z: the trivial solution).
+@testset "MichelsenTPFlash: ss_iters = 0 starts from the Rachford-Rice split of the initial K-values" begin
+    c1c3 = PR(["methane", "propane"])
+    p, T, z = 50e5, 250.0, [0.5, 0.5]
+    r = tp_flash2(c1c3, p, T, z, MichelsenTPFlash())
+    for kw in ((; ss_iters = 0), (; ss_iters = 0, second_order = false), (; ss_iters = 0, stability = false),
+               (; ss_iters = 0, K0 = CL.wilson_k_values(c1c3, p, T)))
+        r0 = tp_flash2(c1c3, p, T, z, MichelsenTPFlash(; kw...))
+        @test r0.fractions ≈ r.fractions atol = 1e-8
+        @test lnf_spread(c1c3, T, r0) < 1e-8
+    end
+    # pr4 without CO2 at 350 K, 50 bar: BFGS from x = y = z ended on the feed as a single vapour (tm = -37 against a
+    # water-rich liquid), returned as a converged result
+    r4 = tp_flash2(pr4, 50e5, 350.0, [0.3, 0.0, 0.2, 0.5], MichelsenTPFlash(ss_iters = 0, second_order = false))
+    @test !any(iszero, r4.fractions)
+end

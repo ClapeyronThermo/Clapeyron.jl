@@ -66,6 +66,8 @@ stability-based procedure for activity models is planned as a later extension.
 - `K_tol`: tolerance on the change of the K-values that stops the successive substitution (default `sqrt(eps(Float64))`).
   A `K_tol` above its default also loosens the convergence check (step 6) to max |Δln f| ≤ `K_tol`.
 - `ss_iters`: number of Successive Substitution iterations to perform. By default 15 for equation-of-state models and 21 otherwise.
+  With `ss_iters = 0`, the second-order stage of equation-of-state models starts from the Rachford-Rice split of the
+  initial K-values.
 - `nacc`: accelerate successive substitution method every nacc steps. Should be an integer bigger than 3. Set to 0 for no acceleration.
 - `second_order`: `true` to minimize the Gibbs energy with the analytical hessian, `false` for BFGS. By default
   (`nothing`, resolved for the model) `true` for equation-of-state models (Newton's method of step 4) and `false`
@@ -823,6 +825,11 @@ function tp_flash_michelsen(model_full::EoSModel, p, T, z_full, method = Michels
     # Stage 2: Minimization of Gibbs energy
     if error_lnK > K_tol && it == itss && status == RREq && use_opt_solver
         verbose && @info "$error(lnK) > $K_tol, solving via non-linear system"
+        if it == 0 && michelsen_eos(model)
+            #ss_iters = 0: no SS step has built x and y from the K-values. Start from the Rachford-Rice split of the
+            #initial K-values, not from x = y = z (the trivial solution, where the gradient vanishes)
+            x,y = update_rr!(x,y,RR,β_result)
+        end
 
         nx = similar(K)
         ny = similar(K)
