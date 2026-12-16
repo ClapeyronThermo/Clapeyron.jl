@@ -910,3 +910,71 @@ end
         @test any(l -> occursin("excluded by equilibrium = :$eq", string(l.message)), logger.logs)
     end
 end
+
+# check_stability on a single-phase result: a stability test of its active phase (the feed; the test of the stability-
+# based flow is reused when it decided the single phase), a new split from a stationary point with tm < -1e-8 that
+# `equilibrium` allows, and a report if the single phase stays unstable (before: single phases were not tested). SRK
+# methane/H2S (kij = 0.08) at 190 K, 40.52 bar from K0 = [2, 2]: the Rachford-Rice-based flow returns one liquid
+# (tm = -0.086); the restart gives the liquid-liquid split of the default settings. SRK 7-component natural gas at
+# 203 K, 57 atm with stability = false and ss_iters = 0: one liquid (tm = -1.6e-3); the restart gives the split of the
+# default settings.
+@testset "MichelsenTPFlash: check_stability verifies single-phase results" begin
+    c1h2s = SRK(["methane", "hydrogen sulfide"]); CL.set_k!(c1h2s, symk(2, [(1,2)=>0.08]))
+    p, T, z = 40.52e5, 190.0, [0.5, 0.5]
+    r_def = tp_flash2(c1h2s, p, T, z, MichelsenTPFlash())
+    @test CL.numphases(tp_flash2(c1h2s, p, T, z, MichelsenTPFlash(K0 = [2.0, 2.0])), true) == 1   # not verified by default
+    for kw in ((; K0 = [2.0, 2.0]), (; K0 = [2.0, 2.0], equilibrium = :lle))
+        r = tp_flash2(c1h2s, p, T, z, MichelsenTPFlash(; kw..., check_stability = true, strict = true))
+        @test CL.numphases(r, true) == 2 && both_liquid(c1h2s, T, r) && lnf_spread(c1h2s, T, r) < 1e-8
+        @test stable_split(c1h2s, p, T, r)
+        @test g_rt(c1h2s, p, T, r) ≈ g_rt(c1h2s, p, T, r_def) atol = 1e-9
+    end
+    ng7 = SRK(["methane", "ethane", "propane", "butane", "pentane", "hexane", "nitrogen"])
+    CL.set_k!(ng7, zeros(7, 7))
+    p7, T7, z7 = 5.775525e6, 203.0, [0.943, 0.027, 0.0074, 0.0049, 0.0027, 0.001, 0.014]
+    r7_def = tp_flash2(ng7, p7, T7, z7, MichelsenTPFlash())
+    for kw in ((; K_tol = 1e-4), (; K_tol = 1e-4, nacc = 0))
+        kw7 = (; kw..., stability = false, ss_iters = 0)
+        @test CL.numphases(tp_flash2(ng7, p7, T7, z7, MichelsenTPFlash(; kw7...)), true) == 1
+        r = tp_flash2(ng7, p7, T7, z7, MichelsenTPFlash(; kw7..., check_stability = true, strict = true))
+        @test CL.numphases(r, true) == 2 && lnf_spread(ng7, T7, r) < 1e-4 && stable_split(ng7, p7, T7, r)
+        @test g_rt(ng7, p7, T7, r) ≈ g_rt(ng7, p7, T7, r7_def) atol = 1e-8
+    end
+    # a stable single phase is returned unchanged, from the test of the flow (reused) and from a new test
+    zf = [0.30, 0.10, 0.20, 0.40]
+    for kw in (NamedTuple(), (; stability = false))
+        r = tp_flash2(pr4, 2e5, 460.0, zf, MichelsenTPFlash(; kw...))
+        rc = tp_flash2(pr4, 2e5, 460.0, zf, MichelsenTPFlash(; kw..., check_stability = true, strict = true))
+        @test CL.numphases(rc, true) == 1
+        @test isequal(r.fractions, rc.fractions) && isequal(r.compositions, rc.compositions) && isequal(r.volumes, rc.volumes)
+    end
+    # :vle: PR propane/pentane (kij = 0.35) at 150 K, 50 bar has two liquids (G/RT 2.7435) and no vapour-liquid split.
+    # The :vle flash returns one liquid; its stability test finds only the excluded liquid-liquid split: reported.
+    ucst = PR(["propane", "pentane"]); CL.set_k!(ucst, symk(2, [(1,2)=>0.35]))
+    rv = tp_flash2(ucst, 50e5, 150.0, [0.5, 0.5], MichelsenTPFlash(equilibrium = :vle))
+    logger = Test.TestLogger(min_level = Base.CoreLogging.Info)
+    m_vle = MichelsenTPFlash(equilibrium = :vle, check_stability = true, verbose = true)
+    rvc = Base.CoreLogging.with_logger(() -> tp_flash2(ucst, 50e5, 150.0, [0.5, 0.5], m_vle), logger)
+    @test CL.numphases(rv, true) == 1 && isequal(rv.fractions, rvc.fractions) && isequal(rv.compositions, rvc.compositions)
+    @test any(l -> startswith(string(l.message), "MichelsenTPFlash: single-phase result is not globally stable (tm = "), logger.logs)
+    err = try
+        tp_flash2(ucst, 50e5, 150.0, [0.5, 0.5], MichelsenTPFlash(equilibrium = :vle, check_stability = true, strict = true)); nothing
+    catch e
+        e
+    end
+    @test err isa ErrorException && startswith(err.msg, "MichelsenTPFlash: single-phase result is not globally stable (tm = ")
+    @test err isa ErrorException && occursin("excluded by equilibrium = :vle", err.msg)
+    # :lle: liquid trial phases only. PR methane/propane at 250 K, 50 bar: the :lle flash returns one liquid, unstable
+    # only against a vapour (the vapour-liquid split of the default settings): not reported
+    c1c3 = PR(["methane", "propane"])
+    rl = tp_flash2(c1c3, 50e5, 250.0, [0.5, 0.5], MichelsenTPFlash(equilibrium = :lle))
+    rlc = tp_flash2(c1c3, 50e5, 250.0, [0.5, 0.5], MichelsenTPFlash(equilibrium = :lle, check_stability = true, strict = true))
+    @test CL.numphases(rl, true) == 1 && isequal(rl.fractions, rlc.fractions) && isequal(rl.compositions, rlc.compositions)
+    # the stability test of the flow is passed on with its single phase (reused by check_stability)
+    ref = Ref{Any}(nothing)
+    CL.tp_flash_michelsen_result(pr4, 2e5, 460.0, zf, MichelsenTPFlash(); feed_test = ref)
+    @test ref[] isa CL.TPDResult                                # the stability test that decided the single phase
+    ref = Ref{Any}(nothing)
+    CL.tp_flash_michelsen_result(pr4, 2e5, 460.0, zf, MichelsenTPFlash(stability = false); feed_test = ref)
+    @test ref[] === nothing                                     # a Rachford-Rice-based single phase: tested anew
+end

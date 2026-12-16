@@ -63,6 +63,12 @@ own flash), after Michelsen [1, 2] and Michelsen & Mollerup [3, ch. 9-10]:
    two-phase result is returned (with a message if `verbose`), or an error is thrown with `strict = true`. With
    `equilibrium = :vle` or `:lle` the restarts pair only the allowed phase kinds, so the kept split can also stay
    unstable because a split of the excluded kind has a lower Gibbs energy; the message then names both possibilities.
+   A single-phase result is verified as well, by a stability test of its active phase, the feed (the stability test of
+   step 2 is reused when it decided the single phase; with `equilibrium = :lle`, liquid trial phases only): the
+   stationary point with the lowest tm < -1e-8 that `equilibrium` allows starts a new split, as in step 2, which
+   replaces the single phase if it converges (step 6) to a lower Gibbs energy, and is then verified as a two-phase
+   result. A single phase that is still unstable is returned (with a message if `verbose`), or an error is thrown with
+   `strict = true`.
 
 With an initial point (`K0`, `x0` and `y0`, or `flash_result`), or with `stability = false`, steps 1, 2 and 5 are
 replaced by the Rachford-Rice-based initialisation described below; steps 3, 4, 6 and 8 apply.
@@ -100,13 +106,15 @@ stability-based procedure for activity models is planned as a later extension.
   split starts from the Wilson K-values or from the stability test, and a single phase is only returned when the
   stability test confirms it. `false` keeps the Rachford-Rice-based initialisation.
 - `strict`: equation-of-state models only. If `true`, an error is thrown instead of returning a NaN-filled result (see
-  Failed results below), and when `check_stability` finds the kept split still unstable (step 8). `false` by default.
+  Failed results below), and when `check_stability` finds the kept result still unstable (step 8). `false` by default.
 - `check_stability`: equation-of-state models only. If `true`, every converged two-phase result is verified and, if
   unstable, restarted as in step 7 (step 8). Both phases share the tangent plane, so one stability test is enough:
   phase x, with dᵢ = ln fᵢ(x), the other phase being a trivial solution of the test. If the kept split still has a
   trial phase with tm < -1e-8, a third phase exists (with `equilibrium = :vle` or `:lle`: a third phase, or a split of
   the excluded kind with a lower Gibbs energy): the two-phase result is returned (with a message if `verbose`), or an
-  error is thrown with `strict = true`. `false` by default: then only the splits that started from the stability
+  error is thrown with `strict = true`. A single-phase result gets a stability test of its active phase (reused from
+  step 2 when that test decided it), a new split from a stationary point with tm < -1e-8, and the same report if it
+  stays unstable (step 8). `false` by default: then only the splits that started from the stability
   test are verified (step 7), and nothing is reported. Steps 7 and 8 are skipped when `noncondensables` or
   `nonvolatiles` keep a component out of a phase, as the tangent plane is then not an equilibrium condition for that
   component.
@@ -215,8 +223,8 @@ michelsen_eos(::Nothing) = false
     michelsen_checked(method,model)::Bool
 
 `true` if `MichelsenTPFlash` checks the convergence of a two-phase result (`michelsen_converged`; a failed result is
-NaN-filled, or an error is thrown with `strict = true`) and verifies converged two-phase splits (`michelsen_verify`:
-splits from the stability test, every split with `check_stability = true`): `MichelsenTPFlash` with an
+NaN-filled, or an error is thrown with `strict = true`) and verifies converged results (`michelsen_verify`: splits from
+the stability test; with `check_stability = true`, every two-phase split and single phase): `MichelsenTPFlash` with an
 equation-of-state model (`michelsen_eos`), whatever `method.stability`. `RRTPFlash` and the other models keep their
 previous behaviour.
 """
@@ -367,16 +375,18 @@ tp_flash_impl(model::EoSModel,p,T,z,method::MichelsenTPFlash) = tp_flash_impl_mi
 function tp_flash_impl_michelsen(model,p,T,z,method)
     model_cached = __tpflash_cache_model(model,p,T,z,method.equilibrium)
     extra = Ref{Any}(nothing)
-    result,failure,from_test = tp_flash_michelsen_result(model_cached,p,T,z,method;extra_round = extra)
+    feed_test = Ref{Any}(nothing) #the stability test that decided a single-phase result (reused by michelsen_verify)
+    result,failure,from_test = tp_flash_michelsen_result(model_cached,p,T,z,method;extra_round = extra,feed_test)
     vle = nothing
     # LLE initial point was chosen automatically -> check for more stable vapour phase
     if is_unknown(method.equilibrium) && result.data.vapour_idx == -1
-        extra_vle = Ref{Any}(nothing)
-        result_vle,failure_vle,from_test_vle = tp_flash_michelsen_result(model_cached,p,T,z,method,:vle;extra_round = extra_vle)
+        extra_vle,feed_test_vle = Ref{Any}(nothing),Ref{Any}(nothing)
+        result_vle,failure_vle,from_test_vle = tp_flash_michelsen_result(model_cached,p,T,z,method,:vle;extra_round = extra_vle,
+                                                                         feed_test = feed_test_vle)
         from_test |= from_test_vle
         vle = (result_vle,failure_vle,extra_vle)
         if michelsen_keep_vle(result,failure,result_vle,failure_vle)
-            result,failure = result_vle,failure_vle
+            result,failure,feed_test = result_vle,failure_vle,feed_test_vle
         end
     end
     if michelsen_checked(method,model_cached)
@@ -394,7 +404,7 @@ function tp_flash_impl_michelsen(model,p,T,z,method)
         if failure !== nothing
             method.strict && error("MichelsenTPFlash did not converge: $failure")
         elseif from_test || method.check_stability
-            result = michelsen_verify(model_cached,p,T,z,result,method)
+            result = michelsen_verify(model_cached,p,T,z,result,method,feed_test[])
         end
     end
     return result
@@ -439,15 +449,16 @@ that failed (with michelsen_checked). A checked two-phase result returns the vol
 finite (e.g. no root of that phase at the feed composition). Its incipient phase is not checked: a valid single-phase
 result can carry a NaN volume there (no root of that phase at the incipient composition). `from_test`: the split
 started from a stationary point of the stability test of the feed (michelsen_stationary_split!, stability-based flow).
-`start`, `min_ss_iters`: see tp_flash_michelsen. `extra_round`: `nothing`, or a Ref that receives the start
-(K, phases) of the extra round (michelsen_extra_round) when a two-phase split from the second-order stage fails the
-check only on max |Δln f|.
+`start`, `min_ss_iters`, `feed_test`: see tp_flash_michelsen. `extra_round`: `nothing`, or a Ref that receives the
+start (K, phases) of the extra round (michelsen_extra_round) when a two-phase split from the second-order stage fails
+the check only on max |Δln f|.
 =#
-function tp_flash_michelsen_result(model,p,T,z,method,equilibrium = method.equilibrium;start = nothing,extra_round = nothing,min_ss_iters = 0)
+function tp_flash_michelsen_result(model,p,T,z,method,equilibrium = method.equilibrium;start = nothing,extra_round = nothing,min_ss_iters = 0,
+                                   feed_test = nothing)
     from_test = Ref(false)
     from_stage2 = Ref(false)
     if michelsen_checked(method,model)
-        x,y,β,v,lle = tp_flash_michelsen(model,p,T,z,method,true,equilibrium;start,from_test,from_stage2,min_ss_iters)
+        x,y,β,v,lle = tp_flash_michelsen(model,p,T,z,method,true,equilibrium;start,from_test,from_stage2,min_ss_iters,feed_test)
     else
         #other models, including the electrolyte method of tp_flash_michelsen, which takes no keywords: a call with
         #keywords would dispatch to the equation-of-state method
@@ -537,12 +548,14 @@ tm < MICHELSEN_TM_UNSTABLE, two new splits start from w paired with x and with y
 and a converged two-phase split with a lower Gibbs energy replaces the result (michelsen_replaces). With
 check_stability, a kept split that is still unstable means that a third phase exists (with :vle or :lle, or a split of
 the excluded kind with a lower Gibbs energy): an error with `strict`, otherwise a message with `verbose`. The
-stability test is not repeated when no new split replaced the result. Skipped for single-phase results, and when
-noncondensables or nonvolatiles keep a component out of a phase: the tangent plane is then not an equilibrium
-condition for that component.
+stability test is not repeated when no new split replaced the result. A single-phase result is verified only with
+check_stability (michelsen_verify_single_phase, `feed_test` the stability test that decided it, or `nothing`); a new
+split that replaces it is then verified as a two-phase result. Skipped when noncondensables or nonvolatiles keep a
+component out of a phase: the tangent plane is then not an equilibrium condition for that component.
 =#
-function michelsen_verify(model,p,T,z,result,method)
-    any(iszero,result.fractions) && return result
+function michelsen_verify(model,p,T,z,result,method,feed_test = nothing)
+    single_phase = any(iszero,result.fractions)
+    single_phase && !method.check_stability && return result
     non_inx,non_iny = michelsen_non_inw(model,method)
     if any(non_inx) || any(non_iny)
         method.verbose && method.check_stability && @info "check_stability: skipped, noncondensables or nonvolatiles constrain the split."
@@ -550,6 +563,10 @@ function michelsen_verify(model,p,T,z,result,method)
     end
     #the splits of tp_flash_michelsen run without absent components (zᵢ = 0): the restarts are built in that space
     model_r,idx = any(iszero,z) ? index_reduction(model,z) : (model,trues(length(z)))
+    if single_phase
+        result,replaced = michelsen_verify_single_phase(model,p,T,z,result,method,model_r,idx,feed_test)
+        replaced || return result
+    end
     unstable = michelsen_split_tpd(model_r,p,T,result,idx)
     unstable === nothing && return result
     tm,w,phase_w = unstable
@@ -585,25 +602,86 @@ function michelsen_verify(model,p,T,z,result,method)
 end
 
 #=
+check_stability on a single-phase result (procedure step 8). Its active phase (x for β = 0, y for β = 1) is the feed:
+the stability test of the feed decides. `feed_test`, the test that decided the single phase in the stability-based flow
+(tp_flash_michelsen), is reused; otherwise tpd2 runs at the volume of the active phase, dᵢ = ln zᵢ + ln φᵢ(z), with
+liquid trial phases only for :lle, as in the stability test of the flow. The first stationary point in increasing tm
+with tm < MICHELSEN_TM_UNSTABLE that `equilibrium` allows starts one new split, built as a split from a stationary
+point of the stability test of the feed (michelsen_stationary_K!; a liquid-liquid one is skipped with :vle); it
+replaces the result if it is a converged two-phase split with a lower Gibbs energy (michelsen_replaces). Otherwise, a
+stationary point with tm < MICHELSEN_TM_UNSTABLE means that the single phase is unstable: an error with `strict`,
+otherwise a message with `verbose`. `model_r`, `idx`: the model and the components without zᵢ = 0. Returns
+(result, replaced).
+=#
+function michelsen_verify_single_phase(model,p,T,z,result,method,model_r,idx,feed_test)
+    equilibrium = method.equilibrium
+    i = iszero(result.fractions[2]) ? 1 : 2 #active phase
+    zi,vi = result.compositions[i][idx],result.volumes[i]
+    if feed_test === nothing
+        test = michelsen_phase_tpd(model_r,p,T,zi,vi;lle = is_lle(equilibrium))
+        phase_z = michelsen_root_phase(model_r,T,zi,vi,i == 2 && result.data.vapour_idx != -1 ? :vapour : :liquid)
+    else
+        test,phase_z = feed_test,feed_test.data.phase
+    end
+    (isempty(test.tpd) || minimum(test.tpd) >= MICHELSEN_TM_UNSTABLE) && return result,false
+    K = similar(zi,Base.promote_eltype(model_r,p,T,zi))
+    for j in sortperm(test.tpd)
+        test.tpd[j] < MICHELSEN_TM_UNSTABLE || break
+        w,phase_w = michelsen_test_point(model_r,T,zi,test,j)
+        phases = michelsen_stationary_K!(K,zi,w,phase_z,phase_w,equilibrium)
+        phases === nothing && continue
+        method.verbose && @info "MichelsenTPFlash: single-phase result unstable (tm = $(test.tpd[j]), trial phase $phase_w), " *
+                                "new split from the trial phase."
+        new_result,new_failure,_ = tp_flash_michelsen_result(model,p,T,z,method;start = (K = K,phases = phases,stationary = true))
+        michelsen_replaces(result,new_result,new_failure) && return new_result,true
+        break
+    end
+    tm,j = findmin(test.tpd)
+    if is_vle(equilibrium)
+        #the stability test has trial phases of every kind, the new split only a vapour-liquid one
+        msg = "MichelsenTPFlash: single-phase result is not globally stable (tm = $tm): a phase split with a lower Gibbs " *
+              "energy, possibly one excluded by equilibrium = :vle, exists"
+    else
+        msg = "MichelsenTPFlash: single-phase result is unstable (tm = $tm); a phase split with a lower Gibbs energy exists"
+    end
+    method.strict && error(msg)
+    method.verbose && @info "$msg (trial phase: $(last(michelsen_test_point(model_r,T,zi,test,j))))."
+    return result,false
+end
+
+#=
 Stability test of a two-phase result (in the components `idx`, model `model` reduced to them): phase x, with
 dᵢ = ln xᵢ + ln φᵢ(x) at its volume, and phase y as a trivial solution, so that the other existing phase is not reported
 as a new one (both phases share the tangent plane). Returns `nothing`, or (tm, w, phase of w) of the lowest-tm trial
-phase if tm < MICHELSEN_TM_UNSTABLE. tpd2 removes components below the index_reduction threshold in x (e.g. 5.6e-17)
-and returns w without them: w is expanded, and the absent components are floored so that K-values from w are finite.
+phase if tm < MICHELSEN_TM_UNSTABLE (michelsen_test_point).
 =#
 function michelsen_split_tpd(model,p,T,result,idx)
     x,y = result.compositions[1][idx],result.compositions[2][idx]
-    lnϕx,_ = modified_lnϕ(model,p,T,x,nothing;vol0 = result.volumes[1])
-    test = tpd2(model,p,T,x;di = log.(x) .+ lnϕx,trivial = [y])
+    test = michelsen_phase_tpd(model,p,T,x,result.volumes[1];trivial = [y])
     isempty(test.tpd) && return nothing
     tm,i = findmin(test.tpd)
     tm < MICHELSEN_TM_UNSTABLE || return nothing
+    return tm,michelsen_test_point(model,T,x,test,i)...
+end
+
+#stability test (tpd2) of a phase x of a result at its volume vx: dᵢ = ln xᵢ + ln φᵢ(x). `trivial`, `lle`: see tpd2
+function michelsen_phase_tpd(model,p,T,x,vx;trivial = nothing,lle = false)
+    lnϕx,_ = modified_lnϕ(model,p,T,x,nothing;vol0 = vx)
+    return tpd2(model,p,T,x;di = log.(x) .+ lnϕx,trivial,lle)
+end
+
+#=
+Stationary point i of a stability test (tpd2) of the composition x: (w, phase of w at its root). tpd2 removes
+components below the index_reduction threshold in x (e.g. 5.6e-17) and returns w without them: w is expanded, and the
+absent components are floored so that K-values from w are finite.
+=#
+function michelsen_test_point(model,T,x,test,i)
     w,vw = test.compositions[i],test.volumes[i]
     if length(w) != length(x)
         _,idx_x = index_reduction(model,x)
         w = max.(index_expansion(w,idx_x),1e-300)
     end
-    return tm,w,michelsen_root_phase(model,T,w,vw,test.phases[i])
+    return w,michelsen_root_phase(model,T,w,vw,test.phases[i])
 end
 
 #=
@@ -648,9 +726,13 @@ without a liquid-like root (tpd2 with lle = true has no trial phase for it).
 from_stage2 (internal): `nothing`, or a Ref{Bool} set to whether the returned split comes from the second-order stage
 (also through the restarts and retries of this call).
 min_ss_iters (internal): lower bound of the number of SS iterations (the extra round, michelsen_extra_round).
+feed_test (internal): `nothing`, or a Ref that receives the stability test of the feed (the tpd2 result, in the
+components with zᵢ > 0) when the returned single phase was decided by it: a stable feed (step 2), or the collapse of a
+split from a stationary point with tm ≥ -1e-8 (step 5). With check_stability, michelsen_verify reuses that test.
 =#
 function tp_flash_michelsen(model_full::EoSModel, p, T, z_full, method = MichelsenTPFlash(), reduced = false, equilibrium = method.equilibrium;
-                            wilson = true, start = nothing, from_test = nothing, rr_init = false, from_stage2 = nothing, min_ss_iters = 0)
+                            wilson = true, start = nothing, from_test = nothing, rr_init = false, from_stage2 = nothing, min_ss_iters = 0,
+                            feed_test = nothing)
 
     K0 = method.K0
     x0 = method.x0
@@ -741,7 +823,9 @@ function tp_flash_michelsen(model_full::EoSModel, p, T, z_full, method = Michels
         K .= exp.(lnK)
         verbose && @info "x0,y0 provided, calculating K0 via Clapeyron.update_K!"
     elseif stability_flow
-        single_phase,phases,w,v_init = michelsen_initial_split!(K,lnK,model,p,T,z,phases,equilibrium,dlnϕ_cache,method;wilson,stationary_start)
+        stable_test = Ref{Any}(nothing)
+        single_phase,phases,w,v_init = michelsen_initial_split!(K,lnK,model,p,T,z,phases,equilibrium,dlnϕ_cache,method;wilson,stationary_start,
+                                                                stable_test)
         if single_phase && (any(non_inx) || any(non_iny) || (is_lle(equilibrium) && is_vapour(phases[1])))
             #the stability test is unconstrained: with noncondensables/nonvolatiles a stable feed is not the answer.
             #With :lle, tpd2 has no liquid trial phase for a feed without a liquid-like root, which does not prove the
@@ -753,6 +837,7 @@ function tp_flash_michelsen(model_full::EoSModel, p, T, z_full, method = Michels
             #stable feed: it is the active phase, in x (β = 0) on a liquid root and in y (β = 1) on a
             #vapour root; the incipient phase w (lowest-tm stationary point of the stability test, or z) takes the other
             β,vols = michelsen_feed_phase!(x,y,z,w,phases[1],v_init)
+            feed_test === nothing || (feed_test[] = stable_test[])
             return michelsen_output(x,y,β,vols,is_liquid(phasex) && is_liquid(phasey),z_nonzero,expand)
         end
         phasex,phasey = phases
@@ -1010,7 +1095,7 @@ function tp_flash_michelsen(model_full::EoSModel, p, T, z_full, method = Michels
         if wilson_split
             #the Wilson split had ΔG < 0: test the feed, restart once from its stationary point (or return its single phase)
             verbose && @info "split from the Wilson K-values collapsed to one phase, restarting from the stability test."
-            x,y,β,vols,lle = tp_flash_michelsen(model,p,T,z,method,true,equilibrium;wilson = false,from_test,from_stage2)
+            x,y,β,vols,lle = tp_flash_michelsen(model,p,T,z,method,true,equilibrium;wilson = false,from_test,from_stage2,feed_test)
             return michelsen_output(x,y,β,vols,lle,z_nonzero,expand)
         else
             st = stationary_start[]
@@ -1025,6 +1110,7 @@ function tp_flash_michelsen(model_full::EoSModel, p, T, z_full, method = Michels
                     return michelsen_output(x,y,β,vols,lle,z_nonzero,expand)
                 end
                 β,vols = michelsen_feed_phase!(x,y,z,w,st.phase,(volume(model,p,T,z,phase = st.phase),v_init))
+                feed_test === nothing || (feed_test[] = st.test)
                 return michelsen_output(x,y,β,vols,is_lle(equilibrium),z_nonzero,expand)
             end
             #the split started at a stationary point with tm < -1e-8: the feed is unstable, so one phase is not an answer.
@@ -1274,7 +1360,7 @@ function michelsen_non_inw(model,method)
 end
 
 """
-    michelsen_initial_split!(K,lnK,model,p,T,z,phases,equilibrium,dlnϕ_cache,method;wilson = true,stationary_start = nothing)
+    michelsen_initial_split!(K,lnK,model,p,T,z,phases,equilibrium,dlnϕ_cache,method;wilson = true,stationary_start = nothing,stable_test = nothing)
 
 Stability-based initialisation of the two-phase flash for equation-of-state models (Michelsen 1982b;
 Michelsen & Mollerup 2007, ch. 10, pp. 265-267). `z` must not contain absent components.
@@ -1296,14 +1382,17 @@ Returns `(single_phase, phases, w_incipient, v_incipient)`:
 `stationary_start`: `nothing`, or a `Ref` that receives `(tm = tm, phase = phase_z, test = test, i = i)` when the split
 starts from a stationary point of the stability test: its tm, the phase of the feed root, the result of the stability
 test (`tpd2`) and the index of that stationary point in it (for the retry after a collapse, `michelsen_collapse_retry`).
+`stable_test`: `nothing`, or a `Ref` that receives the result of the stability test (`tpd2`) when it finds the feed
+stable (single phase).
 """
-function michelsen_initial_split!(K,lnK,model,p,T,z,phases,equilibrium,dlnϕ_cache,method;wilson = true,stationary_start = nothing)
+function michelsen_initial_split!(K,lnK,model,p,T,z,phases,equilibrium,dlnϕ_cache,method;wilson = true,stationary_start = nothing,
+                                  stable_test = nothing)
     if wilson && !is_lle(equilibrium)
         if michelsen_wilson_split!(K,lnK,model,p,T,z,phases,michelsen_non_inw(model,method),dlnϕ_cache,method.K_tol,method.verbose)
             return false,phases,nothing,nothing
         end
     end
-    return michelsen_stationary_split!(K,lnK,model,p,T,z,equilibrium,dlnϕ_cache,method.verbose;stationary_start)
+    return michelsen_stationary_split!(K,lnK,model,p,T,z,equilibrium,dlnϕ_cache,method.verbose;stationary_start,stable_test)
 end
 
 #=
@@ -1336,10 +1425,10 @@ function michelsen_wilson_split!(K,lnK,model,p,T,z,phases,non_inw,dlnϕ_cache,K_
 end
 
 """
-    michelsen_stationary_split!(K,lnK,model,p,T,z,equilibrium,dlnϕ_cache,verbose = false;stationary_start = nothing)
+    michelsen_stationary_split!(K,lnK,model,p,T,z,equilibrium,dlnϕ_cache,verbose = false;stationary_start = nothing,stable_test = nothing)
 
-Stability test step of `michelsen_initial_split!` (same return values and `stationary_start`). The candidates of
-`tpd2` are taken in order of increasing tm. The phase of a stationary point `w` is identified at its root
+Stability test step of `michelsen_initial_split!` (same return values, `stationary_start` and `stable_test`). The
+candidates of `tpd2` are taken in order of increasing tm. The phase of a stationary point `w` is identified at its root
 (`VT_identify_phase`; the `tpd2` label is the trial phase, which near a critical point can differ from the root it
 ends on):
 - vapour-like `w`: y = w, x = z, phases `(:liquid,:vapour)`;
@@ -1354,7 +1443,8 @@ Stable feed (no candidate left): the incipient phase is the lowest-tm non-trivia
 converged to (`tpd2`'s `stationary`, tm ≥ 0), skipped like a candidate if it is liquid-liquid with `:vle`; if there is
 none, the feed itself. Returns `(true, (phase_z, phase_z), w, (v_z, v_w))`, `phase_z` the phase of the feed root.
 """
-function michelsen_stationary_split!(K,lnK,model,p,T,z,equilibrium,dlnϕ_cache,verbose = false;stationary_start = nothing)
+function michelsen_stationary_split!(K,lnK,model,p,T,z,equilibrium,dlnϕ_cache,verbose = false;stationary_start = nothing,
+                                     stable_test = nothing)
     lle = is_lle(equilibrium)
     TT = eltype(K)
     cache = (similar(K),similar(K),similar(K),similar(K),Ref(zero(TT)),dlnϕ_cache)
@@ -1371,6 +1461,7 @@ function michelsen_stationary_split!(K,lnK,model,p,T,z,equilibrium,dlnϕ_cache,v
         stationary_start === nothing || (stationary_start[] = (tm = result.tpd[i],phase = phase_z,test = result,i = i))
         return false,phases,w,vw
     end
+    stable_test === nothing || (stable_test[] = result)
     vz = volume(model,p,T,z,phase = phase_z)
     st = stationary[]
     if st !== nothing && st.tpd >= -TPD_TM_FLOOR
