@@ -722,3 +722,32 @@ end
         @test err === nothing
     end
 end
+
+# noncondensables/nonvolatiles and a feed that the (unconstrained) stability test finds stable: the constrained split
+# from the Rachford-Rice-based initialisation (Wilson K-values), as with stability = false, not the feed as one phase.
+# PR methane/hexadecane at 400 K, 100 bar, z = [0.3, 0.7]: one liquid without constraints; with methane
+# noncondensable, a methane-rich vapour and a liquid without methane.
+@testset "MichelsenTPFlash: noncondensables and nonvolatiles with a stable feed" begin
+    c1c16 = PR(["methane", "hexadecane"])
+    p, T, z = 100e5, 400.0, [0.3, 0.7]
+    @test CL.numphases(tp_flash2(c1c16, p, T, z, MichelsenTPFlash()), true) == 1
+    for kw in ((; noncondensables = ["methane"]), (; noncondensables = ["methane"], nonvolatiles = ["hexadecane"]))
+        r = tp_flash2(c1c16, p, T, z, MichelsenTPFlash(; kw...))
+        r_rr = tp_flash2(c1c16, p, T, z, MichelsenTPFlash(; kw..., stability = false))
+        @test CL.numphases(r, true) == 2 && r.data.vapour_idx == r_rr.data.vapour_idx
+        @test r.fractions ≈ r_rr.fractions atol = 1e-12
+        @test all(k -> isapprox(r.compositions[k], r_rr.compositions[k], atol = 1e-12), 1:2)
+        liquid = r.compositions[r.data.vapour_idx == 1 ? 2 : 1]
+        @test iszero(liquid[1])                               # no methane in the liquid
+    end
+    # the same after the collapse of a split from a stationary point near the tangent plane (tm = -4.6e-10, see the
+    # previous testset): SRK 7-component natural gas 1e-8 below its bubble pressure at 200 K
+    ng7 = SRK(["methane", "ethane", "propane", "butane", "pentane", "hexane", "nitrogen"])
+    CL.set_k!(ng7, zeros(7, 7))
+    p, T, z = 5.490580528931948e6, 200.0, [0.943, 0.027, 0.0074, 0.0049, 0.0027, 0.001, 0.014]
+    for kw in ((; noncondensables = ["nitrogen"]), (; nonvolatiles = ["hexane"]))
+        r = tp_flash2(ng7, p, T, z, MichelsenTPFlash(; kw...))
+        r_rr = tp_flash2(ng7, p, T, z, MichelsenTPFlash(; kw..., stability = false))
+        @test isequal(r.fractions, r_rr.fractions) && isequal(r.compositions, r_rr.compositions)
+    end
+end
