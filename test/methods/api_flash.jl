@@ -403,6 +403,43 @@
         end
     end
 
+    @testset "Implicit AD of a single-phase result: zero-fraction phases" begin
+        #PR methane/propane at 300 K, 10 bar is one vapour. With a dual pressure or temperature, the zero-fraction phase
+        #keeps the composition and volume of the Float64 result (before: the feed and the volume of the active phase),
+        #with zero partials; the derivatives of the active phase agree with central differences. A result with one
+        #phase only (MultiPhaseTPFlash) is unchanged.
+        FD = Clapeyron.ForwardDiff
+        model = PR(["methane","propane"])
+        p,T,z = 10e5,300.0,[0.5,0.5]
+        for method in (MichelsenTPFlash(),RRTPFlash(),MultiPhaseTPFlash())
+            r = Clapeyron.tp_flash2(model,p,T,z,method)
+            i = findfirst(!iszero,r.fractions)
+            for f in (s -> Clapeyron.tp_flash2(model,p*s,T,z,method),s -> Clapeyron.tp_flash2(model,p,T*s,z,method))
+                rd = f(FD.Dual{typeof(FD.Tag(f,Float64))}(1.0,1.0))
+                for k in eachindex(r.fractions)
+                    k == i && continue
+                    @test FD.value.(rd.compositions[k]) == r.compositions[k] && FD.value(rd.volumes[k]) == r.volumes[k]
+                    @test all(iszero,FD.partials.(rd.compositions[k])) && iszero(FD.partials(rd.volumes[k]))
+                end
+                @test FD.value(rd.volumes[i]) ≈ r.volumes[i] rtol = 1e-12
+                vs(s) = f(s).volumes[i]
+                @test Clapeyron.Solvers.derivative(vs,1.0) ≈ (vs(1.0 + 1e-4) - vs(1.0 - 1e-4))/2e-4 rtol = 1e-5
+            end
+        end
+        #a zero-fraction phase with a NaN volume (PC-SAFT water/hexane at 300 K, 1 bar, one liquid from these K-values
+        #under :vle: no vapour root at the incipient composition) keeps it, and g is that of the active phase
+        wh = PCSAFT(["water","hexane"])
+        mwh = MichelsenTPFlash(equilibrium = :vle,K0 = [0.1995806400774344,0.4619434025460447],ss_iters = 0,nacc = 0)
+        fwh(T) = Clapeyron.tp_flash2(wh,1e5,T,[0.5,0.5],mwh)
+        r = fwh(300.0)
+        rd = fwh(FD.Dual{typeof(FD.Tag(fwh,Float64))}(300.0,1.0))
+        @test r.fractions == [1.0,0.0] && isnan(r.volumes[2]) && isfinite(r.data.g)
+        @test isnan(FD.value(rd.volumes[2])) && FD.value.(rd.compositions[2]) == r.compositions[2]
+        @test FD.value(rd.data.g) ≈ r.data.g rtol = 1e-12
+        gs(T) = fwh(T).data.g
+        @test Clapeyron.Solvers.derivative(gs,300.0) ≈ (gs(300.0 + 1e-2) - gs(300.0 - 1e-2))/2e-2 rtol = 1e-5
+    end
+
     @testset "Convex envelope method" begin
         #no liquid root (v = Inf): the point must not enter the envelope with a meaningless g
         gl,vl,gv,vv = Clapeyron.cem_eval_point(PCSAFT(["methane","ethane","propane","n-butane"]),30e5,250.0,[37,21,6,0]/64,false)
