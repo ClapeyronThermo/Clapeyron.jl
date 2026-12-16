@@ -27,11 +27,15 @@ own flash), after Michelsen [1, 2] and Michelsen & Mollerup [3, ch. 9-10]:
    energy (near a critical point, or for PC-SAFT, whose noise is about 1e-12), the line search stops early; up to three
    further Newton steps are then taken, each accepted only if it lowers max |Δln f| and does not raise the Gibbs energy
    beyond that noise.
-5. A split that collapses to one phase in steps 3-4 (also when SS stops unconverged on a phase boundary, β = 0 or 1;
-   step 4 is then not run) is restarted once from the stability test if it started from the Wilson K-values. If it
-   started from a stationary point of the stability test with tm ≥ -1e-8 (the threshold of step 7), the feed is stable
-   to that tolerance and is returned as one phase, as a stable feed (step 2), with that stationary point as its
-   incipient phase; with tm < -1e-8 the feed is unstable, and the flash has failed.
+5. A split that collapses to one phase in steps 3-4 (also when SS stops unconverged on a phase boundary, β = 0 or 1,
+   and step 4 is then not run; for a split from a stationary point, also when it breaks down with β = NaN) is
+   restarted once from the stability test if it started from the Wilson K-values. If it started from a stationary
+   point of the stability test with tm ≥ -1e-8 (the threshold of step 7), the feed is stable to that tolerance and is
+   returned as one phase, as a stable feed (step 2), with that stationary point as its incipient phase. With
+   tm < -1e-8 the feed is unstable: new splits start from the next stationary points of the same stability test (in
+   increasing tm, each with tm < -1e-8), then once from the Rachford-Rice-based initialisation described below
+   (Wilson K-values; not when the stability test followed a collapsed split from the Wilson K-values). Each start is
+   tried once, and the first split that converges (two phases, step 6) is kept. If none does, the flash has failed.
 6. Convergence check of a two-phase result (`Clapeyron.michelsen_converged`): max |ln fᵢ(x) - ln fᵢ(y)| ≤ 1e-8 (or
    `K_tol`, if it is set above its default) over the components present in both phases, at the volumes of the returned
    compositions (the returned volumes); the material balance closes; 0 ≤ β ≤ 1; both volumes are finite.
@@ -119,9 +123,9 @@ We can get the amount of active phases using [`Clapeyron.numphases(result,true)`
 ### Failed results
 
 For equation-of-state models, a two-phase result that fails the convergence check (step 6), including a split that
-collapsed to one phase although the feed is unstable (step 5), is NaN-filled: NaN phase fractions, compositions,
-volumes and Gibbs energy. So is a single-phase result whose active phase has a non-finite volume or composition (for
-example, no root of that phase at the feed composition). With `strict = true`, an error is thrown instead. For the other models, a failure of the
+collapsed to one phase although the feed is unstable when no retry converged (step 5), is NaN-filled: NaN phase
+fractions, compositions, volumes and Gibbs energy. So is a single-phase result whose active phase has a non-finite
+volume or composition (for example, no root of that phase at the feed composition). With `strict = true`, an error is thrown instead. For the other models, a failure of the
 Rachford-Rice material balance gives NaN phase fractions and volumes, with the feed as both compositions.
 
 ### Incipient phase of single-phase results (equation-of-state models)
@@ -581,9 +585,10 @@ michelsen_replaces(result,new_result,new_failure) = new_failure === nothing && !
 #=
 wilson = false (internal) skips the Wilson quick decision of the stability-based flow: the split starts from the
 stability test. It is used to restart a split from the Wilson K-values that collapsed to one phase.
-start (internal, michelsen_verify): `nothing`, or (K, phases) of a new split from a trial phase of the stability test
-of a converged split; it replaces the initialisation (K-values in the components with zᵢ > 0), and a collapse of that
-split to one phase is a failure in the stability-based flow.
+start (internal): `nothing`, or (K, phases) of a new split that replaces the initialisation (K-values in the
+components with zᵢ > 0): from a trial phase of the stability test of a converged split (michelsen_verify), or, with
+`stationary = true`, from a further stationary point of the stability test of the feed after a collapse
+(michelsen_collapse_retry). A collapse of that split to one phase is a failure in the stability-based flow (no retry).
 from_test (internal): `nothing`, or a Ref{Bool} set to true if the split started from a stationary point of the
 stability test of the feed (michelsen_stationary_split!, also after the restart of a collapsed Wilson split).
 rr_init (internal): true runs the Rachford-Rice-based initialisation instead of the stability-based flow, as
@@ -654,14 +659,17 @@ function tp_flash_michelsen(model_full::EoSModel, p, T, z_full, method = Michels
     _0,_1 = zero(TT),one(TT)
     RR = RachfordRice.RachfordRiceResidual(K,z,non_inx,non_iny)
     wilson_split = false #stability flow: the split starts from the Wilson quick decision, not from the stability test
-    stationary_start = Ref{Any}(nothing) #stability flow: (tm, phase of the feed) of the stationary point the split starts from
+    stationary_start = Ref{Any}(nothing) #stability flow: the stationary point the split starts from (michelsen_initial_split!)
     if start !== nothing
-        #new split from a trial phase of the stability test of a converged split (michelsen_verify)
+        #new split from a trial phase of the stability test of a converged split (michelsen_verify), or from a further
+        #stationary point of the stability test of the feed after a collapse (michelsen_collapse_retry, `stationary`:
+        #with ss_iters = 0 its first composition step is part of the initial point, as for the first such split below)
         K .= start.K
         lnK .= log.(K)
         phases = start.phases
         phasex,phasey = phases
-        verbose && @info "new split from a trial phase of the stability test of a two-phase result, phases $phases"
+        get(start,:stationary,false) && itss == 0 && (itss = 1)
+        verbose && @info "new split from a trial phase of a stability test, phases $phases"
     elseif !isnothing(K0)
         #K0 should be the same size as the input model
         check_arraysize(model_full,K0)
@@ -936,7 +944,11 @@ function tp_flash_michelsen(model_full::EoSModel, p, T, z_full, method = Michels
     #stability flow (Michelsen & Mollerup 2007, p. 267): a split that collapsed to one phase during SS (also onto a
     #phase boundary, ss_collapsed) or the second-order stage is not reported as single phase unless a stability test
     #says the feed is stable (to the tolerance of the verification, tm ≥ -1e-8, for a split from a stationary point).
-    if stability_flow && (ss_collapsed || status == RRTrivial || β_result.status in (RRTrivial,RRLiquid,RRVapour))
+    #A split from a stationary point that breaks down instead (β = NaN, e.g. NaN K-values after its first SS step from
+    #a β projected onto 0) is treated as collapsed.
+    split_failed = stability_flow && !wilson_split && isnan(β)
+    verbose && split_failed && @info "the split broke down (β = NaN): treated as a collapse to one phase."
+    if stability_flow && (ss_collapsed || split_failed || status == RRTrivial || β_result.status in (RRTrivial,RRLiquid,RRVapour))
         if wilson_split
             #the Wilson split had ΔG < 0: test the feed, restart once from its stationary point (or return its single phase)
             verbose && @info "split from the Wilson K-values collapsed to one phase, restarting from the stability test."
@@ -957,7 +969,13 @@ function tp_flash_michelsen(model_full::EoSModel, p, T, z_full, method = Michels
                 β,vols = michelsen_feed_phase!(x,y,z,w,st.phase,(volume(model,p,T,z,phase = st.phase),v_init))
                 return michelsen_output(x,y,β,vols,is_lle(equilibrium),z_nonzero,expand)
             end
-            #the split started at a stationary point with tm < -1e-8: the feed is unstable, so one phase is not an answer
+            #the split started at a stationary point with tm < -1e-8: the feed is unstable, so one phase is not an answer.
+            #New splits from the next stationary points of the same stability test, then from the Rachford-Rice-based
+            #initialisation (michelsen_collapse_retry). A split from `start` (st === nothing) is not retried.
+            if st !== nothing
+                retry = michelsen_collapse_retry(model,p,T,z,method,equilibrium,st,wilson)
+                retry === nothing || return michelsen_output(retry...,z_nonzero,expand)
+            end
             verbose && @info "split from the stationary point of the stability test collapsed to one phase: no converged result."
             nan = _0/_0
             x .= z ./ sum(z)
@@ -1075,6 +1093,46 @@ function michelsen_feed_phase!(x,y,z,w,phase_z,v)
 end
 
 #=
+Retry after the collapse to one phase of a split from a stationary point of the stability test of the feed with
+tm < -1e-8 (procedure step 5; the feed is unstable). `st`: see michelsen_stationary_split! (the stability test `test`,
+the index `i` of the stationary point the split started from, the phase of the feed root). New splits, each started
+once: from the next stationary points of the same test in increasing tm, each with tm < -1e-8 (by the rules of
+michelsen_stationary_split!, a liquid-liquid one skipped with :vle), as `start` splits, whose own collapse is a failure
+(no further retry); then from the Rachford-Rice-based initialisation (rr_init, as with stability = false: Wilson
+K-values), except when this stability test is the restart after a collapsed split from the Wilson K-values
+(wilson = false). Returns the output of tp_flash_michelsen for the first new split that converges (two phases and the
+convergence check, michelsen_convergence), or `nothing`. That split came from the stability test, so it is verified
+afterwards (michelsen_verify, step 7).
+=#
+function michelsen_collapse_retry(model,p,T,z,method,equilibrium,st,wilson)
+    test,verbose = st.test,method.verbose
+    lnf_tol = michelsen_lnf_tol(method)
+    K = similar(z,Base.promote_eltype(model,p,T,z))
+    for j in (st.i + 1):length(test.tpd)
+        test.tpd[j] < MICHELSEN_TM_UNSTABLE || break #tpd2 sorts the stationary points by tm
+        w,vw = test.compositions[j],test.volumes[j]
+        phases = michelsen_stationary_K!(K,z,w,st.phase,michelsen_root_phase(model,T,w,vw,test.phases[j]),equilibrium)
+        phases === nothing && continue
+        verbose && @info "retry from the stationary point with tm = $(test.tpd[j]) at w = $w, phases $phases"
+        split = tp_flash_michelsen(model,p,T,z,method,true,equilibrium;start = (K = K,phases = phases,stationary = true))
+        michelsen_split_converged(model,p,T,z,split,lnf_tol) && return split
+    end
+    wilson || return nothing
+    verbose && @info "retry from the Rachford-Rice-based initialisation (Wilson K-values)"
+    split = tp_flash_michelsen(model,p,T,z,method,true,equilibrium;rr_init = true)
+    michelsen_split_converged(model,p,T,z,split,lnf_tol) && return split
+    return nothing
+end
+
+#`split`, the output (x, y, β, volumes, lle) of tp_flash_michelsen, is a two-phase split that passes the convergence check
+function michelsen_split_converged(model,p,T,z,split,lnf_tol)
+    x,y,β,vols,lle = split
+    0 < β < 1 || return false
+    failure,_,_ = michelsen_convergence(model,p,T,z,x,y,β,vols,(:liquid,lle ? :liquid : :vapour),lnf_tol)
+    return failure === nothing
+end
+
+#=
 Gradient-merit polish of the safeguarded Newton stage of tp_flash_michelsen (equation-of-state models). Near the
 solution G is flat to its evaluation noise: the decrease of a Newton step, about |g|²/(2λ) (λ a hessian eigenvalue),
 falls below the noise of G once max|Δln f| ≈ sqrt(noise·λ): 1e-9 to 1e-8 close to a critical point for cubics (noise
@@ -1143,8 +1201,9 @@ Returns `(single_phase, phases, w_incipient, v_incipient)`:
 - single phase: `phases = (phase, phase)` with the phase of the feed root; `w_incipient` is the incipient phase (the
   feed itself if the stability test found no non-trivial stationary point) and `v_incipient = (v_feed, v_w)`.
 
-`stationary_start`: `nothing`, or a `Ref` that receives `(tm = tm, phase = phase_z)` when the split starts from a
-stationary point of the stability test: its tm, and the phase of the feed root.
+`stationary_start`: `nothing`, or a `Ref` that receives `(tm = tm, phase = phase_z, test = test, i = i)` when the split
+starts from a stationary point of the stability test: its tm, the phase of the feed root, the result of the stability
+test (`tpd2`) and the index of that stationary point in it (for the retry after a collapse, `michelsen_collapse_retry`).
 """
 function michelsen_initial_split!(K,lnK,model,p,T,z,phases,equilibrium,dlnϕ_cache,method;wilson = true,stationary_start = nothing)
     if wilson && !is_lle(equilibrium)
@@ -1210,25 +1269,14 @@ function michelsen_stationary_split!(K,lnK,model,p,T,z,equilibrium,dlnϕ_cache,v
     stationary = Ref{Any}(nothing)
     result = tpd2(model,p,T,z,cache;reduced = true,lle,stationary)
     phase_z = result.data.phase
-    n = sum(z)
     for i in eachindex(result.tpd)
         w,vw = result.compositions[i],result.volumes[i]
         phase_w = michelsen_root_phase(model,T,w,vw,result.phases[i])
-        liquid_liquid = lle || (is_liquid(phase_z) && is_liquid(phase_w))
-        if liquid_liquid
-            is_vle(equilibrium) && continue
-            K .= n .* w ./ z
-            phases = (:liquid,:liquid)
-        elseif is_vapour(phase_w)
-            K .= n .* w ./ z
-            phases = (:liquid,:vapour)
-        else
-            K .= z ./ (n .* w)
-            phases = (:liquid,:vapour)
-        end
+        phases = michelsen_stationary_K!(K,z,w,phase_z,phase_w,equilibrium)
+        phases === nothing && continue
         lnK .= log.(K)
         verbose && @info "stability test: feed ($phase_z) unstable, tm = $(result.tpd[i]) at w = $w ($phase_w), phases $phases"
-        stationary_start === nothing || (stationary_start[] = (tm = result.tpd[i],phase = phase_z))
+        stationary_start === nothing || (stationary_start[] = (tm = result.tpd[i],phase = phase_z,test = result,i = i))
         return false,phases,w,vw
     end
     vz = volume(model,p,T,z,phase = phase_z)
@@ -1242,6 +1290,26 @@ function michelsen_stationary_split!(K,lnK,model,p,T,z,equilibrium,dlnϕ_cache,v
     end
     verbose && @info "stability test: feed ($phase_z) stable, single phase, no non-trivial stationary point"
     return true,(phase_z,phase_z),z,(vz,vz)
+end
+
+#=
+K-values (written to K) and phases of a split that starts at the stationary point w (phase_w, the phase at its root) of
+the stability test of the feed z (phase_z), by the rules of michelsen_stationary_split!. Returns the phases, or
+`nothing` for a liquid-liquid stationary point with :vle (K is then not written).
+=#
+function michelsen_stationary_K!(K,z,w,phase_z,phase_w,equilibrium)
+    n = sum(z)
+    if is_lle(equilibrium) || (is_liquid(phase_z) && is_liquid(phase_w))
+        is_vle(equilibrium) && return nothing
+        K .= n .* w ./ z
+        return (:liquid,:liquid)
+    elseif is_vapour(phase_w)
+        K .= n .* w ./ z
+        return (:liquid,:vapour)
+    else
+        K .= z ./ (n .* w)
+        return (:liquid,:vapour)
+    end
 end
 
 #phase of a composition w at its root volume vw (Π criterion), or `label` if that fails

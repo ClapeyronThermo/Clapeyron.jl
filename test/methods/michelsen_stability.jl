@@ -745,6 +745,30 @@ end
     end
 end
 
+# A split from a stationary point with tm < -1e-8 that collapses (also when it breaks down with NaN K-values in
+# successive substitution) is retried from the next stationary point of the same stability test, then from the
+# Rachford-Rice-based initialisation (before: a failure, NaN). PC-SAFT water/hexane at 474 K, 71.7 bar and 552 K,
+# 184.6 bar: the split from the vapour-like stationary point (lowest tm) fails in its first step; the liquid-liquid split
+# is the one that stability = false finds.
+@testset "MichelsenTPFlash: retry after the collapse of a split from a stationary point" begin
+    wh = PCSAFT(["water", "hexane"])
+    for (T, p, z) in ((474.172123933398, 7.165760080733209e6, [0.8384871383980812, 0.16151286160191883]),
+                      (552.181842832942, 1.8459380528251424e7, [0.9429982853851793, 0.05700171461482067]))
+        r = tp_flash2(wh, p, T, z, MichelsenTPFlash())
+        r_rr = tp_flash2(wh, p, T, z, MichelsenTPFlash(stability = false))
+        @test CL.numphases(r, true) == 2 && lnf_spread(wh, T, r) < 1e-8
+        @test r.data.vapour_idx == r_rr.data.vapour_idx
+        @test r.fractions ≈ r_rr.fractions atol = 1e-7
+        @test maximum(maximum(abs.(r.compositions[k] .- r_rr.compositions[k])) for k in 1:2) < 1e-7
+        err = try
+            tp_flash2(wh, p, T, z, MichelsenTPFlash(strict = true)); nothing
+        catch e
+            e
+        end
+        @test err === nothing
+    end
+end
+
 # noncondensables/nonvolatiles and a feed that the (unconstrained) stability test finds stable: the constrained split
 # from the Rachford-Rice-based initialisation (Wilson K-values), as with stability = false, not the feed as one phase.
 # PR methane/hexadecane at 400 K, 100 bar, z = [0.3, 0.7]: one liquid without constraints; with methane
