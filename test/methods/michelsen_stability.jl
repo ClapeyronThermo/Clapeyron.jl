@@ -799,6 +799,49 @@ end
     end
 end
 
+# A trace component at 1e-14 or 1e-15 (above the index-reduction threshold) in the Newton stage: its ideal-mixture
+# hessian term zᵢ/(lᵢvᵢ) ≈ 1e14-1e16 set the pivot tolerance of the modified Cholesky factorization (relative to the
+# largest element), which then replaced bulk pivots in every Newton step (before: NaN, max |Δln f| up to 8.6e-4). The
+# system is scaled before the factorization. SRK 7-component natural gas with a hexane trace (203 K, 57 atm) and a
+# nitrogen trace (210 K, 60 atm), pr4 with a water trace (350 K, 100 bar): the split without the trace component.
+@testset "MichelsenTPFlash: trace components in the Newton stage" begin
+    ng7 = SRK(["methane", "ethane", "propane", "butane", "pentane", "hexane", "nitrogen"])
+    CL.set_k!(ng7, zeros(7, 7))
+    z7 = [0.9430, 0.0270, 0.0074, 0.0049, 0.0027, 0.0010, 0.0140]
+    for (model, p, T, z0, k) in ((ng7, 57 * 101325.0, 203.0, z7, 6), (ng7, 60 * 101325.0, 210.0, z7, 7),
+                                 (pr4, 100e5, 350.0, [0.3, 0.1, 0.2, 0.4], 4))
+        z_ref = copy(z0); z_ref[k] = 0.0
+        r_ref = tp_flash2(model, p, T, z_ref ./ sum(z_ref), MichelsenTPFlash())
+        for τ in (1e-14, 1e-15)
+            z = copy(z0); z[k] = τ; z ./= sum(z)
+            r = tp_flash2(model, p, T, z, MichelsenTPFlash())
+            @test CL.numphases(r, true) == 2 && lnf_spread(model, T, r) < 1e-8      # the trace component included
+            @test r.fractions ≈ r_ref.fractions atol = 1e-7
+            _, failure, _ = CL.tp_flash_michelsen_result(model, p, T, z, MichelsenTPFlash())   # without the extra round
+            @test failure === nothing
+        end
+    end
+end
+
+# The scaled Newton system at a start on a phase boundary: PR propane/pentane (kij = 0.35) at 150 K, 50 bar from the
+# initial K-values of the Rachford-Rice-based initialisation (tp_flash_K0, from the Wilson K-values; both below one:
+# Rachford-Rice has no root, the initial point is the bubble point, β = 2.2e-16) with ss_iters = 0. A scale from the phase amounts, sqrt(lᵢvᵢ/zᵢ) ≈ sqrt(eps) there, made the curvature along the amount of
+# the incipient phase fall below the pivot tolerance of the factorization: Newton stayed at β = 0, one liquid with
+# tm = -10.6. The feed-based scale gives the liquid-liquid split of the default settings.
+@testset "MichelsenTPFlash: Newton stage from a start on a phase boundary" begin
+    ucst = PR(["propane", "pentane"]); CL.set_k!(ucst, symk(2, [(1,2)=>0.35]))
+    p, T, z = 50e5, 150.0, [0.5, 0.5]
+    K0 = CL.tp_flash_K0(ucst, p, T, z)
+    r_def = tp_flash2(ucst, p, T, z, MichelsenTPFlash())
+    @test CL.numphases(r_def, true) == 2 && both_liquid(ucst, T, r_def) && stable_split(ucst, p, T, r_def)
+    for kw in ((; stability = false), (; equilibrium = :lle), (; equilibrium = :lle, stability = false))
+        r = tp_flash2(ucst, p, T, z, MichelsenTPFlash(; kw..., K0, ss_iters = 0))
+        @test CL.numphases(r, true) == 2 && lnf_spread(ucst, T, r) < 1e-8 && stable_split(ucst, p, T, r)
+        @test r.fractions ≈ r_def.fractions atol = 1e-7
+        @test g_rt(ucst, p, T, r) ≈ g_rt(ucst, p, T, r_def) atol = 1e-9
+    end
+end
+
 # noncondensables/nonvolatiles and a feed that the (unconstrained) stability test finds stable: the constrained split
 # from the Rachford-Rice-based initialisation (Wilson K-values), as with stability = false, not the feed as one phase.
 # PR methane/hexadecane at 400 K, 100 bar, z = [0.3, 0.7]: one liquid without constraints; with methane
