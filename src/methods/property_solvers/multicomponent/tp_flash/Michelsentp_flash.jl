@@ -49,7 +49,9 @@ own flash), after Michelsen [1, 2] and Michelsen & Mollerup [3, ch. 9-10]:
    flash came from the stability test.
 8. With `check_stability = true`, step 7 applies to every converged two-phase result (also from the Wilson K-values,
    with `stability = false`, or from an initial point). If the kept split is still unstable, a third phase exists: the
-   two-phase result is returned (with a message if `verbose`), or an error is thrown with `strict = true`.
+   two-phase result is returned (with a message if `verbose`), or an error is thrown with `strict = true`. With
+   `equilibrium = :vle` or `:lle` the restarts pair only the allowed phase kinds, so the kept split can also stay
+   unstable because a split of the excluded kind has a lower Gibbs energy; the message then names both possibilities.
 
 With an initial point (`K0`, `x0` and `y0`, or `flash_result`), or with `stability = false`, steps 1, 2 and 5 are
 replaced by the Rachford-Rice-based initialisation described below; steps 3, 4, 6 and 8 apply.
@@ -86,12 +88,13 @@ stability-based procedure for activity models is planned as a later extension.
   split starts from the Wilson K-values or from the stability test, and a single phase is only returned when the
   stability test confirms it. `false` keeps the Rachford-Rice-based initialisation.
 - `strict`: equation-of-state models only. If `true`, an error is thrown instead of returning a NaN-filled result (see
-  Failed results below), and when `check_stability` finds that a third phase exists. `false` by default.
+  Failed results below), and when `check_stability` finds the kept split still unstable (step 8). `false` by default.
 - `check_stability`: equation-of-state models only. If `true`, every converged two-phase result is verified and, if
   unstable, restarted as in step 7 (step 8). Both phases share the tangent plane, so one stability test is enough:
   phase x, with dᵢ = ln fᵢ(x), the other phase being a trivial solution of the test. If the kept split still has a
-  trial phase with tm < -1e-8, a third phase exists: the two-phase result is returned (with a message if `verbose`),
-  or an error is thrown with `strict = true`. `false` by default: then only the splits that started from the stability
+  trial phase with tm < -1e-8, a third phase exists (with `equilibrium = :vle` or `:lle`: a third phase, or a split of
+  the excluded kind with a lower Gibbs energy): the two-phase result is returned (with a message if `verbose`), or an
+  error is thrown with `strict = true`. `false` by default: then only the splits that started from the stability
   test are verified (step 7), and nothing is reported. Steps 7 and 8 are skipped when `noncondensables` or
   `nonvolatiles` keep a component out of a phase, as the tangent plane is then not an equilibrium condition for that
   component.
@@ -477,10 +480,11 @@ split that started from the stability test of the feed, and for every converged 
 check_stability. The stability test of the split (michelsen_split_tpd): if its lowest-tm trial phase w has
 tm < MICHELSEN_TM_UNSTABLE, two new splits start from w paired with x and with y (michelsen_pair_start), one round,
 and a converged two-phase split with a lower Gibbs energy replaces the result (michelsen_replaces). With
-check_stability, a kept split that is still unstable means that a third phase exists: an error with `strict`,
-otherwise a message with `verbose`. The stability test is not repeated when no new split replaced the result.
-Skipped for single-phase results, and when noncondensables or nonvolatiles keep a component out of a phase: the
-tangent plane is then not an equilibrium condition for that component.
+check_stability, a kept split that is still unstable means that a third phase exists (with :vle or :lle, or a split of
+the excluded kind with a lower Gibbs energy): an error with `strict`, otherwise a message with `verbose`. The
+stability test is not repeated when no new split replaced the result. Skipped for single-phase results, and when
+noncondensables or nonvolatiles keep a component out of a phase: the tangent plane is then not an equilibrium
+condition for that component.
 =#
 function michelsen_verify(model,p,T,z,result,method)
     any(iszero,result.fractions) && return result
@@ -513,7 +517,13 @@ function michelsen_verify(model,p,T,z,result,method)
         unstable === nothing && return result
         tm,_,phase_w = unstable
     end
-    msg = "MichelsenTPFlash: two-phase result is unstable (tm = $tm); a third phase exists"
+    if is_unknown(method.equilibrium)
+        msg = "MichelsenTPFlash: two-phase result is unstable (tm = $tm); a third phase exists"
+    else
+        #:vle and :lle restart only the allowed pairs: the lower Gibbs energy can belong to a split of the excluded kind
+        msg = "MichelsenTPFlash: two-phase result is not globally stable (tm = $tm): a third phase, or a split with a " *
+              "lower Gibbs energy excluded by equilibrium = :$(method.equilibrium), exists"
+    end
     method.strict && error(msg)
     method.verbose && @info "$msg (trial phase: $phase_w)."
     return result

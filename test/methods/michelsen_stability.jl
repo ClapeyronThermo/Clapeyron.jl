@@ -766,3 +766,28 @@ end
         @test_throws ErrorException tp_flash2(pr4, p, T, z, MichelsenTPFlash(equilibrium = :lle, strict = true))
     end
 end
+
+# check_stability under equilibrium = :lle or :vle: the restarts pair only the allowed phase kinds, so a kept split can
+# stay unstable because a split of the excluded kind has a lower Gibbs energy (two phases, no third phase), and the
+# message says so. PR propane/pentane with kij = 0.35 (a synthetic system with liquid-liquid splitting) at 326.06 K,
+# 20 bar, :lle: the global minimum is a vapour-liquid split. Toluene/benzene/water (Lapene et al. 2010) at 343 K,
+# 1 atm, :vle: two liquids.
+@testset "MichelsenTPFlash: check_stability message under equilibrium = :lle and :vle" begin
+    ucst = PR(["propane", "pentane"]); CL.set_k!(ucst, symk(2, [(1,2)=>0.35]))
+    ω = [0.262, 0.212, 0.344]
+    wbt = PR(["toluene", "benzene", "water"]; userlocations = (; Tc = [593.0, 562.0, 647.0], Pc = [4.10e6, 4.89e6, 22.05e6],
+             Mw = [92.13, 78.11, 18.02], acentricfactor = ω, k = zeros(3, 3)), alpha_userlocations = (; acentricfactor = ω))
+    for (model, p, T, z, eq) in ((ucst, 2.0e6, 326.059075692708, [0.5, 0.5], :lle), (wbt, 101325.0, 343.0, [0.01, 0.70, 0.29], :vle))
+        err = try
+            tp_flash2(model, p, T, z, MichelsenTPFlash(equilibrium = eq, check_stability = true, strict = true)); nothing
+        catch e
+            e
+        end
+        @test err isa ErrorException && startswith(err.msg, "MichelsenTPFlash: two-phase result is not globally stable (tm = ")
+        @test occursin("excluded by equilibrium = :$eq", err.msg) && !occursin("a third phase exists", err.msg)
+        logger = Test.TestLogger(min_level = Base.CoreLogging.Info)
+        r = Base.CoreLogging.with_logger(() -> tp_flash2(model, p, T, z, MichelsenTPFlash(equilibrium = eq, check_stability = true, verbose = true)), logger)
+        @test CL.numphases(r, true) == 2
+        @test any(l -> occursin("excluded by equilibrium = :$eq", string(l.message)), logger.logs)
+    end
+end
