@@ -747,9 +747,9 @@ function xy_flash_ad(result,tup,tup_primal,spec1,spec2)
         ∂comps,∂β,∂volumes,∂T = xy_input_to_result(∂spec,∂x,np,nc,z)
 
         if spec1 == pressure
-            ∂p = oftype(∂T,val1)
+            ∂p,∂T = promote(val1,∂T)
         elseif spec2 == pressure
-            ∂p = oftype(∂T,val2)
+            ∂p,∂T = promote(val2,∂T)
         else
             ∂p = pressure(model,∂volumes[end],∂T,∂comps[end])
         end
@@ -808,9 +808,9 @@ function xy_flash_ad1(result,tup,tup_primal,spec1,spec2)
     ∂comps = __xy_flash_ad1_fill1(result.compositions,∂comp1)
     ∂volumes = __xy_flash_ad1_fill1(result.volumes,∂v / ∂β1)
     if spec1 == pressure
-        ∂p = oftype(∂T,val1)
+        ∂p,∂T = promote(val1,∂T)
     elseif spec2 == pressure
-        ∂p = oftype(∂T,val2)
+        ∂p,∂T = promote(val2,∂T)
     else
         ∂p = pressure(model,∂v,∂T,∂comp1)
     end

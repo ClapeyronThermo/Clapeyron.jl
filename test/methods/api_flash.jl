@@ -391,6 +391,16 @@
 
         @test Clapeyron.Solvers.derivative(dflash,1.0) ≈ testutils_fd_derivative(dflash,1.0) rtol = 1e-5
         @test Clapeyron.Solvers.derivative(dflash,1.5) ≈ testutils_fd_derivative(dflash,1.5) rtol = 1e-5
+
+        #pressure as the dual variable with a Float64 temperature (and the reverse), two phases at 200 K, 1 bar.
+        #Central differences with a relative step of 1e-4: their truncation error, estimated from the difference to the
+        #central difference at twice the step, is at most 1.4e-6 relative (vapour fraction in T).
+        flash_p(s) = Clapeyron.tp_flash2(admodel,1e5*s,200.0,[0.5,0.5],MichelsenTPFlash())
+        flash_T(s) = Clapeyron.tp_flash2(admodel,1e5,200.0*s,[0.5,0.5],MichelsenTPFlash())
+        for f in (flash_p,flash_T), g in (r -> r.fractions[2],r -> r.compositions[1][1],r -> r.volumes[2])
+            fs(s) = g(f(s))
+            @test Clapeyron.Solvers.derivative(fs,1.0) ≈ (fs(1.0 + 1e-4) - fs(1.0 - 1e-4))/2e-4 rtol = 1e-5
+        end
     end
 
     @testset "Convex envelope method" begin
