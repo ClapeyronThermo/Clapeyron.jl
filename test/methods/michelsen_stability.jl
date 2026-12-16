@@ -679,3 +679,21 @@ end
     r4 = tp_flash2(pr4, 50e5, 350.0, [0.3, 0.0, 0.2, 0.5], MichelsenTPFlash(ss_iters = 0, second_order = false))
     @test !any(iszero, r4.fractions)
 end
+
+# A single-phase result whose active phase has a NaN volume is a failed flash: NaN-filled, and `strict` throws. PC-SAFT
+# water/hexane at 300 K, 1 bar from a liquid-liquid initial point with one successive substitution step: the split
+# collapses onto the y phase of the vapour-liquid pair, and the feed has no vapour root.
+@testset "MichelsenTPFlash: a single-phase result with NaN is a failed flash" begin
+    wh = PCSAFT(["water", "hexane"])
+    p, T, z = 1e5, 300.0, [0.5, 0.5]
+    kw = (; x0 = [0.006784318499559065, 0.9932156815004409], y0 = [0.9999819609313855, 1.8039068614540815e-5], K_tol = 1e-12,
+          ss_iters = 1, nacc = 0)
+    r = tp_flash2(wh, p, T, z, MichelsenTPFlash(; kw...))
+    @test all(isnan, r.fractions) && all(isnan, r.volumes) && all(c -> all(isnan, c), r.compositions)
+    err = try
+        tp_flash2(wh, p, T, z, MichelsenTPFlash(; kw..., strict = true)); nothing
+    catch e
+        e
+    end
+    @test err isa ErrorException && startswith(err.msg, "MichelsenTPFlash did not converge: single phase with a non-finite")
+end

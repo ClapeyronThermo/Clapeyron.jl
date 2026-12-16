@@ -79,8 +79,8 @@ stability-based procedure for activity models is planned as a later extension.
 - `stability`: equation-of-state models only. If `true` (default) and no initial point is given, steps 1, 2 and 5: the
   split starts from the Wilson K-values or from the stability test, and a single phase is only returned when the
   stability test confirms it. `false` keeps the Rachford-Rice-based initialisation.
-- `strict`: equation-of-state models only. If `true`, an error is thrown instead of returning a NaN-filled result when
-  the convergence check fails, and when `check_stability` finds that a third phase exists. `false` by default.
+- `strict`: equation-of-state models only. If `true`, an error is thrown instead of returning a NaN-filled result (see
+  Failed results below), and when `check_stability` finds that a third phase exists. `false` by default.
 - `check_stability`: equation-of-state models only. If `true`, every converged two-phase result is verified and, if
   unstable, restarted as in step 7 (step 8). Both phases share the tangent plane, so one stability test is enough:
   phase x, with dᵢ = ln fᵢ(x), the other phase being a trivial solution of the test. If the kept split still has a
@@ -110,7 +110,8 @@ We can get the amount of active phases using [`Clapeyron.numphases(result,true)`
 
 For equation-of-state models, a two-phase result that fails the convergence check (step 6), including a split that
 collapsed to one phase although the feed is unstable (step 5), is NaN-filled: NaN phase fractions, compositions,
-volumes and Gibbs energy. With `strict = true`, an error is thrown instead. For the other models, a failure of the
+volumes and Gibbs energy. So is a single-phase result whose active phase has a non-finite volume or composition (for
+example, no root of that phase at the feed composition). With `strict = true`, an error is thrown instead. For the other models, a failure of the
 Rachford-Rice material balance gives NaN phase fractions and volumes, with the feed as both compositions.
 
 ### Incipient phase of single-phase results (equation-of-state models)
@@ -378,9 +379,12 @@ end
 #=
 Returns the FlashResult, `failure` and `from_test`. `failure`: `nothing`, or the criterion of the convergence check
 that failed (with michelsen_checked). A checked two-phase result returns the volumes of its compositions
-(michelsen_convergence); a failed one is NaN-filled (fractions, compositions, volumes and g). Single-phase results
-(β = 0 or 1 by construction) are not checked. `from_test`: the split started from a stationary point of the stability
-test of the feed (michelsen_stationary_split!, stability-based flow). `start`: see tp_flash_michelsen.
+(michelsen_convergence); a failed one is NaN-filled (fractions, compositions, volumes and g). A single-phase result
+(β = 0 or 1 by construction) fails, and is NaN-filled, if the volume or the composition of its active phase is not
+finite (e.g. no root of that phase at the feed composition). Its incipient phase is not checked: a valid single-phase
+result can carry a NaN volume there (no root of that phase at the incipient composition). `from_test`: the split
+started from a stationary point of the stability test of the feed (michelsen_stationary_split!, stability-based flow).
+`start`: see tp_flash_michelsen.
 =#
 function tp_flash_michelsen_result(model,p,T,z,method,equilibrium = method.equilibrium;start = nothing)
     from_test = Ref(false)
@@ -394,13 +398,18 @@ function tp_flash_michelsen_result(model,p,T,z,method,equilibrium = method.equil
     failure = nothing
     if michelsen_checked(method,model) && !(iszero(β) || isone(β))
         failure,vx,vy = michelsen_convergence(model,p,T,z,x,y,β,v,(:liquid,lle ? :liquid : :vapour),michelsen_lnf_tol(method))
-        if failure === nothing
-            v = (vx,vy)
-        else
-            method.verbose && @info "MichelsenTPFlash did not converge: $failure. Returning a NaN-filled result."
-            β = zero(β)/zero(β)
-            x,y,v = fill(β,length(x)),fill(β,length(y)),(β,β)
+        failure === nothing && (v = (vx,vy))
+    elseif michelsen_checked(method,model)
+        #single phase: the active phase is x for β = 0 and y for β = 1
+        w_active,v_active = iszero(β) ? (x,v[1]) : (y,v[2])
+        if !isfinite(v_active) || !all(isfinite,w_active)
+            failure = "single phase with a non-finite volume or composition (v = $v_active)"
         end
+    end
+    if failure !== nothing
+        method.verbose && @info "MichelsenTPFlash did not converge: $failure. Returning a NaN-filled result."
+        β = zero(β)/zero(β)
+        x,y,v = fill(β,length(x)),fill(β,length(y)),(β,β)
     end
     vapour_idx = lle ? -1 : 2
     volumes = [v[1],v[2]]
