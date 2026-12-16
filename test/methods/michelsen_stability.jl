@@ -674,10 +674,32 @@ end
         @test r0.fractions ≈ r.fractions atol = 1e-8
         @test lnf_spread(c1c3, T, r0) < 1e-8
     end
-    # pr4 without CO2 at 350 K, 50 bar: BFGS from x = y = z ended on the feed as a single vapour (tm = -37 against a
-    # water-rich liquid), returned as a converged result
+    # pr4 without CO2 at 350 K, 50 bar (a split from the Wilson K-values): BFGS from x = y = z ended on the feed as a
+    # single vapour (tm = -37 against a water-rich liquid), returned as a converged result. From the Rachford-Rice split
+    # it stops above the convergence check (max |Δln f| = 1.2e-2): a NaN-filled failure, as with ss_iters = 1
     r4 = tp_flash2(pr4, 50e5, 350.0, [0.3, 0.0, 0.2, 0.5], MichelsenTPFlash(ss_iters = 0, second_order = false))
-    @test !any(iszero, r4.fractions)
+    @test all(isnan, r4.fractions) && all(isnan, r4.volumes)
+    @test all(c -> isequal(c, [NaN, 0.0, NaN, NaN]), r4.compositions)      # the absent CO2 keeps its zero
+    err = try
+        tp_flash2(pr4, 50e5, 350.0, [0.3, 0.0, 0.2, 0.5], MichelsenTPFlash(ss_iters = 0, second_order = false, strict = true)); nothing
+    catch e
+        e
+    end
+    @test err isa ErrorException && startswith(err.msg, "MichelsenTPFlash did not converge: max |Δln f| = ")
+    # SRK 7-component natural gas at 203 K, 57 atm (Michelsen 1982b, Table 1, point F): the split starts from a
+    # stationary point of the stability test, whose initial point includes the first composition step, so ss_iters = 0
+    # gives the verified split of ss_iters = 1 (before: NaN, the Rachford-Rice root of the stationary-point K-values is
+    # the incipient phase, β = 0)
+    ng7 = SRK(["methane", "ethane", "propane", "butane", "pentane", "hexane", "nitrogen"])
+    CL.set_k!(ng7, zeros(7, 7))
+    p7, T7, z7 = 5.775525e6, 203.0, [0.9430, 0.0270, 0.0074, 0.0049, 0.0027, 0.0010, 0.0140]
+    for kw in (NamedTuple(), (; second_order = false), (; second_order = true), (; K_tol = 1e-4))
+        r0 = tp_flash2(ng7, p7, T7, z7, MichelsenTPFlash(; ss_iters = 0, kw...))
+        r1 = tp_flash2(ng7, p7, T7, z7, MichelsenTPFlash(; ss_iters = 1, kw...))
+        @test CL.numphases(r1, true) == 2 && lnf_spread(ng7, T7, r1) < max(1e-8, get(kw, :K_tol, 0.0))
+        @test r0.fractions ≈ r1.fractions atol = 1e-12
+        @test all(k -> isapprox(r0.compositions[k], r1.compositions[k], atol = 1e-12), 1:2)
+    end
 end
 
 # A single-phase result whose active phase has a NaN volume is a failed flash: NaN-filled, and `strict` throws. PC-SAFT

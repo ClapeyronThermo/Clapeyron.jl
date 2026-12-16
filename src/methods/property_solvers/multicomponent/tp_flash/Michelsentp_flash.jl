@@ -75,7 +75,8 @@ stability-based procedure for activity models is planned as a later extension.
   A `K_tol` above its default also loosens the convergence check (step 6) to max |Δln f| ≤ `K_tol`.
 - `ss_iters`: number of Successive Substitution iterations to perform. By default 15 for equation-of-state models and 21 otherwise.
   With `ss_iters = 0`, the second-order stage of equation-of-state models starts from the Rachford-Rice split of the
-  initial K-values.
+  initial K-values; for a split from a stationary point of the stability test (step 2), the initial point includes the
+  first SS step from that point (Kᵢ = φᵢ(x)/φᵢ(y)), so `ss_iters = 0` and `1` give the same result.
 - `nacc`: accelerate successive substitution method every nacc steps. Should be an integer bigger than 3. Set to 0 for no acceleration.
 - `second_order`: `true` to minimize the Gibbs energy with the analytical hessian, `false` for BFGS. By default
   (`nothing`, resolved for the model) `true` for equation-of-state models (Newton's method of step 4) and `false`
@@ -696,6 +697,13 @@ function tp_flash_michelsen(model_full::EoSModel, p, T, z_full, method = Michels
         phasex,phasey = phases
         wilson_split = w === nothing
         from_test === nothing || (from_test[] = !wilson_split)
+        #a split from a stationary point is built around its first composition step (Kᵢ = φᵢ(x)/φᵢ(y) at the
+        #stationary point; the Rachford-Rice root of the initial K-values is the incipient phase itself, β = 0 or 1):
+        #with ss_iters = 0 that step is part of the initial point, as the first SS iteration
+        if !wilson_split && itss == 0
+            verbose && @info "ss_iters = 0: the composition step from the stationary point is part of the initial point."
+            itss = 1
+        end
     elseif is_vle(equilibrium) || is_unknown(equilibrium)
         # VLE correlation for K
         verbose && @info "K0 calculated via pure VLE correlation"
