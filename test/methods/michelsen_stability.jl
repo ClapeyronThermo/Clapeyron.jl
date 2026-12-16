@@ -697,3 +697,28 @@ end
     end
     @test err isa ErrorException && startswith(err.msg, "MichelsenTPFlash did not converge: single phase with a non-finite")
 end
+
+# A split from a stationary point with tm ≥ -1e-8 (the threshold of the verification of a split) that collapses to one
+# phase: the feed is stable to that tolerance and is returned as one phase, as a stable feed (before: a failure, NaN).
+# SRK 7-component natural gas (Michelsen 1982b, kij = 0) 1e-8 below its bubble pressure at 200 K (stationary point
+# tm = -4.6e-10), and 1e-6 inside the liquid end of the tie line at 203 K, 57 atm (tm = -2.4e-9).
+@testset "MichelsenTPFlash: collapse of a split from a stationary point near the tangent plane" begin
+    ng7 = SRK(["methane", "ethane", "propane", "butane", "pentane", "hexane", "nitrogen"])
+    CL.set_k!(ng7, zeros(7, 7))
+    z7 = [0.943, 0.027, 0.0074, 0.0049, 0.0027, 0.001, 0.014]
+    ztl = [0.9194413088607831, 0.03771123695082167, 0.012845637971434069, 0.0101015635757522, 0.006337469488284906,
+           0.002579362408048186, 0.01098342074487593]
+    for (p, T, z) in ((5.490580528931948e6, 200.0, z7), (5.775525e6, 203.0, ztl))
+        r = tp_flash2(ng7, p, T, z, MichelsenTPFlash())
+        i = findfirst(!iszero, r.fractions)
+        @test CL.numphases(r, true) == 1
+        @test r.compositions[i] ≈ z ./ sum(z)
+        @test r.volumes[i] ≈ volume(ng7, p, T, z, phase = :liquid) rtol = 1e-10
+        err = try
+            tp_flash2(ng7, p, T, z, MichelsenTPFlash(strict = true)); nothing
+        catch e
+            e
+        end
+        @test err === nothing
+    end
+end
