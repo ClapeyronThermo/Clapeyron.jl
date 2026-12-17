@@ -309,6 +309,7 @@ function tp_flash_multi(model,p,T,nn,options = MultiPhaseTPFlash())
         verbose && @info("[MPFLASH] final cleanup: removed duplicate/degenerate phases")
     end
 
+    multiphase_lone_phase!(model,p,T,z,_result)
     set_idx_vapour!(idx_vapour,model,result)
     idx_vapour_final = iszero(idx_vapour[]) ? -1 : idx_vapour[]
 
@@ -906,6 +907,12 @@ function _add_phases!(model,p,T,z,_result,cache,options)
                 β[jj] = β0*β2
                 comps[jj] = x2
                 volumes[jj] = v2
+                #phase jj now holds the trial composition: its vapour label follows the trial
+                if is_vapour(identify_phase(model,p,T,x2,vol = v2))
+                    idx_vapour[] = jj
+                elseif idx_vapour[] == jj
+                    idx_vapour[] = 0
+                end
                 if iszero(knew)
                     #new incipient phase
                     push!(comps,x1)
@@ -960,6 +967,19 @@ function _replace_phase!(model,p,T,z,_result,tpds,found_tpd,found_tpd_volumes,ph
     return true
 end
 
+#a single remaining phase is the feed: it holds all the material, so its composition is z and its fraction is 1.
+#returns true if it changed anything.
+function multiphase_lone_phase!(model,p,T,z,_result)
+    result, idx_vapour = _result
+    isone(numphases(result)) || return false
+    comps, β, volumes = result.compositions,result.fractions,result.volumes
+    copyto!(comps[1],z)
+    β[1] = 1
+    volumes[1] = volume(model,p,T,z)
+    idx_vapour[] = is_vapour(identify_phase(model,p,T,z,vol = volumes[1])) ? 1 : 0
+    return true
+end
+
 #find the phase with the minimum βi. if mixing that phase with any other phase generates
 #a more stable phase, remove it
 function _remove_phases!(model,p,T,z,_result,cache,options)
@@ -981,6 +1001,7 @@ function _remove_phases!(model,p,T,z,_result,cache,options)
     end
 
     if numphases(result) == 1
+        multiphase_lone_phase!(model,p,T,z,_result)
         return true
     end
 
@@ -992,7 +1013,10 @@ function _remove_phases!(model,p,T,z,_result,cache,options)
         #remove all phases with negative values
         delete_phase!(result,β_remove)
         #a single phase cannot be reconstituted, it needs a stability test instead
-        isone(numphases(result)) && return true
+        if isone(numphases(result))
+            multiphase_lone_phase!(model,p,T,z,_result)
+            return true
+        end
 
         #add a new phase and reconstitute it
         push!(comps,similar(comps[1]))

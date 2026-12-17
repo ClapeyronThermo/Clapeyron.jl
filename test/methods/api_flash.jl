@@ -205,6 +205,33 @@
         @test sum(trial664 .* (lnf664(trial664) .- ref664)) > -1e-6
     end
 
+    @testset "MultiPhaseTPFlash: a lone remaining phase is the feed" begin
+        m_lone = PR(["methane", "nonane", "water"])
+        p_lone, T_lone, z_lone = 240e5, 310.0, [0.4, 0.2, 0.4]
+        r_lone = Clapeyron.tp_flash2(m_lone, p_lone, T_lone, z_lone, MultiPhaseTPFlash())  # liquid-liquid
+        @test Clapeyron.numphases(r_lone) == 2
+        @test r_lone.fractions ≈ [0.39154956, 0.60845044] atol = 1e-6
+        @test maximum(abs.(sum(r_lone.fractions .* r_lone.compositions) .- z_lone)) < 1e-10
+        x1_lone, x2_lone = [0.0001714116, 7.094633e-18, 0.9998286], [0.6572974, 0.3287038, 0.01399876]
+        res_lone = Clapeyron.FlashResult(p_lone, T_lone, [copy(x1_lone), copy(x2_lone)], [1.0, 0.0], [2.149555e-5, 9.646284e-5]; sort = false)
+        Clapeyron._remove_phases!(m_lone, p_lone, T_lone, z_lone, (res_lone, Ref(0)), nothing, MultiPhaseTPFlash())
+        @test Clapeyron.numphases(res_lone) == 1
+        @test res_lone.compositions[1] ≈ z_lone
+        @test res_lone.fractions == [1.0]
+        #a vapour trial split from the lone feed phase must carry the vapour label into the two-phase iteration (full_tpd start)
+        m_lvl = SRK(["methane", "propane"])
+        p_lvl, T_lvl, z_lvl = 1e5, 150.0, [0.7, 0.3]
+        r_lvl = Clapeyron.tp_flash2(m_lvl, p_lvl, T_lvl, z_lvl, MultiPhaseTPFlash(full_tpd = true))
+        @test Clapeyron.numphases(r_lvl) == 2
+        if Clapeyron.numphases(r_lvl) == 2
+            phase_lvl(v) = v == maximum(r_lvl.volumes) ? :vapour : :liquid
+            lnf_lvl = [log.(r_lvl.compositions[k] .* fugacity_coefficient(m_lvl, p_lvl, T_lvl, r_lvl.compositions[k], phase = phase_lvl(r_lvl.volumes[k]))) for k in 1:2]
+            @test maximum(abs.(lnf_lvl[1] .- lnf_lvl[2])) < 1e-8
+            @test maximum(abs.(sum(r_lvl.fractions .* r_lvl.compositions) .- z_lvl)) < 1e-8
+            @test maximum(abs.(r_lvl.compositions[1] .- r_lvl.compositions[2])) > 0.1
+        end
+    end
+
     GC.gc()
 
     @testset "Michelsen Algorithm" begin
