@@ -392,3 +392,18 @@ end
         @test copy(first(C.lnϕ(model, 10e5, 280.0, z, cache; phase = :liquid))) ≈ first(C.lnϕ(model, 10e5, 280.0, z; phase = :liquid)) rtol = 1e-12
     end
 end
+
+#`modified_∂lnϕ∂n` without a ∂lnϕ_cache builds its own (HessianConfig of StaticForwardDiffTags): same result as with a cache
+@testset "modified_∂lnϕ∂n without a cache" begin
+    C = Clapeyron
+    model = PR(["methane", "propane"])
+    p, T, z = 50e5, 250.0, [0.5, 0.5]
+    for phase in (:liquid, :vapour)
+        cache = C.∂lnϕ_cache(model, p, T, z, Val{false}())
+        lnϕ_c, H_c, v_c = deepcopy(C.modified_∂lnϕ∂n(model, p, T, z, cache; phase))
+        lnϕ_n, H_n, v_n = C.modified_∂lnϕ∂n(model, p, T, z, nothing; phase)
+        @test isapprox(lnϕ_n, lnϕ_c; rtol = 1e-12)
+        @test isapprox(H_n, H_c; rtol = 1e-12)
+        @test isapprox(v_n, v_c; rtol = 1e-12)
+    end
+end
