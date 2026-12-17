@@ -140,3 +140,74 @@ end
         @test r.data.g ≈ g_lone rtol = 1e-12
     end
 end
+
+"Kuhn-Tucker conditions of a converged multiphase Rachford-Rice return: |gₖ| ≤ tol for βₖ > 0, gₖ ≥ -tol for βₖ == 0"
+mp_rr_kkt(β, g; tol = 1e-10) = all(k -> β[k] > 0 ? abs(g[k]) <= tol : (β[k] == 0 && g[k] >= -tol), eachindex(β))
+
+@testset "multiphase Rachford-Rice (Q-function): known solution, removal, reactivation, more phases than components" begin
+    # equal fugacities by construction: φᵢₖ = 1/yᵢₖ and z = Σ βₖ yₖ (Michelsen & Mollerup 2007, ch. 11, eqs. 10-14)
+    Y = [[0.7, 0.2, 0.1], [0.1, 0.8, 0.1], [0.05, 0.15, 0.8]]; βt = [0.3, 0.3, 0.4]
+    z = sum(βt .* Y); lnφ = [-log.(y) for y in Y]
+    β, g, ok = CL.multiphase_rachford_rice!([1/3, 1/3, 1/3], lnφ, z)
+    @test ok
+    @test β ≈ βt atol = 1e-10
+    @test maximum(abs, g) <= 1e-10
+    @test mp_rr_kkt(β, g)
+    comps = [zeros(3) for _ in 1:3]; CL.multiphase_rr_compositions!(comps, β, lnφ, z)
+    @test all(isapprox.(comps, Y; atol = 1e-10))
+    # removal: a fourth phase with Σᵢ zᵢ/(Eᵢ φᵢ₄) = 0.5 at the solution (gradient +0.5) ends at β = 0
+    lnφ4 = vcat(lnφ, [-log.(0.5 .* [0.2, 0.3, 0.5])])
+    β4, g4, ok4 = CL.multiphase_rachford_rice!([0.25, 0.25, 0.25, 0.25], lnφ4, z)
+    @test ok4 && β4[4] == 0
+    @test β4[1:3] ≈ βt atol = 1e-10
+    @test g4[4] ≈ 0.5 atol = 1e-10
+    @test mp_rr_kkt(β4, g4)
+    # reactivation: phase 3 starts inactive (β = 0) and is reintroduced
+    βr, gr, okr = CL.multiphase_rachford_rice!([0.5, 0.5, 0.0], lnφ, z)
+    @test okr
+    @test βr ≈ βt atol = 1e-10
+    @test mp_rr_kkt(βr, gr)
+    # three phases, two components (singular Hessian without the 1e-10 diagonal)
+    Y2 = [[0.9, 0.1], [0.1, 0.9]]; z2 = 0.5 .* Y2[1] .+ 0.5 .* Y2[2]
+    lnφ3 = [-log.(Y2[1]), -log.(Y2[2]), -log.(0.25 .* [1.0, 1.0])]
+    β3, g3, ok3 = CL.multiphase_rachford_rice!([1/3, 1/3, 1/3], lnφ3, z2)
+    @test ok3 && β3[3] == 0
+    @test β3[1:2] ≈ [0.5, 0.5] atol = 1e-9
+    @test mp_rr_kkt(β3, g3)
+end
+
+@testset "multiphase Rachford-Rice (Q-function): overshoot removal, failure contract, near-identical phases, tiny Eᵢ" begin
+    # removal with no more phases than components: the first Newton step from equal fractions takes β₃ below zero and
+    # is cut to β₃ = 0 (Michelsen & Mollerup 2007, ch. 11, step iii); the third phase has gradient +0.3 at the solution
+    Y = [[0.7, 0.2, 0.1], [0.1, 0.3, 0.6]]; βt = [0.45, 0.55]
+    z = sum(βt .* Y); lnφ = vcat([-log.(y) for y in Y], [-log.(0.7 .* [0.2, 0.5, 0.3])])
+    β, g, ok = CL.multiphase_rachford_rice!([1/3, 1/3, 1/3], lnφ, z)
+    @test ok && β[3] == 0
+    @test β[1:2] ≈ βt atol = 1e-10
+    @test g[3] ≈ 0.3 atol = 1e-10
+    @test mp_rr_kkt(β, g)
+    # failure contract: false, with β ≥ 0 and the inactive phases at exactly 0
+    β, g, ok = CL.multiphase_rachford_rice!([0.9, 0.1, 0.0], lnφ, z; maxiter = 0)
+    @test !ok && all(>=(0), β) && β[3] == 0
+    β, g, ok = CL.multiphase_rachford_rice!([0.0, 0.0, 0.0], lnφ, z)
+    @test !ok && all(iszero, β)
+    @test !CL.multiphase_rachford_rice!([NaN, 0.5, 0.5], lnφ, z)[3]
+    @test !CL.multiphase_rachford_rice!([1/3, 1/3, 1/3], [lnφ[1], [NaN, 0.0, 0.0], lnφ[3]], z)[3]
+    # two nearly identical phases and a marginal fourth phase (gradient -1.6e-10 when it is reactivated): after a cut
+    # step the active residuals are just under tol, and amplified by the ill-conditioned Hessian they would turn the
+    # entering phase's Newton step negative, so that it is dropped at once and reactivated again, without end
+    lnφn = [[1.0526426395762711, 1.4490970308265645, 1.6481100053507491, 1.497045510076917],
+        [1.052685090884176, 1.4497012711341906, 1.6477220716209349, 1.4966792533165294],
+        [3.4891878129820952, 2.827460916167323, 0.4342076434041586, 1.3373757177053545],
+        [2.2339988388981316, 1.0066790892630617, 2.282782225502758, 0.8545604945902225]]
+    zn = [0.26625929905727747, 0.18910691458401713, 0.3107506902501938, 0.2338830961085116]
+    β, g, ok = CL.multiphase_rachford_rice!([0.0, 0.16233212643588624, 0.6279443026783961, 0.0686621441639973], lnφn, zn)
+    @test ok && mp_rr_kkt(β, g)
+    # a trace component held almost only by the phase that leaves (Eᵢ ~ 1e-200 without it)
+    Yu = [[0.7, 0.3 - 1e-200, 1e-200], [0.2, 0.8 - 3e-200, 3e-200]]; βu = [0.5, 0.5]
+    zu = sum(βu .* Yu); lnφu = vcat([-log.(y) for y in Yu], [-log.([0.1, 0.1, 0.5])])
+    β, g, ok = CL.multiphase_rachford_rice!([0.4, 0.4, 0.2], lnφu, zu)
+    @test ok && β[3] == 0
+    @test β[1:2] ≈ βu atol = 1e-10
+    @test mp_rr_kkt(β, g)
+end

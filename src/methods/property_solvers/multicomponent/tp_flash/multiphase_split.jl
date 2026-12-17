@@ -1,0 +1,295 @@
+#=
+F-phase phase-split helpers shared by the multiphase flash methods.
+
+Michelsen's multiphase Rachford-Rice (Michelsen & Mollerup (M&M) 2007, ch. 11, pp. 283-285; Hammer 2025, §2.5.2, p. 6):
+the phase fractions β of F phases at fixed fugacity coefficients minimise the convex function
+
+    Q(β) = Σₖ βₖ − Σᵢ zᵢ ln Eᵢ,   Eᵢ = Σₖ βₖ/φᵢₖ                    M&M eqs. (10), (11); Hammer eq. (32)
+
+subject to βₖ ≥ 0. At the minimum (Kuhn-Tucker conditions), gₖ = ∂Q/∂βₖ = 0 for βₖ > 0 and gₖ ≥ 0 for βₖ = 0
+(M&M eq. (12); Hammer eq. (35)), with the gradient and the Hessian
+
+    gₖ  = 1 − Σᵢ zᵢ/(Eᵢ φᵢₖ)                                           M&M eq. (13); Hammer eq. (33)
+    Hₖₗ = Σᵢ zᵢ/(Eᵢ² φᵢₖ φᵢₗ)                                          M&M eq. (17); Hammer eq. (34)
+
+and the phase compositions yᵢₖ = zᵢ/(Eᵢ φᵢₖ) (M&M eq. (14)), which satisfy the material balance and equal fugacities
+(M&M eqs. (15), (16)); gₖ is the deviation of their sum from 1. Solution procedure, M&M steps i-vi (p. 285):
+  i.   Q at the initial estimate (eq. 10);
+  ii.  gradient and Hessian (eqs. 13, 17), Newton step H Δβ = −g, step length α = 1, with 1e-10 added to the Hessian
+       diagonal against its singularity when there are more phases than components;
+  iii. if a new phase fraction would be negative, α < 1 such that exactly one phase fraction becomes zero;
+  iv.  the step is halved until Q decreases; a phase fraction set to zero marks its phase inactive, with its gradient
+       element and its row and column of the Hessian set to zero and 1 on the diagonal;
+  v.   at convergence, an inactive phase with a negative gradient is reactivated, one phase at a time;
+  vi.  the compositions from eq. (14).
+The factors 1/φᵢₖ are shifted per component against overflow: cᵢ = maxₖ(−ln φᵢₖ), eᵢₖ = exp(−ln φᵢₖ − cᵢ) ∈ (0, 1],
+Ẽᵢ = Σₖ βₖ eᵢₖ = Eᵢ exp(−cᵢ). With the ratios Rᵢₖ = eᵢₖ/Ẽᵢ = 1/(Eᵢ φᵢₖ) (formed once per iterate, against underflow of
+eᵢₖeᵢₗ/Ẽᵢ²): gₖ = 1 − Σᵢ zᵢ Rᵢₖ, Hₖₗ = Σᵢ zᵢ Rᵢₖ Rᵢₗ, yᵢₖ = zᵢ Rᵢₖ and Q = Σₖ βₖ − Σᵢ zᵢ (cᵢ + ln Ẽᵢ).
+Safeguards beyond M&M (in the docstring of multiphase_rachford_rice!): one more Newton step of the active phases before a
+reactivation, a single-fraction Newton step for an entering phase that the full step would take out at once, steps
+accepted when Q does not increase, and an exit on a step that changes nothing.
+=#
+
+"""
+    multiphase_rachford_rice!(β, lnϕ, z; tol = 1e-10, maxiter = 100) -> (β, g, converged)
+
+Phase fractions of `F = length(β)` phases with the fixed log fugacity coefficients `lnϕ[k]` (one vector per phase), for
+the feed `z` (all `zᵢ > 0`, `sum(z) = 1`): the minimum of Michelsen's Q-function subject to `βₖ ≥ 0` [1, eqs. 10-12],
+[2, eqs. 32, 35], by Newton's method on the active phases with a line search on Q [1, steps i-v, p. 285].
+
+`β` is the initial point (`βₖ ≥ 0`, `sum(β) > 0`) and is overwritten with the solution. A phase with `βₖ = 0` on input
+starts inactive. Returns `β`, the gradient `g` of Q at `β` (`gₖ = 1 − Σᵢ zᵢ/(Eᵢ φᵢₖ)` [1, eq. 13], [2, eq. 33], also
+for the inactive phases) and `converged`. On convergence, the active phases have `abs(gₖ) ≤ tol` and the inactive ones
+have `βₖ == 0` exactly and `gₖ ≥ -tol` [1, eq. 12], [2, eq. 35]. The test is on the gradient: `β` itself is determined
+only to about `‖H⁻¹‖·tol`, which is much more than `tol` when the Hessian is ill-conditioned (nearly identical phases).
+
+`converged` is `false` after `maxiter` Newton steps, when the factorization or the line search fails, or when a step
+leaves `β` and the set of active phases unchanged; `β` is then the last iterate (`βₖ ≥ 0`, inactive phases at
+`βₖ == 0`) and `g` its gradient. A `β` with a non-finite element, or without a positive element, returns `false` at once
+(`g` NaN-filled; a non-finite `β` is returned unchanged).
+
+Steps:
+- shifted factors `eᵢₖ = exp(−ln φᵢₖ − cᵢ)`, `cᵢ = maxₖ(−ln φᵢₖ)`, and `Ẽᵢ = Σₖ βₖ eᵢₖ = Eᵢ exp(−cᵢ)` against
+  overflow [1, eq. 11], [2, eq. 32];
+- gradient [1, eq. 13], [2, eq. 33] and Hessian [1, eq. 17], [2, eq. 34], with `1e-10` added to the diagonal against
+  its singularity when there are more phases than components [1, step ii];
+- an inactive phase has a zero gradient element and a zero row and column of the Hessian with 1 on the diagonal
+  [1, step iv]; Newton step `Δβ = −H⁻¹g` by Cholesky factorization [1, step ii];
+- if an active `βₖ + Δβₖ < 0`, the step length is cut so that exactly one phase fraction becomes zero (the lowest index
+  on ties) [1, step iii]; the step is halved until Q does not increase, which keeps every fraction positive
+  [1, step iv]; a phase set to zero by the accepted cut step becomes inactive [1, step iv]. [1, step iv] accepts a step
+  when a reduction of Q is observed; here a step with `ΔQ ≤ 0` is accepted, so that a cut to `α = 0` (an active phase at
+  `βₖ = 0` with `Δβₖ < 0`) drops that phase. The change of Q is evaluated as
+  `Q(β + αΔβ) − Q(β) = α Σₖ Δβₖ − Σᵢ zᵢ log1p(α Σₖ Δβₖ eᵢₖ / Ẽᵢ)` [1, eq. 10], without the cancellation of two
+  nearly equal values of Q (for a component held almost entirely by a phase that leaves, the logarithm is taken of the
+  new `Ẽᵢ`, summed directly);
+- when the active phases are converged, the inactive phase with the most negative gradient below `-tol` is
+  reactivated, one phase at a time, and the iteration continues [1, step v]. Before the reactivation, the active
+  phases take one more Newton step, so that their residuals (up to `tol` at the convergence test) are small against the
+  gradient of the entering phase: amplified by an ill-conditioned Hessian, they can otherwise turn the Newton step of
+  the entering phase negative. That extra step is skipped when its line search finds no decrease (residuals at
+  rounding level). If the step after the reactivation still has `Δβₖ ≤ 0` for the entering phase k (step
+  iii would then give `α = 0` and take it out at once), the step is a Newton step in `βₖ` alone,
+  `Δβₖ = −gₖ/Hₖₖ > 0`, which decreases Q (Q is convex, and `Hₖₖ` decreases along the step).
+
+## References
+1. Michelsen, M.L., & Mollerup, J.M. (2007). Thermodynamic Models: Fundamentals & Computational Aspects, 2nd ed. Tie-Line Publications, Holte, Denmark. ISBN 87-989961-3-4. Chapter 11, eqs. (10)-(17), pp. 283-285.
+2. Hammer, M. (2025, January 03). Thermodynamic equilibrium algorithms - Reimplemented in a new framework. Thermotools memo, Trondheim. <https://github.com/thermotools/thermopack/blob/main/docs/memo/flash/flash.pdf>. Section 2.5.2, eqs. (32)-(35), p. 6.
+"""
+function multiphase_rachford_rice!(β::AbstractVector, lnϕ::AbstractVector{<:AbstractVector}, z::AbstractVector; tol = 1e-10, maxiter = 100)
+    nc, F = length(z), length(β)
+    length(lnϕ) == F || throw(DimensionMismatch("multiphase_rachford_rice!: $(length(lnϕ)) vectors of ln ϕ for $F phase fractions"))
+    T = multiphase_rr_eltype(β, lnϕ, z)
+    e = multiphase_rr_factors!(Matrix{T}(undef, nc, F), lnϕ)
+    R = zeros(T, nc, F)
+    Ẽ, rΔẼ = zeros(T, nc), zeros(T, nc)
+    g, Δβ, βold = zeros(T, F), zeros(T, F), zeros(T, F)
+    H = zeros(T, F, F)
+    active, active_old = zeros(Bool, F), zeros(Bool, F)
+    if !all(isfinite, β)
+        fill!(g, T(NaN))
+        return β, g, false
+    end
+    for k in 1:F
+        if β[k] > 0
+            active[k] = true
+        else
+            β[k] = 0 #a phase without a positive fraction starts inactive
+        end
+    end
+    if !any(active)
+        fill!(g, T(NaN))
+        return β, g, false
+    end
+    steps = 0
+    polished = false #the last step was the extra Newton step of the active phases before a reactivation
+    while true
+        multiphase_rr_gradient!(g, R, Ẽ, β, e, z)
+        copyto!(βold, β)
+        copyto!(active_old, active)
+        #convergence of the active phases (the negated test is false for NaN)
+        conv = true
+        for k in 1:F
+            active[k] && !(abs(g[k]) <= tol) && (conv = false)
+        end
+        entering, polish = 0, false
+        if conv
+            #step v: the inactive phase with the most negative gradient below -tol, one at a time
+            kr = 0
+            for k in 1:F
+                !active[k] && g[k] < -tol && (kr == 0 || g[k] < g[kr]) && (kr = k)
+            end
+            kr == 0 && return β, g, true
+            if polished
+                active[kr] = true
+                entering = kr
+            else
+                polish = true #first one more Newton step of the active phases
+            end
+        end
+        steps >= maxiter && return β, g, false
+        steps += 1
+        #step ii: Hessian (eq. 17) with 1e-10 on the diagonal; step iv: inactive phases masked
+        for l in 1:F, k in 1:l
+            Hkl = zero(T)
+            if active[k] && active[l]
+                for i in 1:nc
+                    Hkl += z[i]*R[i,k]*R[i,l]
+                end
+            end
+            H[k,l] = Hkl
+        end
+        for k in 1:F
+            H[k,k] += active[k] ? T(1e-10) : one(T)
+            Δβ[k] = active[k] ? -g[k] : zero(T)
+        end
+        Hkk = entering == 0 ? one(T) : H[entering,entering]
+        fact = cholesky!(Symmetric(H, :U), check = false)
+        issuccess(fact) || return β, g, false
+        ldiv!(fact, Δβ)
+        for k in 1:F
+            active[k] || (Δβ[k] = zero(T))
+        end
+        if entering != 0 && !(Δβ[entering] > 0)
+            #the Newton step would take the entering phase out at once: a Newton step in its fraction alone
+            fill!(Δβ, zero(T))
+            Δβ[entering] = -g[entering]/Hkk
+        end
+        #step iii: cut the step so that exactly one phase fraction becomes zero
+        α, kzero = one(T), 0
+        for k in 1:F
+            if active[k] && β[k] + Δβ[k] < 0
+                αk = -β[k]/Δβ[k]
+                if αk < α
+                    α, kzero = αk, k
+                end
+            end
+        end
+        #step iv: halve the step while Q increases; ΔQ(α) = Q(β + αΔβ) − Q(β) from eq. 10
+        ΣΔβ = sum(Δβ)
+        for i in 1:nc
+            s = zero(T)
+            for k in 1:F
+                s += Δβ[k]*R[i,k]
+            end
+            rΔẼ[i] = s
+        end
+        halvings = 0
+        while !(multiphase_rr_ΔQ(α, ΣΔβ, rΔẼ, z, β, Δβ, active, kzero, e, Ẽ) <= 0)
+            halvings += 1
+            if halvings > 50
+                polish || return β, g, false
+                α, kzero = zero(T), 0 #the extra step before a reactivation is skipped (residuals at rounding level)
+                break
+            end
+            α /= 2
+            kzero = 0 #a halved step leaves every fraction positive
+        end
+        if α != 0
+            for k in 1:F
+                active[k] && (β[k] = max(β[k] + α*Δβ[k], zero(T))) #max: rounding on a tie of the cut
+            end
+        end
+        if kzero != 0
+            β[kzero] = 0
+            active[kzero] = false
+        end
+        polished = polish
+        #no progress: the next iterate would repeat this one (the extra step before a reactivation is exempt)
+        !polish && β == βold && active == active_old && return β, g, false #g is the gradient at βold == β
+    end
+end
+
+"""
+    multiphase_rr_compositions!(comps, β, lnϕ, z) -> comps
+
+Phase compositions of the multiphase Rachford-Rice solution `β` (`multiphase_rachford_rice!`):
+`yᵢₖ = zᵢ/(Eᵢ φᵢₖ)` with `Eᵢ = Σₖ βₖ/φᵢₖ` [1, eq. 14, step vi], written into `comps[k]` and normalised to
+`sum(comps[k]) = 1` (the sum before normalisation is `1 − gₖ` [1, eq. 13]; below 1 for an inactive phase [1, eq. 12]).
+Uses the shifted factors of `multiphase_rachford_rice!`.
+
+## References
+1. Michelsen, M.L., & Mollerup, J.M. (2007). Thermodynamic Models: Fundamentals & Computational Aspects, 2nd ed. Tie-Line Publications, Holte, Denmark. ISBN 87-989961-3-4. Chapter 11, eqs. (12)-(14), pp. 283-285.
+"""
+function multiphase_rr_compositions!(comps, β, lnϕ, z)
+    nc, F = length(z), length(β)
+    T = multiphase_rr_eltype(β, lnϕ, z)
+    e = multiphase_rr_factors!(Matrix{T}(undef, nc, F), lnϕ)
+    Ẽ = multiphase_rr_E!(zeros(T, nc), β, e)
+    for k in 1:F
+        yk = comps[k]
+        for i in 1:nc
+            yk[i] = z[i]*(e[i,k]/Ẽ[i])
+        end
+        yk ./= sum(yk)
+    end
+    return comps
+end
+
+multiphase_rr_eltype(β, lnϕ, z) = float(promote_type(eltype(β), eltype(z), mapreduce(eltype, promote_type, lnϕ)))
+
+#shifted factors eᵢₖ = exp(−ln φᵢₖ − cᵢ) ∈ (0, 1], cᵢ = maxₖ(−ln φᵢₖ)
+function multiphase_rr_factors!(e, lnϕ)
+    nc, F = size(e)
+    for i in 1:nc
+        c = -lnϕ[1][i]
+        for k in 2:F
+            c = max(c, -lnϕ[k][i])
+        end
+        for k in 1:F
+            e[i,k] = exp(-lnϕ[k][i] - c)
+        end
+    end
+    return e
+end
+
+#Ẽᵢ = Σₖ βₖ eᵢₖ
+function multiphase_rr_E!(Ẽ, β, e)
+    nc, F = size(e)
+    for i in 1:nc
+        s = zero(eltype(Ẽ))
+        for k in 1:F
+            s += β[k]*e[i,k]
+        end
+        Ẽ[i] = s
+    end
+    return Ẽ
+end
+
+#Ẽ and the ratios Rᵢₖ = eᵢₖ/Ẽᵢ at β, and gₖ = 1 − Σᵢ zᵢ Rᵢₖ (eq. 13), for every phase
+function multiphase_rr_gradient!(g, R, Ẽ, β, e, z)
+    multiphase_rr_E!(Ẽ, β, e)
+    nc, F = size(e)
+    for k in 1:F
+        s = zero(eltype(g))
+        for i in 1:nc
+            R[i,k] = e[i,k]/Ẽ[i]
+            s += z[i]*R[i,k]
+        end
+        g[k] = 1 - s
+    end
+    return g
+end
+
+#Q(β + αΔβ) − Q(β) = α Σₖ Δβₖ − Σᵢ zᵢ ln(Ẽᵢ(β + αΔβ)/Ẽᵢ(β)) (eq. 10), with rᵢ = Σₖ Δβₖ Rᵢₖ:
+#- log1p(α rᵢ) for α rᵢ ≥ −1/2: no cancellation of two nearly equal values for small steps;
+#- below, Ẽᵢ(β + αΔβ) summed over the new fractions as the step sets them (the cut fraction kzero exactly 0): a phase
+#  that holds nearly all of component i leaves, and 1 + α rᵢ would lose Ẽᵢ(β + αΔβ) to rounding. +Inf if it is 0.
+function multiphase_rr_ΔQ(α, ΣΔβ, r, z, β, Δβ, active, kzero, e, Ẽ)
+    ΔQ = α*ΣΔβ
+    for i in eachindex(z)
+        x = α*r[i]
+        if x >= -0.5
+            ΔQ -= z[i]*log1p(x)
+        else
+            Ẽnew = zero(ΔQ)
+            for k in eachindex(β)
+                (active[k] && k != kzero) || continue
+                Ẽnew += max(β[k] + α*Δβ[k], zero(ΔQ))*e[i,k]
+            end
+            Ẽnew > 0 || return oftype(ΔQ, Inf)
+            ΔQ -= z[i]*(log(Ẽnew) - log(Ẽ[i]))
+        end
+    end
+    return ΔQ
+end
