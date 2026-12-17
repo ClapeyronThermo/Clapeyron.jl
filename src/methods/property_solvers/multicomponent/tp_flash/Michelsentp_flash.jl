@@ -70,12 +70,18 @@ own flash), after Michelsen [1, 2] and Michelsen & Mollerup [3, ch. 9-10]:
    both from the first flash instead of repeating them: it would find the same (no split from the Wilson K-values,
    the same stationary points).
 8. With `check_stability = true`, step 7 applies to every converged two-phase result (also from the Wilson K-values,
-   with `stability = false`, or from an initial point). If the kept split is still unstable, a third phase exists: the
-   two-phase result is returned (with a message if `verbose`), or an error is thrown with `strict = true`. With
+   with `stability = false`, or from an initial point). If the kept split is still unstable, a state with a lower Gibbs
+   energy exists: a third phase, when the trial phase is a new composition; when it is a phase of the split on its other
+   volume root, possibly another two-phase split. The two-phase result is returned (with a message if `verbose`, which
+   names the kind), or an error is thrown with `strict = true`. With
    `equilibrium = :vle` or `:lle` the restarts pair only the allowed phase kinds, so the kept split can also stay
    unstable because a split of the excluded kind has a lower Gibbs energy; the message then names both possibilities.
    A single-phase result is verified as well, by a stability test of its active phase, the feed (the stability test of
-   step 2 is reused when it decided the single phase; with `equilibrium = :lle`, liquid trial phases only): the
+   step 2 is reused when it decided the single phase; with `equilibrium = :lle`, liquid trial phases only). When that
+   test is not reused (`stability = false`, an initial point), the volume root of the single phase is checked first,
+   as in step 7 (not with `:lle`): on a root whose Gibbs energy is higher than its other root's, by more than 1e-8 per
+   mole, the phase is moved to its other root (as `x` on a liquid root, `y` on a vapour root; the incipient phase is the
+   feed on its previous root), and the stability test runs there. The
    stationary point with the lowest tm < -1e-8 that `equilibrium` allows starts a new split, as in step 2, which
    replaces the single phase if it converges (step 6) to a Gibbs energy that is not higher (to within
    1e-9·(1 + |g|): near the end of a tie line the split has a tiny amount of one phase), and is then verified as a
@@ -126,11 +132,12 @@ stability-based procedure for activity models is planned as a later extension.
   unstable, restarted as in step 7 (step 8). Both phases share the tangent plane, so one stability test is enough:
   phase x, with dᵢ = ln fᵢ(x) in every component present in x (step 7), the other phase being a trivial solution of
   the test; the volume root of each phase is checked as well (step 7). If the kept split still has a
-  trial phase with tm < -1e-8, a third phase exists (with `equilibrium = :vle` or `:lle`: a third phase, or a split of
-  the excluded kind with a lower Gibbs energy): the two-phase result is returned (with a message if `verbose`), or an
-  error is thrown with `strict = true`. A single-phase result gets a stability test of its active phase (reused from
-  step 2 when that test decided it), a new split from a stationary point with tm < -1e-8, and the same report if it
-  stays unstable (step 8). `false` by default: then only the splits that started from the stability
+  trial phase with tm < -1e-8, a state with a lower Gibbs energy exists (a third phase for a trial phase of a new
+  composition; with `equilibrium = :vle` or `:lle`, also a split of the excluded kind): the two-phase result is
+  returned (with a message if `verbose`), or an error is thrown with `strict = true`. A single-phase result gets a
+  check of its volume root (unless the stability test of step 2 decided it) and a stability test of its active phase
+  (reused from step 2 when that test decided it), a new split from a stationary point with tm < -1e-8, and the same
+  report if it stays unstable (step 8). `false` by default: then only the splits that started from the stability
   test are verified (step 7), and nothing is reported. Steps 7 and 8 are skipped when `noncondensables` or
   `nonvolatiles` keep a component out of a phase, as the tangent plane is then not an equilibrium condition for that
   component.
@@ -252,7 +259,7 @@ const MICHELSEN_K_TOL = sqrt(eps(Float64))
 #tolerance of the convergence check of a two-phase result: max |ln fᵢ(x) - ln fᵢ(y)| (Michelsen & Mollerup 2007, ch. 10)
 const MICHELSEN_LNF_TOL = 1e-8
 #verification of a two-phase split (michelsen_verify): a trial phase with a reduced tpd below this shows that the split
-#is unstable (restart; with check_stability, a third phase exists if the kept split is still unstable)
+#is unstable (restart; with check_stability, a state with a lower Gibbs energy exists if the kept split is still unstable)
 const MICHELSEN_TM_UNSTABLE = -1e-8
 
 #=
@@ -582,9 +589,12 @@ split that started from the stability test of the feed, and for every converged 
 check_stability. The stability test of the split and the root check of its phases (michelsen_split_tpd): if the
 lowest-tm trial phase w has tm < MICHELSEN_TM_UNSTABLE, two new splits start from w paired with x and with y
 (michelsen_pair_start), one round,
-and a converged two-phase split with a lower Gibbs energy replaces the result (michelsen_replaces). With
-check_stability, a kept split that is still unstable means that a third phase exists (with :vle or :lle, or a split of
-the excluded kind with a lower Gibbs energy): an error with `strict`, otherwise a message with `verbose`. The
+and a converged two-phase split with a lower Gibbs energy replaces the result (michelsen_replaces); a trial phase equal
+to the phase it would be paired with (a root-check trial: that phase on its other root, K = 1) is not paired with it.
+With check_stability, a kept split that is still unstable means that a state with a lower Gibbs energy exists: a third
+phase for a trial phase of a new composition, a phase on a non-lowest root (possibly another split) for a root-check
+trial (with :vle or :lle, also a split of the excluded kind): an error with `strict`, otherwise a message with
+`verbose`. The
 stability test is not repeated when no new split replaced the result. A single-phase result is verified only with
 check_stability (michelsen_verify_single_phase, `feed_test` the stability test that decided it, or `nothing`); a new
 split that replaces it is then verified as a two-phase result. Skipped when noncondensables or nonvolatiles keep a
@@ -613,6 +623,9 @@ function michelsen_verify(model,p,T,z,result,method,feed_test = nothing)
     method.verbose && @info "MichelsenTPFlash: two-phase split unstable (tm = $tm, trial phase $phase_w), new splits from the trial phase."
     replaced = false
     for (wk,phase_k) in ((x,phase_x),(y,phase_y))
+        #a trial phase of the root check is a phase of the split on its other root: paired with that phase itself it
+        #is no split (K = 1)
+        w == wk && continue
         start = michelsen_pair_start(wk,phase_k,w,phase_w,method.equilibrium)
         start === nothing && continue
         new_result,new_failure,_ = tp_flash_michelsen_result(model,p,T,z,method;start)
@@ -624,9 +637,16 @@ function michelsen_verify(model,p,T,z,result,method,feed_test = nothing)
     if replaced
         unstable = michelsen_split_tpd(model_r,p,T,result,idx)
         unstable === nothing && return result
-        tm,_,phase_w = unstable
+        tm,w,phase_w = unstable
     end
-    if is_unknown(method.equilibrium)
+    #the trial phase is a new composition (a third phase), or a phase of the kept split on its other volume root (the
+    #state with the lower Gibbs energy can then also be another two-phase split)
+    root_trial = w == result.compositions[1][idx] || w == result.compositions[2][idx]
+    if root_trial
+        msg = "MichelsenTPFlash: two-phase result is unstable (tm = $tm): a phase is on a volume root that is not its " *
+              "lowest-Gibbs root; a state with a lower Gibbs energy exists"
+        is_unknown(method.equilibrium) || (msg *= ", possibly one excluded by equilibrium = :$(method.equilibrium)")
+    elseif is_unknown(method.equilibrium)
         msg = "MichelsenTPFlash: two-phase result is unstable (tm = $tm); a third phase exists"
     else
         #:vle and :lle restart only the allowed pairs: the lower Gibbs energy can belong to a split of the excluded kind
@@ -642,7 +662,10 @@ end
 check_stability on a single-phase result (procedure step 8). Its active phase (x for β = 0, y for β = 1) is the feed:
 the stability test of the feed decides. `feed_test`, the test that decided the single phase in the stability-based flow
 (tp_flash_michelsen), is reused; otherwise tpd2 runs at the volume of the active phase, dᵢ = ln zᵢ + ln φᵢ(z), with
-liquid trial phases only for :lle, as in the stability test of the flow. The first stationary point in increasing tm
+liquid trial phases only for :lle, as in the stability test of the flow. Before that test (not reused), the root check
+of the active phase (michelsen_root_check; not with :lle): if its other volume root has a lower Gibbs energy, by more
+than 1e-8 per mole, the phase is moved to that root (michelsen_single_phase_moved), which repairs the result (no
+report, as a replacing split), and the stability test runs there. The first stationary point in increasing tm
 with tm < MICHELSEN_TM_UNSTABLE that `equilibrium` allows starts one new split, built as a split from a stationary
 point of the stability test of the feed (michelsen_stationary_K!; a liquid-liquid one is skipped with :vle); it
 replaces the result if it is a converged two-phase split whose Gibbs energy is not higher (michelsen_replaces_single).
@@ -657,8 +680,19 @@ function michelsen_verify_single_phase(model,p,T,z,result,method,model_r,idx,fee
     i = iszero(result.fractions[2]) ? 1 : 2 #active phase
     zi,vi = result.compositions[i][idx],result.volumes[i]
     if feed_test === nothing
-        #at the root the flash solved for the active phase: x on the liquid root, y on the vapour root
-        test = michelsen_phase_tpd(model_r,p,T,zi,vi,i == 1 ? :liquid : :vapour;lle = is_lle(equilibrium))
+        #the root the flash solved for the active phase: x on the liquid root, y on the vapour root. On a root that is not
+        #its lowest-Gibbs root (not with :lle, liquid phases only), the phase is moved to its other root
+        root_i = i == 1 ? :liquid : :vapour
+        root = is_lle(equilibrium) ? nothing : michelsen_root_check(model_r,p,T,zi,vi,root_i)
+        if root !== nothing && first(root) < MICHELSEN_TM_UNSTABLE
+            method.verbose && @info "MichelsenTPFlash: single-phase result on a volume root that is not its lowest-Gibbs " *
+                                    "root (Δg = $(first(root))): the phase is moved to its other root."
+            root_i = is_liquid(root_i) ? :vapour : :liquid
+            result = michelsen_single_phase_moved(model,p,T,result,i,volume(model_r,p,T,zi,phase = root_i))
+            i = 3 - i
+            vi = result.volumes[i]
+        end
+        test = michelsen_phase_tpd(model_r,p,T,zi,vi,root_i;lle = is_lle(equilibrium))
         phase_z = michelsen_root_phase(model_r,T,zi,vi,i == 2 && result.data.vapour_idx != -1 ? :vapour : :liquid)
     else
         test,phase_z = feed_test,feed_test.data.phase
@@ -711,6 +745,26 @@ function michelsen_same_single_phase(result,new_result)
     i = iszero(result.fractions[2]) ? 1 : 2
     iszero(new_result.fractions[3 - i]) || return false
     return isapprox(new_result.volumes[i],result.volumes[i],rtol = 1e-6)
+end
+
+#=
+The single-phase result `result` with its active phase i moved to its other volume root, at volume v
+(michelsen_verify_single_phase, after a failed root check): the feed becomes the active phase as x (β = 0) on a liquid
+root or as y (β = 1) on a vapour root, as a stable feed of the stability-based flow; the incipient phase is the feed on
+its previous root. The Gibbs energy is recomputed.
+=#
+function michelsen_single_phase_moved(model,p,T,result,i,v)
+    j = 3 - i
+    w = result.compositions[i]
+    comps = [copy(w),copy(w)]
+    βi = zero(result.fractions)
+    βi[j] = sum(result.fractions)
+    volumes = copy(result.volumes)
+    volumes[j] = v
+    vapour_idx = result.data.vapour_idx
+    flash0 = FlashResult(comps,βi,volumes,FlashData(p,T,zero(eltype(βi)),vapour_idx))
+    g = first(modified_gibbs(model,flash0))
+    return FlashResult(comps,βi,volumes,FlashData(p,T,g,vapour_idx))
 end
 
 #=

@@ -1168,3 +1168,61 @@ end
         @test ty.compositions[argmin(ty.tpd)] ≈ tx.compositions[argmin(tx.tpd)] rtol = 1e-6
     end
 end
+
+# The root check routed through the verification. The water/hexane split above with hexane exactly absent from the
+# water-rich liquid x (xᵢ = 0: the stability test of x runs on water alone and has no trial phase), so that only the root
+# check of y (on its vapour root, 1.31 RT per mole above its liquid root) shows the instability. Its restart pairs that
+# trial with x only (y paired with itself on its other root is no split) and gives the two liquids; under :vle, where no
+# liquid-liquid split is allowed, nothing repairs the split, and check_stability reports a phase on a non-lowest root,
+# not a third phase.
+@testset "MichelsenTPFlash: the verification routes the root check" begin
+    wc6 = PR(["water", "hexane"]); CL.set_k!(wc6, symk(2, [(1,2)=>0.48]))
+    p, T, z = 1e5, 300.0, [0.5, 0.5]
+    r_split, _, _ = CL.tp_flash_michelsen_result(wc6, p, T, z, MichelsenTPFlash())
+    (x, y), (vx, vy) = r_split.compositions, r_split.volumes
+    r0 = CL.FlashResult([[1.0, 0.0], copy(y)], copy(r_split.fractions), [vx, vy], CL.FlashData(p, T, r_split.data.g, 2))
+    @test isempty(CL.michelsen_phase_tpd(wc6, p, T, [1.0, 0.0], vx, :liquid; trivial = [y]).tpd)
+    gv, _ = CL.modified_gibbs(wc6, p, T, y, :vapour, vy)
+    gl, _ = CL.modified_gibbs(wc6, p, T, y, :liquid)
+    unstable = CL.michelsen_split_tpd(wc6, p, T, r0, trues(2))
+    @test unstable !== nothing
+    if unstable !== nothing
+        @test first(unstable) ≈ gl - gv rtol = 1e-12
+        @test unstable[2] == y && unstable[3] == :liquid
+    end
+    logger = Test.TestLogger(min_level = Base.CoreLogging.Info)
+    m = MichelsenTPFlash(check_stability = true, strict = true, verbose = true)
+    r = Base.CoreLogging.with_logger(() -> CL.michelsen_verify(wc6, p, T, z, r0, m), logger)
+    @test CL.numphases(r, true) == 2 && both_liquid(wc6, T, r) && independent_tm(wc6, p, T, r) >= -1e-8
+    @test count(l -> startswith(string(l.message), "new split from a trial phase"), logger.logs) == 1
+    @test !any(l -> occursin("did not converge", string(l.message)), logger.logs)
+    err = try
+        CL.michelsen_verify(wc6, p, T, z, r0, MichelsenTPFlash(equilibrium = :vle, check_stability = true, strict = true)); nothing
+    catch e
+        e
+    end
+    @test err isa ErrorException && occursin("is on a volume root that is not its lowest-Gibbs root", err.msg) &&
+          !occursin("third phase", err.msg)
+end
+
+# check_stability on a single phase on a volume root that is not its lowest-Gibbs root: with stability = false or an
+# initial point, the root of a single phase follows its label (x liquid, y vapour). The hexane-rich feed
+# z = [1e-4, 1 - 1e-4] at 300 K, 1 bar (one liquid) as y on its vapour root, 1.47 RT per mole above its liquid root: the
+# verification moves it to its liquid root, the single liquid of the stability-based flow.
+@testset "MichelsenTPFlash: check_stability checks the volume root of a single phase" begin
+    wc6 = PR(["water", "hexane"]); CL.set_k!(wc6, symk(2, [(1,2)=>0.48]))
+    p, T, zh = 1e5, 300.0, [1e-4, 1 - 1e-4]
+    vl, vv = volume(wc6, p, T, zh, phase = :liquid), volume(wc6, p, T, zh, phase = :vapour)
+    r_v0 = CL.FlashResult([copy(zh), copy(zh)], [0.0, 1.0], [vl, vv], CL.FlashData(p, T, 0.0, 2))
+    r_v = CL.FlashResult(r_v0.compositions, r_v0.fractions, r_v0.volumes, CL.FlashData(p, T, first(CL.modified_gibbs(wc6, r_v0)), 2))
+    r_ref = tp_flash2(wc6, p, T, zh, MichelsenTPFlash())
+    @test CL.numphases(r_ref, true) == 1 && r_ref.volumes[1] ≈ vl && r_v.data.g > r_ref.data.g + 1
+    for kw in ((; stability = false), (; K0 = [0.5, 0.5]))
+        r = CL.michelsen_verify(wc6, p, T, zh, r_v, MichelsenTPFlash(; kw..., check_stability = true, strict = true))
+        @test CL.numphases(r, true) == 1 && iszero(r.fractions[2]) && r.volumes[1] ≈ vl
+        @test CL.VT_identify_phase(wc6, r.volumes[1], T, r.compositions[1]) == :liquid
+        @test r.data.g ≈ r_ref.data.g rtol = 1e-12
+    end
+    # without check_stability a single phase is not verified
+    @test CL.michelsen_verify(wc6, p, T, zh, r_v, MichelsenTPFlash(stability = false)) === r_v
+end
