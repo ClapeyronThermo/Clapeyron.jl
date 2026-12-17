@@ -615,7 +615,7 @@ function ∂lnϕ_cache(model::EoSModel, p, T, z, ::Val{B}) where B
     ∂lnϕ∂P = similar(lnϕ)
     scratch = similar(lnϕ)
     hconfig = ForwardDiff.HessianConfig(∂lnϕTag(),result,aux)
-    ∂tag = ForwardDiff.tagtype(hconfig.jacobian_config.duals[1][1])
+    ∂tag = ForwardDiff.tagtype(eltype(hconfig.jacobian_config.duals[1]))
     if has_lnγ_impl(__γ_unwrap(model))
         jcache = similar(aux)
         dlnγdT_cache = Vector{ForwardDiff.Dual{∂tag,TT,1}}(undef,nc)

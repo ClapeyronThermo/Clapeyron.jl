@@ -407,3 +407,26 @@ end
         @test isapprox(v_n, v_c; rtol = 1e-12)
     end
 end
+
+#`∂lnϕ_cache` with BigFloat inputs: the cache is built (the tag of the Dual buffers is taken from the type, not from an
+#element of the not yet initialised buffer), and the cached ln φ is the uncached one
+@testset "∂lnϕ_cache with BigFloat" begin
+    C = Clapeyron
+    #PCSAFT: liquid only (no vapour root at these conditions)
+    for (model, phases) in ((PR(["methane", "propane"]), (:liquid, :vapour)), (SRK(["methane", "propane"]), (:liquid, :vapour)),
+                            (PCSAFT(["methane", "propane"]), (:liquid,)))
+        p, T, z = 50e5, 250.0, [0.5, 0.5]
+        pb, Tb, zb = BigFloat(p), BigFloat(T), BigFloat.(z)
+        cache = C.∂lnϕ_cache(model, pb, Tb, zb, Val{false}())
+        @test eltype(cache.lnϕ) === BigFloat
+        for phase in phases
+            lnϕ_u, v_u = C.lnϕ(model, pb, Tb, zb; phase)
+            lnϕ_c, v_c = C.lnϕ(model, pb, Tb, zb, cache; phase)
+            @test isapprox(lnϕ_c, lnϕ_u; rtol = 1e-30)
+            @test isapprox(v_c, v_u; rtol = 1e-30)
+            lnϕ_64, v_64 = C.lnϕ(model, p, T, z; phase)
+            @test isapprox(lnϕ_c, lnϕ_64; rtol = 1e-13)
+            @test isapprox(v_c, v_64; rtol = 1e-13)
+        end
+    end
+end
