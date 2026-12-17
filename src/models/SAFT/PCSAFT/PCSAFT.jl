@@ -326,7 +326,7 @@ SuperAncillaries.critical_density(model::PCSAFT,data) = pcsaft_superanc_critical
 SuperAncillaries.critical_temperature(model::PCSAFT,data) = pcsaft_superanc_critical_temperature(model,data)
 SuperAncillaries.critical_pressure(model::PCSAFT,data) = pcsaft_superanc_critical_pressure(model,data)
 
-function pcsaft_superanc_crit_pure(model::PCSAFT,data)
+function pcsaft_superanc_crit_pure(model,data)
     tc_anc,rhoc_anc = data
     m⁻¹ = 1/model.params.segment[1]
     ϵ = model.params.epsilon[1]

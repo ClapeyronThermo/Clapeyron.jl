@@ -10,10 +10,51 @@ function α_function(model::CubicModel,V,T,z,alpha_model::RKAlphaModel)
     return 1 ./ sqrt.(T ./ Tc)
 end
 ```
+
+!!! note
+
+    Starting from Clapeyron.jl 0.6.31, `α_function` is defined in terms of [`alpha_function_i`](@ref)
 """
 function α_function end
+const alpha_function = α_function
+"""
+    alpha_function_i(model::CubicModel,V,T,z,αmodel::AlphaModel, i)
+
+Interface function used in cubic models. It should return the value of α(T) for component `i`.
+
+## Example:
+
+```julia
+function alpha_function_i(model::CubicModel,V,T,z,alpha_model::RKAlphaModel,i)
+    return 1 / sqrt(T / Tc[i])
+end
+```
+"""
+function alpha_function_i end
+const α_function_i = alpha_function_i
 
 α_function(model,V,T,z) = α_function(model,V,T,z,model.alpha)
+
+function α_function(model,V,T,z,alpha)
+    if z isa SingleComp || z isa Number
+        return alpha_function_i(model,V,T,z,alpha,1)
+    end
+
+    TT = Base.promote_eltype(model,alpha,T)
+    nc = length(model)
+    α = similar(z,TT)
+
+    for i in 1:nc
+        α[i] = alpha_function_i(model,V,T,z,alpha,i)
+    end
+    return α
+end
+
+function α_function_static(val::Val{N},model,V,T,z,alpha) where N
+    α = ntuple(i -> alpha_function_i(model,V,T,z,alpha,i),val)
+    return SVector(α)
+end
+
 #all alphas at the moment don't have any need for recombine!
 recombine_impl!(model::AlphaModel) = model
 recombine_alpha!(model::CubicModel,alpha::AlphaModel) = recombine!(alpha)
@@ -70,3 +111,4 @@ include("MathiasCopemanAlpha.jl")
 include("MC3PRAlpha.jl")
 
 @public α_function
+@public alpha_function_i

@@ -69,30 +69,9 @@ function taylor_alpha_kumar(Tr,m,n)
     return evalpoly(ΔT,αpol)
 end
 
-function α_function(model::CubicModel,V,T,z,alpha_model::KUAlphaModel)
-    Tc = model.params.Tc.values
-    ω  = alpha_model.params.acentricfactor.values
-    α = zeros(typeof(1.0*T),length(Tc))
-    coeff_m = (0.37790, 1.51959, -0.46904, 0.015679)
-    coeff_n = (0.97016, 0.05495, -0.1293, 0.0172028)
-    for i in @comps
-        ωi = ω[i]
-        Tr = T/Tc[i]
-        m = evalpoly(ωi,coeff_m)
-        n = evalpoly(ωi,coeff_n)
-        if Tr <= 1
-            α[i]  = (1+m*(1-sqrt(Tr))^n)^2
-        else
-            #α[i] = (1-m*(√(Tr)-1)^n)^2
-            α[i] = taylor_alpha_kumar(Tr,m,n)
-        end
-    end
-    return α
-end
-
-function α_function(model::CubicModel,V,T,z::SingleComp,alpha_model::KUAlphaModel)
-    Tc = model.params.Tc.values[1]
-    ω  = alpha_model.params.acentricfactor.values[1]
+@inline function alpha_function_i(model::CubicModel,V,T,z,alpha_model::KUAlphaModel,i)
+    Tc = model.params.Tc.values[i]
+    ω  = alpha_model.params.acentricfactor.values[i]
     coeff_m = (0.37790, 1.51959, -0.46904, 0.015679)
     coeff_n = (0.97016, 0.05495, -0.1293, 0.0172028)
     Tr = T/Tc
@@ -106,7 +85,6 @@ function α_function(model::CubicModel,V,T,z::SingleComp,alpha_model::KUAlphaMod
     end
     return α
 end
-
 
 abstract type KUModel <: ABCCubicModel end
 
