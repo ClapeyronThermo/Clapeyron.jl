@@ -1124,3 +1124,30 @@ end
         @test length(w0) == 4 && w0[2] == 1e-300 && all(>(0), w0)
     end
 end
+
+# The same split (water/hexane, 300 K, 1 bar): its alkane-rich phase y is on its vapour root, but at the composition of
+# y the liquid root has the lower Gibbs energy, so the split is unstable whatever the trial phases of the stability test
+# (that test filters trial phases by composition: y on its liquid root is a "trivial" solution of it). The verification
+# compares the two roots of each phase; the lower root is a trial phase, and the restart from it with the water-rich
+# liquid gives the two liquids.
+@testset "MichelsenTPFlash: the verification checks the volume root of each phase" begin
+    wc6 = PR(["water", "hexane"]); CL.set_k!(wc6, symk(2, [(1,2)=>0.48]))
+    p, T, z = 1e5, 300.0, [0.5, 0.5]
+    r_split, _, _ = CL.tp_flash_michelsen_result(wc6, p, T, z, MichelsenTPFlash())
+    (x, y), (vx, vy) = r_split.compositions, r_split.volumes
+    gv, _ = CL.modified_gibbs(wc6, p, T, y, :vapour, vy)
+    gl, vl = CL.modified_gibbs(wc6, p, T, y, :liquid)
+    @test gl < gv - 1 && vl < vy / 100
+    root = CL.michelsen_root_check(wc6, p, T, y, vy, :vapour)
+    @test root !== nothing
+    root_x = CL.michelsen_root_check(wc6, p, T, x, vx, :liquid)
+    @test root_x === nothing || first(root_x) > 0                     # x is on its lowest-Gibbs root
+    if root !== nothing
+        @test first(root) ≈ gl - gv rtol = 1e-12
+        @test root[2] == y && root[3] == :liquid
+        start = CL.michelsen_pair_start(x, :liquid, root[2], root[3], :unknown)
+        r2, failure, _ = CL.tp_flash_michelsen_result(wc6, p, T, z, MichelsenTPFlash(); start)
+        @test failure === nothing && CL.numphases(r2, true) == 2 && both_liquid(wc6, T, r2)
+        @test independent_tm(wc6, p, T, r2) >= -1e-8
+    end
+end

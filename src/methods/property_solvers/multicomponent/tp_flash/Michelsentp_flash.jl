@@ -51,7 +51,11 @@ own flash), after Michelsen [1, 2] and Michelsen & Mollerup [3, ch. 9-10]:
    x, with dᵢ = ln fᵢ(x); phase y is a trivial solution of the test), in every component present in x, also one far
    below the amount at which [`Clapeyron.tpd`](@ref) otherwise leaves a component out (`index_reduction`, 4·eps): such a
    trace can be all there is of a component in x (an alkane in a water-rich liquid, xᵢ ~ 1e-20), and the trial phase
-   rich in it is then the one that shows the instability. A trial phase w with tm < -1e-8 shows that the
+   rich in it is then the one that shows the instability. Each phase is also checked on its other volume root at its
+   own composition (the vapour root of a liquid, the liquid root of a vapour; one volume solve per phase), a trial
+   phase that the stability test does not report, as it filters its trial phases by composition: if the Gibbs energy
+   there is lower than at the returned root, by Δg/RT < -1e-8 per mole, the phase on its other root is a trial phase
+   with tm = Δg. A trial phase w with tm < -1e-8 shows that the
    split is not the minimum of the Gibbs energy: two new splits start from w paired with each phase of the split
    (x and w, y and w; the phase of each composition is identified at its volume root, a liquid-liquid pair is skipped
    with `equilibrium = :vle`, a vapour-vapour pair always). The converged two-phase split with the lowest Gibbs energy
@@ -121,7 +125,7 @@ stability-based procedure for activity models is planned as a later extension.
 - `check_stability`: equation-of-state models only. If `true`, every converged two-phase result is verified and, if
   unstable, restarted as in step 7 (step 8). Both phases share the tangent plane, so one stability test is enough:
   phase x, with dᵢ = ln fᵢ(x) in every component present in x (step 7), the other phase being a trivial solution of
-  the test. If the kept split still has a
+  the test; the volume root of each phase is checked as well (step 7). If the kept split still has a
   trial phase with tm < -1e-8, a third phase exists (with `equilibrium = :vle` or `:lle`: a third phase, or a split of
   the excluded kind with a lower Gibbs energy): the two-phase result is returned (with a message if `verbose`), or an
   error is thrown with `strict = true`. A single-phase result gets a stability test of its active phase (reused from
@@ -575,8 +579,9 @@ end
 #=
 Verification of a converged two-phase result (procedure steps 7-8; Michelsen & Mollerup 2007, ch. 10), called for a
 split that started from the stability test of the feed, and for every converged two-phase result with
-check_stability. The stability test of the split (michelsen_split_tpd): if its lowest-tm trial phase w has
-tm < MICHELSEN_TM_UNSTABLE, two new splits start from w paired with x and with y (michelsen_pair_start), one round,
+check_stability. The stability test of the split and the root check of its phases (michelsen_split_tpd): if the
+lowest-tm trial phase w has tm < MICHELSEN_TM_UNSTABLE, two new splits start from w paired with x and with y
+(michelsen_pair_start), one round,
 and a converged two-phase split with a lower Gibbs energy replaces the result (michelsen_replaces). With
 check_stability, a kept split that is still unstable means that a third phase exists (with :vle or :lle, or a split of
 the excluded kind with a lower Gibbs energy): an error with `strict`, otherwise a message with `verbose`. The
@@ -710,16 +715,47 @@ end
 #=
 Stability test of a two-phase result (in the components `idx`, model `model` reduced to them): phase x, with
 dᵢ = ln xᵢ + ln φᵢ(x) at its volume, in every component present in x (michelsen_phase_tpd), and phase y as a trivial
-solution, so that the other existing phase is not reported as a new one (both phases share the tangent plane). Returns
-`nothing`, or (tm, w, phase of w) of the lowest-tm trial phase if tm < MICHELSEN_TM_UNSTABLE (michelsen_test_point).
+solution, so that the other existing phase is not reported as a new one (both phases share the tangent plane); and the
+root check of both phases (michelsen_root_check: x on the liquid root, y on the vapour root of a vapour-liquid split or
+the liquid root of a liquid-liquid one, as the flash solved them), whose trial phases (a phase on its other root) the
+stability test filters out as trivial. Returns `nothing`, or (tm, w, phase of w) of the lowest-tm trial phase if
+tm < MICHELSEN_TM_UNSTABLE (michelsen_test_point).
 =#
 function michelsen_split_tpd(model,p,T,result,idx)
     x,y = result.compositions[1][idx],result.compositions[2][idx]
-    test = michelsen_phase_tpd(model,p,T,x,result.volumes[1];trivial = [y])
-    isempty(test.tpd) && return nothing
-    tm,i = findmin(test.tpd)
-    tm < MICHELSEN_TM_UNSTABLE || return nothing
-    return tm,michelsen_test_point(model,T,x,test,i)...
+    vx,vy = result.volumes[1],result.volumes[2]
+    unstable = nothing
+    test = michelsen_phase_tpd(model,p,T,x,vx;trivial = [y])
+    if !isempty(test.tpd)
+        tm,i = findmin(test.tpd)
+        tm < MICHELSEN_TM_UNSTABLE && (unstable = (tm,michelsen_test_point(model,T,x,test,i)...))
+    end
+    phase_y = result.data.vapour_idx == -1 ? :liquid : :vapour
+    for (w,vw,phase) in ((x,vx,:liquid),(y,vy,phase_y))
+        root = michelsen_root_check(model,p,T,w,vw,phase)
+        root === nothing && continue
+        tm = first(root)
+        if tm < MICHELSEN_TM_UNSTABLE && (unstable === nothing || tm < first(unstable))
+            unstable = root
+        end
+    end
+    return unstable
+end
+
+#=
+Root check of a phase w of a two-phase result, at its volume vw on the `phase` root (:liquid or :vapour) of the flash:
+the other volume root at the composition of w (one volume solve), and the difference of the Gibbs energies there and
+at vw, tm = g(w, other root) - g(w, vw) (reduced, per mole; modified_gibbs, as the Gibbs energy of the result). At the
+tangent plane of the split, Σwᵢdᵢ = g(w, vw), so this is the tm of the trial phase "w on its other root"; a negative
+one shows that w is not on its lowest-Gibbs root, and the split is unstable. Returns (tm, w, phase of w at the other
+root), or `nothing` if there is no other root (not finite, or the same volume to rtol 1e-6).
+=#
+function michelsen_root_check(model,p,T,w,vw,phase)
+    other = is_liquid(phase) ? :vapour : :liquid
+    g_other,v_other = modified_gibbs(model,p,T,w,other)
+    (isfinite(g_other) && isfinite(v_other) && !isapprox(v_other,vw,rtol = 1e-6)) || return nothing
+    g,_ = modified_gibbs(model,p,T,w,phase,vw)
+    return g_other - g,w,michelsen_root_phase(model,T,w,v_other,other)
 end
 
 #=
