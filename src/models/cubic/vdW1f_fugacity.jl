@@ -17,8 +17,11 @@ const vdW1fCubicModel = Union{PR{<:Any,<:Any,NoTranslation,vdW1fRule},RK{<:Any,<
 T-dependent data of a PR or RK model with the vdW one-fluid mixing rule and no volume translation, kept in the `tdata`
 field of its `∂lnϕCache`: `A[i,j] = aᵢⱼ√(αᵢαⱼ)` at the temperature `T` and `b[i,j] = bᵢⱼ`, both symmetric and taken
 from the lower triangles of the model's `a` and `b` (as the mixing rule), for the model whose `a` matrix is `a`.
-`cubic_tdata!` recomputes them when T or the model changes. `w1`, `w2` are work vectors of the closed-form `__μpr` and
-`__μpr_hess`, of the cache's number type `TT`. One per cache, no global state.
+`cubic_tdata!` recomputes them when `T` is not the temperature of the stored data, or when the model's `a` matrix is
+not the same array (`===`) as the stored one. It does not see in-place changes of the parameters (`set_k!`, `set_l!`,
+alpha parameters, `a`, `b`): build a new cache after changing them. It also assumes that `α` depends on `T` only (the
+`α_function` contract). `w1`, `w2` are work vectors of the closed-form `__μpr` and `__μpr_hess`, of the cache's number
+type `TT`. One per cache, no global state.
 """
 mutable struct CubicTData{TT}
     T::Float64
@@ -31,12 +34,14 @@ mutable struct CubicTData{TT}
 end
 
 function lnϕ_tdata(model::vdW1fCubicModel,TT)
-    eltype(model) === Float64 || return nothing #model parameters with other number types: no T-data
+    #Always true for the parameter types of `ABCubicParam` today (Float64). Kept as a guard for other parameter types,
+    #for which the Float64 fields of `CubicTData` cannot hold the data: no T-data (the ForwardDiff path).
+    eltype(model) === Float64 || return nothing
     nc = length(model)
     return CubicTData{TT}(NaN,false,model.params.a.values,zeros(nc,nc),zeros(nc,nc),zeros(TT,nc),zeros(TT,nc))
 end
 
-#the T-data of `model` at T (recomputed if T or the model changed), or `nothing` if the cache was built for another
+#the T-data of `model` at T (recomputed if T differs or the model's `a` matrix is another array; in-place parameter changes are not seen), or `nothing` if the cache was built for another
 #number of components. `α_function` gets V and z because its interface takes them; its αᵢ depend on T only.
 function cubic_tdata!(td::CubicTData,model,V,T::Float64,z)
     a = model.params.a.values

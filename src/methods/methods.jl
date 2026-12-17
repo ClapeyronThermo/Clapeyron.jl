@@ -529,6 +529,10 @@ type of `tdata`.
 
 ## Contract
 
+**Build a new cache after changing the model's parameters** (`set_k!`, `set_l!`, alpha parameters, ...). `tdata` is only
+keyed by `T` and by the identity of the model's `a` matrix, so a cache reused after an in-place parameter change returns
+stale results. `tdata` also relies on the `α_function` contract that `α` depends on `T` only.
+
 Everything that a function returns when given a cache is a field of the cache (or a view of one), never a fresh allocation. Therefore:
 
 1. **Results are only valid until the next call that receives the same cache.** Any function taking the cache may overwrite any field, including fields it does not return (`aux`, `result`, `scratch`). Copy results you need to keep.
@@ -552,7 +556,7 @@ The cache is internal and these rules are not enforced.
 | `hconfig` | | `ForwardDiff.HessianConfig`. Gradient and Jacobian configs are derived from it (`Solvers._GradientConfig`, `Solvers._JacobianConfig`) |
 | `jcache` | `nc+B` | `y` buffer for the Jacobian of `lnγ_impl!`. A distinct vector if `has_lnγ_impl(model)`, otherwise **aliases `aux`** |
 | `dlnγdT_cache` | `nc` or `0` | Dual buffer for `derivative!` of `lnγ_impl!` w.r.t. `T`. Empty if the model has no `lnγ_impl!` |
-| `tdata` | | T-only data of the model, recomputed when `T` changes (`lnϕ_tdata`). `nothing`, except for `PR` and `RK` models with the `vdW1fRule` mixing rule and `NoTranslation`: a `CubicTData` holding aᵢⱼ√(αᵢαⱼ), which the volume solve of the functions above uses (`volume_with_cache`), and with which `lnϕ`, `lnf`, `∂lnϕ∂n∂P` and `modified_∂lnϕ∂n` evaluate μ_res and its composition derivatives in closed form instead of with ForwardDiff (Michelsen & Mollerup (2007), ch. 3; `models/cubic/vdW1f_fugacity.jl`) |
+| `tdata` | | T-only data of the model (`lnϕ_tdata`), recomputed when `T` or the identity of the model's `a` matrix changes, not when parameters change in place (see Contract). `nothing`, except for `PR` and `RK` models with the `vdW1fRule` mixing rule and `NoTranslation`: a `CubicTData` holding aᵢⱼ√(αᵢαⱼ). Of the functions above, only `lnϕ`, `lnϕ!`, `modified_∂lnϕ∂n` and `tpd_lnϕ_and_v!` use it for the volume solve (`volume_with_cache`; `∂lnϕ∂n∂P` still calls `volume`), and `lnϕ`, `lnf`, `∂lnϕ∂n∂P` and `modified_∂lnϕ∂n` evaluate μ_res and its composition derivatives in closed form instead of with ForwardDiff (Michelsen & Mollerup (2007), ch. 3; `models/cubic/vdW1f_fugacity.jl`) |
 
 ## Aliasing
 
