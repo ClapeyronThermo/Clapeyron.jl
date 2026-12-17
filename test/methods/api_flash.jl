@@ -442,16 +442,32 @@
 
     @testset "Implicit AD with respect to the feed composition" begin
         #PR methane/propane with z = [s, 1 - s] (Σz = 1): two phases at 250 K, 50 bar and one vapour at 300 K, 10 bar.
-        #d/ds of the phase fraction, composition and volume of each active phase agrees with central differences (step
-        #1e-4; in a binary two-phase state the phase compositions and volumes do not depend on z). Before, a dual feed
-        #composition threw a TypeError in the primal flash, where the primal feed is indexed with a Bool mask.
+        #In the binary two-phase state the phase compositions and volumes do not depend on z (phase rule) and the phase
+        #fractions follow the lever rule, βₖ = (s - xⱼ₁)/(xₖ₁ - xⱼ₁): d/ds of each active phase's fraction, composition and
+        #volume is checked against these exact values, because a finite difference of two converged flashes resolves
+        #only their convergence noise. In the vapour state (no convergence noise) d/ds is checked against central
+        #differences (step 1e-4), and dx₁/ds = 1. Before, a dual feed composition threw a TypeError in the primal flash,
+        #where the primal feed is indexed with a Bool mask.
         model = PR(["methane","propane"])
-        for (p,T) in ((50e5,250.0),(10e5,300.0)), method in (MichelsenTPFlash(),RRTPFlash(),MultiPhaseTPFlash())
-            f(s) = Clapeyron.tp_flash2(model,p,T,[s,1 - s],method)
+        for method in (MichelsenTPFlash(),RRTPFlash(),MultiPhaseTPFlash())
+            f(s) = Clapeyron.tp_flash2(model,50e5,250.0,[s,1 - s],method)
             r = f(0.5)
-            for k in findall(!iszero,r.fractions), g in (r -> r.fractions[k]/sum(r.fractions),r -> r.compositions[k][1],r -> r.volumes[k])
-                fs(s) = g(f(s))
-                @test Clapeyron.Solvers.derivative(fs,0.5) ≈ (fs(0.5 + 1e-4) - fs(0.5 - 1e-4))/2e-4 rtol = 1e-5 atol = 1e-6*abs(g(r))
+            ks = findall(!iszero,r.fractions)
+            for k in ks
+                j = ks[ks .!= k][1]
+                Δx = r.compositions[k][1] - r.compositions[j][1]
+                for (g,dg) in ((r -> r.fractions[k]/sum(r.fractions),1/Δx),(r -> r.compositions[k][1],0.0),(r -> r.volumes[k],0.0))
+                    @test Clapeyron.Solvers.derivative(s -> g(f(s)),0.5) ≈ dg rtol = 1e-5 atol = 1e-6*abs(g(r))
+                end
+            end
+            fv(s) = Clapeyron.tp_flash2(model,10e5,300.0,[s,1 - s],method)
+            rv = fv(0.5)
+            for k in findall(!iszero,rv.fractions)
+                for g in (r -> r.fractions[k]/sum(r.fractions),r -> r.compositions[k][1],r -> r.volumes[k])
+                    fs(s) = g(fv(s))
+                    @test Clapeyron.Solvers.derivative(fs,0.5) ≈ (fs(0.5 + 1e-4) - fs(0.5 - 1e-4))/2e-4 rtol = 1e-5 atol = 1e-6*abs(g(rv))
+                end
+                @test Clapeyron.Solvers.derivative(s -> fv(s).compositions[k][1],0.5) ≈ 1 rtol = 1e-5 atol = 1e-6*abs(rv.compositions[k][1])
             end
         end
         #the primal values of a dual vector, indexed with a Bool mask
