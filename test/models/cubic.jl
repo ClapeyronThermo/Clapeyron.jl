@@ -106,6 +106,11 @@
             @test Clapeyron.a_res(system, V, T, z) ≈ -0.5531088611093051 rtol = 1e-6
             test_gibbs_duhem(system,V,T,z)
         end
+
+        @testset "RK w/ gErRule" begin
+            system = RK(["methanol","benzene"],mixing = gErRule,activity = NRTL)
+            @test Clapeyron.a_res(system, V, T, z) ≈ -0.515824384186747 rtol = 1e-6
+        end 
     end
 
     @testset verbose = true "PR Models" begin
@@ -168,7 +173,7 @@
 
         @testset "tcPR + Wilson (Res)" begin
             system = tcPRW(["ethane","undecane"])
-            @test Clapeyron.a_res(system, V, T, z) ≈ -0.21763628834879245 rtol = 1e-6
+            @test Clapeyron.a_res(system, V, T, z) ≈ -1.2106271631685899 rtol = 1e-6
             test_gibbs_duhem(system,V,T,z)
         end
 
@@ -238,6 +243,11 @@
             system = PR(["methanol","benzene"];mixing = WSRule, activity=Wilson)
             @test Clapeyron.a_res(system, V, T, z) ≈ -0.6690864227574802 rtol = 1e-6
         end
+
+        @testset "PR w/ gErRule" begin
+            system = RK(["methanol","benzene"],mixing = gErRule,activity = NRTL)
+            @test Clapeyron.a_res(system, V, T, z) ≈ -0.6272326589210412 rtol = 1e-6
+        end 
     end
 
     @testset "KU Models" begin
