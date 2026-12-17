@@ -554,7 +554,7 @@ g_rt(model, p, T, r) = sum(r.fractions[k] * sum(x .* (log.(x) .+ log.(CL.VT_fuga
 function stable_split(model, p, T, r)
     (x, y), v = r.compositions, r.volumes[1]
     d = log.(x) .+ log.(CL.VT_fugacity_coefficient(model, v, T, x))
-    tms = tpd(model, p, T, x; di = d, trivial = [y])[2]
+    tms = tpd(model, p, T, x; di = d, trivial = [y], reduced = true)[2]   # every component of x, also a trace below 4·eps
     return isempty(tms) || minimum(tms) >= -1e-8
 end
 both_liquid(model, T, r) = all(k -> CL.VT_identify_phase(model, r.volumes[k], T, r.compositions[k]) == :liquid, 1:2)
