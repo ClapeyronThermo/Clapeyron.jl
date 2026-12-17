@@ -245,7 +245,7 @@
         end
 
         @testset "PR w/ gErRule" begin
-            system = RK(["methanol","benzene"],mixing = gErRule,activity = NRTL)
+            system = PR(["methanol","benzene"],mixing = gErRule,activity = NRTL)
             @test Clapeyron.a_res(system, V, T, z) ≈ -0.6272326589210412 rtol = 1e-6
         end 
     end

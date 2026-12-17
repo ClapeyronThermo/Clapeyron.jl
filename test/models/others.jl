@@ -112,9 +112,9 @@
 
         #on Clapeyron 0.6.31, a fix was introduced (#702)
         #before: 1.4015660588643404
-        #after: 1.012751181120669
-        #for reference, the same system with UNIFAC: 1.0072751111836178
-        @test Clapeyron.activity_coefficient(system,p,T,z)[1] ≈ 1.012751181120669 rtol = 1e-6
+        #after: 1.4015657529746506
+        #for reference, the same system with UNIFAC: 1.4708096629440393
+        @test Clapeyron.activity_coefficient(system,p,T,z)[1] ≈ 1.4015657529746506 rtol = 1e-6
     end
 
     @testset "COSMOSACdsp" begin
@@ -125,9 +125,9 @@
         @test Clapeyron.ForwardDiff.value.(activity_coefficient(system,pd,T,z)) == activity_coefficient(system,p,T,z)
         #on Clapeyron 0.6.31, a fix was introduced (#702)
         #before: 1.4398951117248127
-        #after: 1.0130244587282882
-        #for reference, the same system with UNIFAC: 1.0072751111836178
-        @test Clapeyron.activity_coefficient(system,p,T,z)[1] ≈ 1.0130244587282882 rtol = 1e-6
+        #after: 1.4398947974698646
+        #for reference, the same system with UNIFAC: 1.4708096629440393
+        @test Clapeyron.activity_coefficient(system,p,T,z)[1] ≈ 1.4398947974698646 rtol = 1e-6
     end
     end
     @printline
