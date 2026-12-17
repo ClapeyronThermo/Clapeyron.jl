@@ -978,3 +978,27 @@ end
     CL.tp_flash_michelsen_result(pr4, 2e5, 460.0, zf, MichelsenTPFlash(stability = false); feed_test = ref)
     @test ref[] === nothing                                     # a Rachford-Rice-based single phase: tested anew
 end
+
+# check_stability on a single phase at the edge of the two-phase region, where the restart from the stationary point
+# cannot do better than the flash's resolution. Tie-line end (PC-SAFT water/hexane at 300 K, 1 bar, hexane-rich, tm of
+# the single liquid -9.1e-8): the restart converges a liquid-liquid split with β ≈ 9e-10 whose Gibbs energy equals the
+# single phase's to its evaluation noise; the split, which is stable, is kept. Phase boundary (PR methane/propane 1e-8
+# inside the bubble point, 248.79 K, 60 bar, tm -1.3e-8): successive substitution from the stationary point converges
+# with β on the boundary, at the same single liquid; the single phase is kept. Before, both were reported as unstable
+# (`strict` threw).
+@testset "MichelsenTPFlash: check_stability on single phases at the edge of the two-phase region" begin
+    flash_or_error(model, p, T, z, m) = try tp_flash2(model, p, T, z, m) catch e; e end
+    m = MichelsenTPFlash(check_stability = true, strict = true)
+    wh = PCSAFT(["water", "hexane"])
+    p, T, z = 1e5, 300.0, [0.006784319492756708, 0.9932156805072433]
+    r = flash_or_error(wh, p, T, z, m)
+    @test r isa CL.FlashResult && CL.numphases(r, true) == 2 && minimum(r.fractions) < 1e-6
+    r isa CL.FlashResult && @test lnf_spread(wh, T, r) < 1e-8 && stable_split(wh, p, T, r)
+    c1c3 = PR(["methane", "propane"])
+    p, T, z = 6e6, 248.79290736792444, [0.5, 0.5]
+    r0 = tp_flash2(c1c3, p, T, z, MichelsenTPFlash())
+    r = flash_or_error(c1c3, p, T, z, m)
+    @test CL.numphases(r0, true) == 1
+    @test r isa CL.FlashResult && isequal(r.fractions, r0.fractions) && isequal(r.compositions, r0.compositions) &&
+          isequal(r.volumes, r0.volumes)
+end
