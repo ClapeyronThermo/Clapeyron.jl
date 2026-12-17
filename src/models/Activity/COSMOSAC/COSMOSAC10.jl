@@ -211,6 +211,6 @@ function ΔW(σm,σn,t,s,T)
     return (ces*(σm+σn)^2-chb*(σm-σn)^2)/R
 end
 
-const COSMOSAC10_ΔW_data =@SMatrix [0.0 0.0 0.0;0.0 4013.78 0.0;0.0 3016.43 932.31]
+const COSMOSAC10_ΔW_data =@SMatrix [0.0 0.0 0.0;0.0 4013.78 3016.43;0.0 3016.43 932.31]
 
 #fcosmo(system::COSMOSAC10) = Clapeyron.activity_coefficient(system,1e5, 333.15,[0.5,0.5])[1] - 1.4015660588643404

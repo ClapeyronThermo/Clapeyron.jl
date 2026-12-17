@@ -143,7 +143,7 @@ function mixing_rule(model::PRModel,V,T,z,mixing_model::gErRuleModel,α,a,b)
     end
     b̄ = b̄*invn2
     Λmix = infinite_pressure_gibbs_correction(model,T,z)
-    ā = (res + gᴱᵣ)*b̄*invn/Λmix
+    ā = (res - gᴱᵣ)*b̄*invn/Λmix
     c̄ = dot(c,z)*invn
     return ā,b̄,c̄
 end
