@@ -504,6 +504,40 @@ end
     @test r.fractions ≈ r_def.fractions atol = 1e-7
 end
 
+# When the liquid-liquid flash and its :vle retry reach the same split (a phase that is liquid-like by the Π criterion
+# in one flash and the vapour in the other), their Gibbs energies differ by rounding only (|Δg| ≤ 3.1e-15 on 12 states,
+# most of them PR CO2/water/methane at 240-300 K and 40-100 bar), and the last bits of g picked the label. When both
+# results are two-phase splits, the liquid-liquid one is kept unless the :vle one is lower by more than 1e-9·(1 + |g|),
+# the margin of michelsen_replaces. A single phase against a split keeps the plain comparison (the lower g wins): the
+# margin must not make a single liquid win over a lower split (michelsen_replaces_single favours the split).
+@testset "MichelsenTPFlash: LLE->VLE retry keeps the liquid-liquid result at a tie" begin
+    res(g, vapour_idx) = CL.FlashResult([[0.5, 0.5], [0.4, 0.6]], [0.5, 0.5], [1e-4, 1e-3], CL.FlashData(1e5, 300.0, g, vapour_idx))
+    g = -7.461619452
+    margin = 1e-9*(1 + abs(g))
+    @test !CL.michelsen_keep_vle(res(g, -1), nothing, res(prevfloat(g), 2), nothing)       # lower by one ulp: a tie
+    @test !CL.michelsen_keep_vle(res(g, -1), nothing, res(g - 0.5margin, 2), nothing)      # lower within the margin
+    @test CL.michelsen_keep_vle(res(g, -1), nothing, res(g - 2margin, 2), nothing)         # lower beyond the margin
+    @test !CL.michelsen_keep_vle(res(g, -1), nothing, res(g + 0.5margin, 2), nothing)
+    # a failed liquid-liquid split (g = NaN) is still replaced by a converged two-phase :vle split
+    @test CL.michelsen_keep_vle(res(NaN, -1), "max |Δln f| = 1.0e-6", res(g, 2), nothing)
+    # a single phase against a split: no margin
+    res1(g, vapour_idx) = CL.FlashResult([[0.5, 0.5], [0.4, 0.6]], [1.0, 0.0], [1e-4, 1e-3], CL.FlashData(1e5, 300.0, g, vapour_idx))
+    @test CL.michelsen_keep_vle(res1(g, -1), nothing, res(g - 0.5margin, 2), nothing)       # single liquid vs split
+    @test CL.michelsen_keep_vle(res(g, -1), nothing, res1(g - 0.5margin, 2), nothing)       # split vs single phase
+    # a real tie: PR CO2/water/methane at 250 K, 100 bar. The liquid-liquid flash and its :vle flash reach the same
+    # split, labelled LL and LV, with g equal to within rounding; the liquid-liquid result is kept
+    z3, p3, T3 = [0.60, 0.35, 0.05], 100e5, 250.0
+    ll, _, _ = CL.tp_flash_michelsen_result(pr3, p3, T3, z3, MichelsenTPFlash())
+    vl, _, _ = CL.tp_flash_michelsen_result(pr3, p3, T3, z3, MichelsenTPFlash(), :vle)
+    @test CL.numphases(ll, true) == 2 && ll.data.vapour_idx == -1
+    @test CL.numphases(vl, true) == 2 && vl.data.vapour_idx == 2
+    dx(a, b) = maximum(maximum(abs.(a[i] .- b[i])) for i in 1:2) #phases matched by composition, in either order
+    @test abs(vl.data.g - ll.data.g) <= 1e-12
+    @test min(dx(ll.compositions, vl.compositions), dx(ll.compositions, reverse(vl.compositions))) < 1e-10
+    r = tp_flash2(pr3, p3, T3, z3, MichelsenTPFlash())
+    @test CL.numphases(r, true) == 2 && r.data.vapour_idx == -1
+end
+
 @testset "MichelsenTPFlash: CEM polish keeps stability, strict and check_stability" begin
     r = tp_flash2(pr3, 40e5, 320.0, [0.60, 0.35, 0.05], MichelsenTPFlash())
     m = CL.cem_polish_method(MichelsenTPFlash(stability = false, strict = true, check_stability = true), r)

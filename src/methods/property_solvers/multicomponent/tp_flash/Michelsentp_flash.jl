@@ -55,11 +55,13 @@ own flash), after Michelsen [1, 2] and Michelsen & Mollerup [3, ch. 9-10]:
    is kept; a new split that fails the convergence check of step 6 never replaces a converged one. This costs one more
    stability test, only on splits that already needed the stability test of the feed; splits decided by the Wilson
    K-values of step 1 are verified only with `check_stability = true`. With `equilibrium = :unknown`, the flash is also
-   run as `:vle` when the first result is a liquid-liquid split (a vapour-liquid result with the lower Gibbs energy is
-   kept); the verification is by default also done on a vapour-liquid result kept this way, if the split of either
-   flash came from the stability test. When the first flash found no split in step 1 and started its split from the
-   stability test of step 2, the `:vle` flash takes both from the first flash instead of repeating them: it would find
-   the same (no split from the Wilson K-values, the same stationary points).
+   run as `:vle` when the first result is a liquid-liquid split (a vapour-liquid result is kept if its Gibbs energy is
+   lower; between two two-phase splits, lower by more than 1e-9·(1 + |g|): the same split reached by both flashes
+   keeps its liquid-liquid label, whatever the last bits of g); the verification is by default also done on a
+   vapour-liquid result kept this way, if the split of either flash came from the stability test. When the first
+   flash found no split in step 1 and started its split from the stability test of step 2, the `:vle` flash takes
+   both from the first flash instead of repeating them: it would find the same (no split from the Wilson K-values,
+   the same stationary points).
 8. With `check_stability = true`, step 7 applies to every converged two-phase result (also from the Wilson K-values,
    with `stability = false`, or from an initial point). If the kept split is still unstable, a third phase exists: the
    two-phase result is returned (with a message if `verbose`), or an error is thrown with `strict = true`. With
@@ -86,8 +88,10 @@ stability-based procedure for activity models is planned as a later extension.
 ## Keyword Arguments:
 - `equilibrium`: `:vle` for liquid vapor equilibria, `:lle` for liquid liquid equilibria, `:unknown` if not specified.
   `:vle` and `:lle` restrict the split to that kind. With `:unknown`, the stability test decides (equation-of-state
-  models), and a liquid-liquid result is compared with a `:vle` flash: the result with the lower Gibbs energy is kept,
-  and a converged two-phase `:vle` result is preferred over a liquid-liquid one that failed the convergence check.
+  models), and a liquid-liquid result is compared with a `:vle` flash: the `:vle` result is kept if its Gibbs energy is
+  lower (for equation-of-state models and two two-phase results, by more than 1e-9·(1 + |g|), so that the same split
+  reached by both flashes keeps its liquid-liquid label), and a converged two-phase `:vle` result is preferred over a
+  liquid-liquid one that failed the convergence check.
 - `K0`: initial guess for the K-values.
 - `x0`: initial guess for the composition of phase x.
 - `y0`: initial guess for the composition of phase y.
@@ -392,7 +396,7 @@ function tp_flash_impl_michelsen(model,p,T,z,method)
                                                                          feed_test = feed_test_vle,stationary_start)
         from_test |= from_test_vle
         vle = (result_vle,failure_vle,extra_vle)
-        if michelsen_keep_vle(result,failure,result_vle,failure_vle)
+        if michelsen_keep_vle(result,failure,result_vle,failure_vle,michelsen_checked(method,model_cached))
             result,failure,feed_test = result_vle,failure_vle,feed_test_vle
         end
     end
@@ -403,7 +407,7 @@ function tp_flash_impl_michelsen(model,p,T,z,method)
             result,failure = michelsen_extra_round(model_cached,p,T,z,method,method.equilibrium,result,failure,extra)
             if vle !== nothing
                 result_vle,failure_vle = michelsen_extra_round(model_cached,p,T,z,method,:vle,vle...)
-                if michelsen_keep_vle(result,failure,result_vle,failure_vle)
+                if michelsen_keep_vle(result,failure,result_vle,failure_vle,true)
                     result,failure = result_vle,failure_vle
                 end
             end
@@ -418,17 +422,25 @@ function tp_flash_impl_michelsen(model,p,T,z,method)
 end
 
 #=
-LLE→VLE retry of tp_flash_impl_michelsen: keep the :vle result if it converged and has the lower Gibbs energy, or if
-it is a converged two-phase split and the liquid-liquid result failed. A single-phase :vle result does not replace a
-failed liquid-liquid split: the :vle flash ignores the liquid-liquid instability that started that split, so its one
-phase is not an answer (PR hexane/water at 353.15 K, 5.03 bar, with ss_iters = 3 would return a single liquid). `failure` (from
-tp_flash_michelsen_result) is `nothing` for a converged result, and always for the models without the convergence
-check, which keep the plain comparison of g.
+LLE→VLE retry of tp_flash_impl_michelsen: keep the :vle result if it converged and has a lower Gibbs energy, or if
+it is a converged two-phase split and the liquid-liquid result failed. With `margin` (equation-of-state models,
+michelsen_checked) and two two-phase results, lower means lower by more than 1e-9·(1 + |g|), the margin of
+michelsen_replaces: when both flashes reach the same split (a phase that is liquid-like by the Π criterion in one is
+the vapour of the other), the two g differ by rounding only (|Δg| of a few 1e-15 in the cases seen), and the first,
+liquid-liquid, result is kept instead of letting the last bits of g pick the label. A single phase against a split
+keeps the plain comparison: the margin must not make a single liquid win over a lower split (michelsen_replaces_single
+favours the split). A single-phase :vle result does not replace a failed liquid-liquid split: the :vle flash ignores
+the liquid-liquid instability that started that split, so its one phase is not an answer (PR hexane/water at
+353.15 K, 5.03 bar, with ss_iters = 3 would return a single liquid). `failure` (from tp_flash_michelsen_result) is
+`nothing` for a converged result, and always for the models without the convergence check, which keep the plain
+comparison of g (`margin = false`).
 =#
-function michelsen_keep_vle(result,failure,result_vle,failure_vle)
+function michelsen_keep_vle(result,failure,result_vle,failure_vle,margin = true)
     failure_vle === nothing || return false
     two_phase_vle = !any(iszero,result_vle.fractions)
-    return result_vle.data.g < result.data.g || (failure !== nothing && two_phase_vle)
+    g = result.data.g
+    tol = margin && two_phase_vle && !any(iszero,result.fractions) ? 1e-9*(1 + abs(g)) : zero(g)
+    return result_vle.data.g < g - tol || (failure !== nothing && two_phase_vle)
 end
 
 #=
