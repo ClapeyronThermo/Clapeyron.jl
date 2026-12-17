@@ -963,7 +963,9 @@ function _replace_phase!(model,p,T,z,_result,tpds,found_tpd,found_tpd_volumes,ph
     for k in eachindex(comps)
         y_vapour && idx_vapour[] != 0 && k != idx_vapour[] && continue
         comps_k = [j == k ? y : comps[j] for j in eachindex(comps)]
-        βk = reduce(hcat,comps_k) \ z
+        Fk = lu!(reduce(hcat,comps_k),check = false)
+        issuccess(Fk) || continue #singular: no unique fractions for this set (e.g. y coincides with a kept phase)
+        βk = Fk \ z
         (all(isfinite,βk) && minimum(βk) >= 0) || continue
         idx_k = y_vapour ? k : (idx_vapour[] == k ? 0 : idx_vapour[])
         volumes_k = [j == k ? vy : volumes[j] for j in eachindex(comps)]
