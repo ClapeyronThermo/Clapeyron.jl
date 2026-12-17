@@ -261,13 +261,19 @@ end
     # polish does not converge, so the gated result is NaN-filled (strict throws). CEMFlash's local flash returns the
     # flash's own result, which its polish checks itself
     p, T, z = 30e5, 240.0, [0.60, 0.35, 0.05]
-    @test_throws ErrorException CL.tp_flash_impl(mp_pr3, p, T, z, MultiPhaseTPFlash(strict = true))
+    @test_throws r"did not converge" CL.tp_flash_impl(mp_pr3, p, T, z, MultiPhaseTPFlash(strict = true))
     @test all(isnan, CL.tp_flash_impl(mp_pr3, p, T, z, MultiPhaseTPFlash()).fractions)
     m = MultiPhaseTPFlash(strict = true)
     rc = CL.cem_local_flash(mp_pr3, p, T, z, m)
     @test all(isfinite, rc.fractions) && isequal(rc.fractions, CL.tp_flash_multi_impl(mp_pr3, p, T, z, m).fractions)
     @test CL.cem_local_flash(mp_c1co2w, 1.9e6, 240.0, [0.05, 0.90, 0.05], m).fractions ==
           CL.tp_flash_multi_impl(mp_c1co2w, 1.9e6, 240.0, [0.05, 0.90, 0.05], m).fractions
+    # CEMFlash's polish reaches that flash: cem_polish calls cem_local_flash, not tp_flash_impl, and the MultiPhaseTPFlash
+    # method of cem_local_flash calls tp_flash_multi_impl
+    polish_code = string(only(code_lowered(CL.cem_polish, Tuple{Any, Any, Any, Any, Any, Any, typeof(m), Any})))
+    @test occursin("cem_local_flash", polish_code) && !occursin("tp_flash_impl", polish_code)
+    local_code = string(only(code_lowered(CL.cem_local_flash, Tuple{typeof(mp_pr3), Float64, Float64, Vector{Float64}, typeof(m)})))
+    @test occursin("tp_flash_multi_impl", local_code) && !occursin("tp_flash_impl", local_code)
 end
 
 @testset "MultiPhaseTPFlash: a phase cap that leaves an unstable result" begin
@@ -278,10 +284,18 @@ end
     @test CL.numphases(r2) == 2 && all(isfinite, r2.fractions)
     @test mp_lnf_spread(mp_c1co2w, T, r2) <= 1e-8 && mp_balance(r2, z) < 1e-10
     @test mp_min_tm(mp_c1co2w, p, T, r2) < -1e-8
-    @test_throws ErrorException tp_flash2(mp_c1co2w, p, T, z, MultiPhaseTPFlash(max_phases = 2, strict = true))
+    @test_throws r"phase cap" tp_flash2(mp_c1co2w, p, T, z, MultiPhaseTPFlash(max_phases = 2, strict = true))
     @test_logs (:info, r"max_phases") match_mode = :any tp_flash2(mp_c1co2w, p, T, z, MultiPhaseTPFlash(max_phases = 2, verbose = true))
     # without the cap the same state is three-phase, and strict does not throw
     @test CL.numphases(tp_flash2(mp_c1co2w, p, T, z, MultiPhaseTPFlash(strict = true))) == 3
+    # the trial phase kept out by the cap is judged at the returned state. SRK CH4/nC6 (k = 0), 222.5 K, 10 MPa: the
+    # binary is at its cap of 2 phases, and at the flash's own state (max|Δln f| 1.2e-6) the stability test reports a
+    # trial phase with tm = -6.7e-8; against the polished state (max|Δln f| about 2e-12) its tm is +9e-12, and strict
+    # does not throw
+    mp_c1nc6 = SRK(["methane", "hexane"]); CL.set_k!(mp_c1nc6, zeros(2, 2))
+    r6 = tp_flash2(mp_c1nc6, 1e7, 222.5, [0.94, 0.06], MultiPhaseTPFlash(strict = true))
+    @test CL.numphases(r6) == 2 && mp_lnf_spread(mp_c1nc6, 222.5, r6) <= 1e-8
+    @test mp_min_tm(mp_c1nc6, 1e7, 222.5, r6) >= -1e-8
 end
 
 """
@@ -308,6 +322,8 @@ end
         # phase with an unnormalised composition, which the gate NaN-fills; a relative perturbation of 1e-12 of the feed
         # converges
         mp_literature_check(mp_prl, 50e5, 300.0, round.(mp_lz, sigdigits = 12), 3)
+        # the knife-edge failure at lfeed/120 itself (NaN-filled): an unexpected pass here means the flash converges there
+        @test_broken all(isfinite, tp_flash2(mp_prl, 50e5, 300.0, mp_lz, MultiPhaseTPFlash()).fractions)
     end
     @testset "SRK CH4/CO2/H2O, 240 K, 1.9 MPa and 260 K, 3.1 MPa: VLL" begin
         mp_literature_check(mp_c1co2w, 1.9e6, 240.0, [0.05, 0.90, 0.05], 3)
