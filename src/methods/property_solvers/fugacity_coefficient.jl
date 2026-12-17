@@ -37,7 +37,8 @@ function __μpr(model, T, ρ, cache)
     if cache isa ∂lnϕCache
         aux = cache.aux
         ρᵢ = @view aux[1:nc]
-        ρᵢ .= ρ
+        #callers (lnϕ, lnf) pass this view of aux itself: copying it onto itself would allocate an unaliasing copy
+        ρᵢ === ρ || (ρᵢ .= ρ)
         gconfig = Solvers._GradientConfig(cache.hconfig)
         _result = ForwardDiff.gradient!(cache.result, Ψ, aux, gconfig, Val{false}())
     else
@@ -192,7 +193,7 @@ function __μpr_hess(model, T, rhovec, cache)
     else
         aux = cache.aux
         rhovec_aux = @view aux[1:nc]
-        rhovec_aux .= rhovec
+        rhovec_aux === rhovec || (rhovec_aux .= rhovec) #callers pass this view of aux itself: no unaliasing copy
         _result = ForwardDiff.hessian!(cache.result, Ψ, aux, cache.hconfig, Val{false}())
     end
 
@@ -220,7 +221,7 @@ function __μprT_hess(model, T, rhovec, cache)
     else
         aux = cache.aux
         rhovec_aux = @view aux[1:nc]
-        rhovec_aux .= rhovec
+        rhovec_aux === rhovec || (rhovec_aux .= rhovec) #callers pass this view of aux itself: no unaliasing copy
         aux[nc+1] = T
         _result = ForwardDiff.hessian!(cache.result, Ψ, aux, cache.hconfig, Val{false}())
     end
