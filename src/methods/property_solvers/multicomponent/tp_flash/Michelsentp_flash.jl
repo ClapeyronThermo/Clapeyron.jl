@@ -848,9 +848,11 @@ function tp_flash_michelsen(model_full::EoSModel, p, T, z_full, method = Michels
     K,lnK = similar(x),similar(x)
     dlnϕ_cache = ∂lnϕ_cache(model, p, T, x, Val{false}())
     _0,_1 = zero(TT),one(TT)
-    # Setting the initial guesses for volumes: NaN for no guess, which the volume solvers treat as `nothing`, so that
-    # volx and voly keep one type through the iterations
-    volx,voly = vol0 isa Tuple{Number,Number} ? vol0 : (_0/_0,_0/_0)
+    # Setting the initial guesses for volumes: NaN for no guess (no v0, or a `nothing` entry of v0), which the volume
+    # solvers treat as `nothing`, so that volx and voly keep one type through the iterations; a partial guess is kept
+    nan = _0/_0
+    volx = vol0 === nothing || vol0[1] === nothing ? nan : vol0[1]
+    voly = vol0 === nothing || vol0[2] === nothing ? nan : vol0[2]
     RR = RachfordRice.RachfordRiceResidual(K,z,non_inx,non_iny)
     wilson_split = false #stability flow: the split starts from the Wilson quick decision, not from the stability test
     #stability flow: the stationary point the split starts from (michelsen_initial_split!)
