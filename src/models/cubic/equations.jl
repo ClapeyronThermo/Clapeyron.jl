@@ -350,7 +350,12 @@ function __crit_pure_Δ_obj(T,v,R,a,b,Δ1,Δ2)
 end
 
 function volume_impl(model::DeltaCubicModel,p,T,z,phase,threaded,vol0)
-    n,a,b,c = data(model,p,T,z)
+    return cubic_volume_impl(model,p,T,z,phase,data(model,p,T,z))
+end
+
+#the volume root at p, T, z from the mixed parameters `_data = (n,ā,b̄,c̄)` of `data(model,p,T,z)`
+function cubic_volume_impl(model::DeltaCubicModel,p,T,z,phase,_data)
+    n,a,b,c = _data
     u,w = cubic_uwT(model,T,z)
     st,v1,v2 = cubic_poly_solver(a,b,p,Rgas(model),T,u,w,phase)
     if st > 0 || st == -1

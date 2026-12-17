@@ -57,12 +57,16 @@ function __μpr(model, T, ρ, cache)
     return μ_res, p_res
 end
 
+#the volume root used by the fugacity functions that take a cache: `volume`, or, for a ∂lnϕCache with T-only data of
+#the model (`lnϕ_tdata`), the same root computed from those data
+volume_with_cache(model,p,T,z,cache;phase = :unknown,vol0 = nothing,threaded = true) = volume(model,p,T,z;phase,vol0,threaded)
+
 # Function to compute fugacity coefficient
 function lnϕ(model::EoSModel, p, T, z=SA[1.],cache = nothing;
             phase=:unknown,
             vol0=nothing,
             threaded = true,
-            vol = volume(model,p,T,z;phase,vol0,threaded))
+            vol = volume_with_cache(model,p,T,z,cache;phase,vol0,threaded))
 
     ∑z = sum(z)
     RT = Rgas(model)*T
@@ -107,7 +111,7 @@ function lnϕ!(cache::∂lnϕCache, model::EoSModel, p, T, z=SA[1.];
             phase=:unknown,
             vol0=nothing,
             threaded = true,
-            vol = volume(model,p,T,z;phase,vol0,threaded))
+            vol = volume_with_cache(model,p,T,z,cache;phase,vol0,threaded))
 
     is_idealmodel(model) && return (fill!(cache[3],0.0),vol)
 
@@ -543,7 +547,7 @@ function _dlnϕdn!(∂lnϕ∂n, a, H, RT, p_over_RT, aρ, vol, n)
 end
 
 function modified_∂lnϕ∂n(model, p, T, z, cache; phase = :unknown, vol0 = nothing)
-    vol = volume(model,p,T,z;phase,vol0,threaded = false)
+    vol = volume_with_cache(model,p,T,z,cache;phase,vol0,threaded = false)
 
     if is_idealmodel(model)
         nz = length(z)

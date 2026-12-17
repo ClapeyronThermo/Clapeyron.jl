@@ -150,14 +150,14 @@ ln φ for its first SS update only.
 =#
 function tpd_lnϕ_and_v!(cache,model,p,T,w,vol0,first_iter = false,phase = :liquid,_vol = nothing)
     if _vol === nothing
-        vol = volume(model,p,T,w;phase,vol0)
+        vol = volume_with_cache(model,p,T,w,cache;phase,vol0)
     else
         vol = _vol*one(Base.promote_eltype(model,p,T,w))
     end
     if first_iter && is_liquid(phase) && !tpd_liquid_like(model,vol,T,w)
         for k in (1.2,2.0,5.0)
             pk = k*p
-            volk = volume(model,pk,T,w;phase)
+            volk = volume_with_cache(model,pk,T,w,cache;phase)
             if tpd_liquid_like(model,volk,T,w)
                 fxy,v = lnϕ!(cache,model,pk,T,w;vol = volk)
                 return fxy,v,true

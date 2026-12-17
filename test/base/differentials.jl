@@ -268,3 +268,43 @@ end
         end
     end
 end
+
+#PR and RK (SRK) with the vdW one-fluid mixing rule and no volume translation: the ∂lnϕ_cache holds aᵢⱼ√(αᵢαⱼ) at the
+#current T, and the volume solves of the cached fugacity functions use it. The volumes must be bit-identical to `volume`.
+@testset "∂lnϕ_cache T-data of vdW1f cubics: cached volumes are bit-identical" begin
+    C = Clapeyron
+    ul2 = (; Tc = [190.564, 425.12], Pc = [4599200.0, 3796000.0], Mw = [16.043, 58.123], acentricfactor = [0.0115, 0.2002],
+           k = [0.0 0.02; 0.02 0.0], l = [0.0 0.01; 0.01 0.0])
+    comps8 = ["methane", "ethane", "propane", "n-butane", "n-pentane", "n-hexane", "nitrogen", "carbon dioxide"]
+    z8 = [0.40, 0.08, 0.07, 0.07, 0.08, 0.10, 0.05, 0.15]
+    z4 = z8[1:4] ./ sum(z8[1:4])
+    systems = ((PR(["methane", "n-butane"]; userlocations = ul2), [0.4, 0.6]),
+               (SRK(["methane", "n-butane"]; userlocations = ul2), [0.4, 0.6]),
+               (PR(comps8), z8), (SRK(comps8), z8), (PR(comps8[1:4]; alpha = BMAlpha), z4),
+               (PR(comps8[1:4]; alpha = NoAlpha), z4))
+    for (model, z) in systems
+        cache = C.∂lnϕ_cache(model, 10e5, 280.0, z, Val{false}())
+        @test cache.tdata isa C.CubicTData
+        #280 K again after other temperatures: the T-data are recomputed when T changes
+        for (p, T) in ((10e5, 280.0), (1e3, 300.0), (10e5, 280.0), (50e5, 200.0)), phase in (:liquid, :vapour, :unknown)
+            v = C.volume(model, p, T, z; phase)
+            @test C.volume_with_cache(model, p, T, z, cache; phase) === v
+            @test last(C.lnϕ(model, p, T, z, cache; phase)) === v
+            @test last(C.modified_∂lnϕ∂n(model, p, T, z, cache; phase)) === v
+        end
+    end
+    #a cache used with another model of the same size: the T-data follow the model
+    pr2a, z2 = systems[1]
+    pr2b = PR(["methane", "n-butane"]; userlocations = merge(ul2, (; k = [0.0 0.1; 0.1 0.0])))
+    cache = C.∂lnϕ_cache(pr2a, 10e5, 280.0, z2, Val{false}())
+    @test C.volume_with_cache(pr2a, 10e5, 280.0, z2, cache; phase = :liquid) === C.volume(pr2a, 10e5, 280.0, z2; phase = :liquid)
+    @test C.volume_with_cache(pr2b, 10e5, 280.0, z2, cache; phase = :liquid) === C.volume(pr2b, 10e5, 280.0, z2; phase = :liquid)
+    #dual numbers: `volume` (with its implicit AD) is used
+    f(p) = C.volume_with_cache(pr2a, p, 280.0, z2, cache; phase = :liquid)
+    @test C.ForwardDiff.derivative(f, 10e5) == C.ForwardDiff.derivative(p -> C.volume(pr2a, p, 280.0, z2; phase = :liquid), 10e5)
+    #models outside the guard have no T-data
+    for model in (PR(comps8[1:3]; translation = RackettTranslation), PR(comps8[1:3]; mixing = KayRule), vdW(comps8[1:3]),
+                  RKPR(comps8[1:3]))
+        @test C.∂lnϕ_cache(model, 10e5, 280.0, z8[1:3], Val{false}()).tdata === nothing
+    end
+end
