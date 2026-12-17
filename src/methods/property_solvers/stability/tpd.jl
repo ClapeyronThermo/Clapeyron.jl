@@ -586,7 +586,7 @@ function tpd2(model,_p,_T,_n,cache = nothing;reduced = false,break_first = false
     if !reduced && (n_cache != length(model))
         model_reduced,idx_reduced = index_reduction(model,n)
     else
-        model_reduced,idx_reduced = model,fill(true,length(model))
+        model_reduced,idx_reduced = model,trues(length(model)) #a BitVector, as from index_reduction
     end
 
     if n_cache > 0 && n_cache != length(model_reduced)
@@ -598,7 +598,8 @@ function tpd2(model,_p,_T,_n,cache = nothing;reduced = false,break_first = false
     _cache = cache === nothing ? tpd_cache(model_reduced,p,T,zr) : cache
     model_reduced_cached = __tpflash_cache_model(model_reduced,p,T,z,eq)
     dr = di === nothing ? nothing : di[idx_reduced]
-    trivial_r = trivial === nothing ? nothing : [t[idx_reduced] for t in trivial]
+    #`let`: a comprehension capturing idx_reduced, which is assigned in two branches, would box it (type-unstable)
+    trivial_r = trivial === nothing ? nothing : let idx = idx_reduced; [t[idx] for t in trivial] end
     result = _tpd(model_reduced_cached,p,T,zr,_cache,break_first,lle,tol_trivial,strategy,dr,verbose,trivial_r,stationary)
 
     if reduced && !isempty(result.tpd)

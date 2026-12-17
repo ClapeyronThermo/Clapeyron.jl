@@ -472,6 +472,14 @@ function tp_flash_michelsen_result(model,p,T,z,method,equilibrium = method.equil
         #keywords would dispatch to the equation-of-state method
         x,y,β,v,lle = tp_flash_michelsen(model,p,T,z,method,true,equilibrium)
     end
+    #function barrier: the volumes and `lle` of tp_flash_michelsen are not inferred (they pass through its recursive
+    #calls), so the result is built in a function compiled for their run-time types
+    result,failure = michelsen_flash_result(model,p,T,z,method,x,y,β,v,lle,from_stage2[],extra_round)
+    return result,failure,from_test[]
+end
+
+#FlashResult and `failure` of tp_flash_michelsen_result from the output (x, y, β, v, lle) of tp_flash_michelsen
+function michelsen_flash_result(model,p,T,z,method,x,y,β,v,lle,from_stage2,extra_round)
     failure = nothing
     if michelsen_checked(method,model) && !(iszero(β) || isone(β))
         failure,vx,vy = michelsen_convergence(model,p,T,z,x,y,β,v,(:liquid,lle ? :liquid : :vapour),michelsen_lnf_tol(method))
@@ -479,7 +487,7 @@ function tp_flash_michelsen_result(model,p,T,z,method,equilibrium = method.equil
         #michelsen_convergence returns finite volumes with a failure only for max |Δln f| (after 0 ≤ β ≤ 1, the
         #material balance and the volumes passed). The extra round starts from the K-values of the split, in the
         #components with zᵢ > 0 (those of tp_flash_michelsen)
-        if extra_round !== nothing && from_stage2[] && failure !== nothing && isfinite(vx) && isfinite(vy)
+        if extra_round !== nothing && from_stage2 && failure !== nothing && isfinite(vx) && isfinite(vy)
             idx = any(iszero,z) ? index_reduction(model,z)[2] : trues(length(z))
             extra_round[] = (K = y[idx] ./ x[idx],phases = (:liquid,lle ? :liquid : :vapour))
         end
@@ -501,7 +509,7 @@ function tp_flash_michelsen_result(model,p,T,z,method,equilibrium = method.equil
     βi = [1-β ,β]
     flash0 = FlashResult(comps,βi,volumes,FlashData(p,T,zero(β),vapour_idx))
     g = isnan(β) ? β : first(modified_gibbs(model,flash0))
-    return FlashResult(comps,βi,volumes,FlashData(p,T,g,vapour_idx)),failure,from_test[]
+    return FlashResult(comps,βi,volumes,FlashData(p,T,g,vapour_idx)),failure
 end
 
 """
