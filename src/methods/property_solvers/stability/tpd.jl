@@ -211,6 +211,7 @@ With `break_first = true`, a trial that has not converged after `it_ss` iteratio
 (`-TPD_TM_FLOOR`) at `w` is returned without the second-order stage.
 `converged_ss` (internal): a `Ref{Bool}`, set to `true` when the returned point is one where the successive
 substitution converged (not trivial, no second-order stage).
+`ss_work` (internal): the work vectors of the successive substitution (`tpd_ss_work`), or `nothing` to allocate them.
 """
 function tpd_solver(model,p,T,z,w0,
     dz = nothing,
@@ -220,7 +221,8 @@ function tpd_solver(model,p,T,z,w0,
     tol_trivial = 1e-5,
     tol_equil = 1e-10,
     it_ss = 30,lle = false,
-    converged_ss = nothing)
+    converged_ss = nothing,
+    ss_work = nothing)
 
     converged_ss === nothing || (converged_ss[] = false)
     w,_,_,dzz,vcache,_ = cache
@@ -240,7 +242,7 @@ function tpd_solver(model,p,T,z,w0,
     phase = phasew
     #do initial sucessive substitutions
     maxiter = it_ss
-    w,tpd,vw,status = tpd_ss!(model,p,T,z,w0,cache;tol_trivial,tol_equil,maxiter,phase)
+    w,tpd,vw,status = tpd_ss!(model,p,T,z,w0,cache;tol_trivial,tol_equil,maxiter,phase,work = ss_work)
     stable,trivial,converged = status
 
     #early return, failed iteration
@@ -267,8 +269,20 @@ function tpd_solver(model,p,T,z,w0,
     return tpd_optimization(model,p,T,z,w,dzz,cache,phasew)
 end
 
-function tpd_ss!(model,p,T,z,w0,cache = tpd_cache(model,p,T,z,K0);phase = :liquid,tol_equil = 1e-10, tol_trivial = 1e-5, maxiter = 30)
-    _tpd_ss!(model,p,T,z,w0,phase,cache,tol_equil,tol_trivial,maxiter)
+function tpd_ss!(model,p,T,z,w0,cache = tpd_cache(model,p,T,z,K0);phase = :liquid,tol_equil = 1e-10, tol_trivial = 1e-5, maxiter = 30,
+                 work = nothing)
+    _tpd_ss!(model,p,T,z,w0,phase,cache,tol_equil,tol_trivial,maxiter,work === nothing ? tpd_ss_work(model,cache) : work)
+end
+
+#=
+Work vectors of _tpd_ss!, like the first slot of `cache` (w): ln W of the 3rd, 4th and 5th plain SS iterates and of the
+accelerated point, the plain iterate and its ln φ. Every trial writes them before reading them, so one set serves all
+the trials of a stability test (_tpd). Electrolyte models, whose updates are constrained, do not accelerate: no vectors.
+=#
+function tpd_ss_work(model,cache)
+    w = first(cache)
+    model isa ElectrolyteModel && return (w,w,w,w,w,w)
+    return (similar(w),similar(w),similar(w),similar(w),similar(w),similar(w))
 end
 
 #=
@@ -349,7 +363,7 @@ updates are constrained), following Michelsen (1982a) and Michelsen & Mollerup (
 `stable` is true only for a converged stationary point with tm ≥ 0. A trial that ends neither converged nor trivial is
 undecided; `tpd_solver` sends it to the second-order stage.
 =#
-function _tpd_ss!(model,p,T,z,w0,phase,cache,tol_equil,tol_trivial,maxiter)
+function _tpd_ss!(model,p,T,z,w0,phase,cache,tol_equil,tol_trivial,maxiter,work = tpd_ss_work(model,cache))
 
     TT = Base.promote_eltype(model,p,T,z,w0)
     #is this a trivial solution?
@@ -365,11 +379,7 @@ function _tpd_ss!(model,p,T,z,w0,phase,cache,tol_equil,tol_trivial,maxiter)
     tpd,S,S_norm,v = TT(Inf),TT(Inf),TT(Inf),TT(NaN)
     K_norm = TT(NaN)
     plain_ss = !(model isa ElectrolyteModel) #acceleration and screening need the plain update W = exp(d - ln φ)
-    if plain_ss
-        lnW3,lnW4,lnW5,lnW_dem,w_ss,lnϕ_ss = similar(w),similar(w),similar(w),similar(w),similar(w),similar(w)
-    else
-        lnW3,lnW4,lnW5,lnW_dem,w_ss,lnϕ_ss = w,w,w,w,w,w
-    end
+    lnW3,lnW4,lnW5,lnW_dem,w_ss,lnϕ_ss = work #tpd_ss_work
     nss = 0 #plain SS updates since the start or the last acceleration
     op_prev = false #the previous SS update used ln φ at an elevated pressure
     while !done
@@ -626,6 +636,8 @@ function _tpd(model,p,T,z,cache = tpd_cache(model,p,T,z),break_first = false,lle
     lle && !isliquidz && return result
     lle_yet = lle & isliquidz #if we have a vapour phase, dont calculate additional ones.
 
+    ss_work = tpd_ss_work(model,cache) #one set of SS work vectors for all trials
+
     #plan what strategies we are gonna use:
     id_test = strategy == :default || strategy == :ideal_gas || strategy == :pure
     K_test = strategy == :default || strategy == :wilson || strategy == :K_values
@@ -640,7 +652,7 @@ function _tpd(model,p,T,z,cache = tpd_cache(model,p,T,z),break_first = false,lle
         skip && continue
         lle_yet && is_vapour(phasew) && continue
         converged_ss = stationary === nothing ? nothing : Ref(false)
-        proposed = tpd_solver(model,p,T,z,w,dz,cache;break_first,tol_trivial,phasew,converged_ss)
+        proposed = tpd_solver(model,p,T,z,w,dz,cache;break_first,tol_trivial,phasew,converged_ss,ss_work)
         stationary === nothing || tpd_lowest_stationary!(stationary,proposed,converged_ss[],z,phasew,tol_trivial,trivial)
         added,status_code = add_to_tpd!(result,cond,proposed,phasez,phasew,tol_trivial,trivial,lle)
         verbose && @info """

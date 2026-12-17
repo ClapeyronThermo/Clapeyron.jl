@@ -802,10 +802,6 @@ function tp_flash_michelsen(model_full::EoSModel, p, T, z_full, method = Michels
         phasex,phasey = :liquid,:liquid
     end
 
-    # Setting the initial guesses for volumes
-    vol0 === nothing && (vol0 = (nothing,nothing))
-    volx, voly = vol0
-
     # non-in-x (noncondensables) and non-in-y (nonvolatiles) lists
     non_inx,non_iny = michelsen_non_inw(model,method)
 
@@ -832,6 +828,9 @@ function tp_flash_michelsen(model_full::EoSModel, p, T, z_full, method = Michels
     K,lnK = similar(x),similar(x)
     dlnϕ_cache = ∂lnϕ_cache(model, p, T, x, Val{false}())
     _0,_1 = zero(TT),one(TT)
+    # Setting the initial guesses for volumes: NaN for no guess, which the volume solvers treat as `nothing`, so that
+    # volx and voly keep one type through the iterations
+    volx,voly = vol0 isa Tuple{Number,Number} ? vol0 : (_0/_0,_0/_0)
     RR = RachfordRice.RachfordRiceResidual(K,z,non_inx,non_iny)
     wilson_split = false #stability flow: the split starts from the Wilson quick decision, not from the stability test
     #stability flow: the stationary point the split starts from (michelsen_initial_split!)
@@ -976,6 +975,7 @@ function tp_flash_michelsen(model_full::EoSModel, p, T, z_full, method = Michels
     end
 
     lnK_old = similar(lnK)
+    eq_idx = findall(in_equilibria) #the same views as indexing with in_equilibria, without a new index vector per iteration
     β_old = typemax(TT)
     gibbs = one(_1)
     gibbs_dem = one(_1)
@@ -1034,7 +1034,7 @@ function tp_flash_michelsen(model_full::EoSModel, p, T, z_full, method = Michels
 
         # Computing error
         # error_lnK = sum((lnK .- lnK_old).^2)
-        error_lnK = dnorm(@view(lnK[in_equilibria]),@view(lnK_old[in_equilibria]),1)
+        error_lnK = dnorm(@view(lnK[eq_idx]),@view(lnK_old[eq_idx]),1)
     end
 
     verbose && it > 0 && @info "$it SS iterations done, error(lnK) = $error_lnK"
@@ -1457,7 +1457,8 @@ function michelsen_wilson_split!(K,lnK,model,p,T,z,phases,non_inw,dlnϕ_cache,K_
     non_inx,non_iny = non_inw
     RR = RachfordRiceResidual(K,z,non_inx,non_iny)
     x,y = similar(K),similar(K)
-    vols = (nothing,nothing)
+    nan = zero(eltype(K))/zero(eltype(K))
+    vols = (nan,nan) #no volume guess (as `nothing` for the volume solvers), of the type of the volumes that follow
     g = zero(eltype(K))
     for _ in 1:3
         β_result = rachfordrice(RR; K_tol)
