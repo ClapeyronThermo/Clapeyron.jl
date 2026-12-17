@@ -128,13 +128,7 @@
         res2 = Clapeyron.tp_flash2(system2, 1e5, 284.4, [1,1,1,1]*0.25, MultiPhaseTPFlash())
         @test Clapeyron.numphases(res2) == 2
 
-        if !isapprox(res2.data.g,-6.618441125949686,rtol = 1e-6)
-            display(res2)
-            res2_retry = Clapeyron.tp_flash2(system2, 1e5, 284.4, [1,1,1,1]*0.25, MultiPhaseTPFlash(verbose = true))
-            display(res2_retry)
-            @test res2_retry.data.g ≈ -6.618441125949686 rtol = 1e-6
-        end
-        
+        @test res2.data.g ≈ -6.618441125949686 rtol = 1e-6
 
         #same standard 3-phase system, but with activities
         system3 = UNIFAC(["water","cyclohexane","propane"],puremodel = DIPPR101Sat)
@@ -148,6 +142,32 @@
         system4 = EOS_CG(["carbon dioxide","water"])
         res4 = Clapeyron.tp_flash2(system4, 1e6, 293.15, [0.5,0.5], MultiPhaseTPFlash())
         @test res4.fractions ≈ [0.5025679516689612, 0.4974320483310388] rtol = 1e-6
+    end
+
+    @testset "MultiPhaseTPFlash: results do not depend on scratch buffers, repeated calls identical" begin
+        pr4_dem = PR(["methane", "carbon dioxide", "butane", "water"])
+        Clapeyron.set_k!(pr4_dem, [0 0.10 0.022 0.50; 0.10 0 0.12 0.19; 0.022 0.12 0 0.48; 0.50 0.19 0.48 0])
+        p_dem, T_dem, z_dem = 200e5, 445.0, [0.30, 0.10, 0.20, 0.40]
+        function ss_with_fill(v)
+            cache = Clapeyron.tp_flash_multi_cache(pr4_dem, p_dem, T_dem, z_dem)
+            r0 = Clapeyron.pt_flash_x0(pr4_dem, p_dem, T_dem, z_dem, MultiPhaseTPFlash())
+            res = Clapeyron.FlashResult([copy(r0.compositions[1]), copy(r0.compositions[2])], collect(r0.fractions), collect(r0.volumes), Clapeyron.FlashData(p_dem, T_dem))
+            idx = Ref(0); Clapeyron.set_idx_vapour!(idx, pr4_dem, r0)
+            Clapeyron.resize_cache!(cache, 2)
+            foreach(b -> fill!(b, v), cache[2][8])               # the DEM buffers
+            ok = Clapeyron.tp_flash_multi_ss!(pr4_dem, p_dem, T_dem, z_dem, (res, idx), cache[2], MultiPhaseTPFlash())
+            return ok, res
+        end
+        (oka, a), (okb, b) = ss_with_fill(NaN), ss_with_fill(0.0)
+        @test oka == okb
+        @test a.fractions == b.fractions && a.compositions == b.compositions && a.volumes == b.volumes
+        # PR N2/C1/C2/nC4/nC5 near-dew gas (CoolProp test suite constants, kij = 0): repeated calls bit-identical
+        cp5 = PR(["nitrogen", "methane", "ethane", "butane", "pentane"]; userlocations = (; Tc = [126.192, 190.564, 305.322, 425.125, 469.7000000000001],
+            Pc = [3395800.0, 4599200.0, 4872200.0, 3796000.0, 3370000.0], acentricfactor = [0.0372, 0.01142, 0.099, 0.200810094644, 0.251],
+            Mw = [28.01348, 16.0428, 30.06904, 58.1222, 72.14878], k = zeros(5, 5)), alpha_userlocations = (; acentricfactor = [0.0372, 0.01142, 0.099, 0.200810094644, 0.251]))
+        rs = [Clapeyron.tp_flash2(cp5, 3e5, 220.0, [0.3797, 0.3225, 0.278, 0.0014, 0.0184], MultiPhaseTPFlash()) for _ in 1:6]
+        @test all(r -> r.fractions == rs[1].fractions && r.compositions == rs[1].compositions && r.volumes == rs[1].volumes, rs)
+        @test rs[1].fractions ≈ [0.019211306, 0.98078869] atol = 1e-8
     end
 
     @testset "Issue 664: pressure-consistent multiphase acceptance" begin

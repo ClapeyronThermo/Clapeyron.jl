@@ -134,10 +134,10 @@ function tp_flash_multi_cache(model,p,T,z)
     _tpd_cache = tpd_cache(model,p,T,z)
     Hϕ = _tpd_cache[end]
     F_cache = zeros(Base.promote_eltype(model,p,T,z),length(z))
-    F_cache2 = similar(F_cache)
-    F_cache3 = similar(F_cache)
+    F_cache2 = zeros(eltype(F_cache),length(z))
+    F_cache3 = zeros(eltype(F_cache),length(z))
     f1,f2,f3 = _tpd_cache[1],_tpd_cache[2],_tpd_cache[3]
-    F3,F4,F5,xdem,Fdem = similar(F_cache),similar(F_cache),similar(F_cache),similar(F_cache),similar(F_cache)
+    F3,F4,F5,xdem,Fdem = zeros(eltype(F_cache),length(z)),zeros(eltype(F_cache),length(z)),zeros(eltype(F_cache),length(z)),zeros(eltype(F_cache),length(z)),zeros(eltype(F_cache),length(z))
     dem_cache = (F3,F4,F5,xdem,Fdem)
     comps_cache = fill(similar(f1),1)
     found_tpd = fill(similar(f1),0)
@@ -165,11 +165,15 @@ function resize_cache!(cache,np)
     end
 
     for fi in (F_cache,F_cache2,F_cache3)
+        n_old = length(fi)
         resize!(fi,nc*np)
+        n_old < nc*np && fill!(view(fi,(n_old+1):(nc*np)),zero(eltype(fi)))
     end
 
     for fi in dem_cache
+        n_old = length(fi)
         resize!(fi,nc*np)
+        n_old < nc*np && fill!(view(fi,(n_old+1):(nc*np)),zero(eltype(fi)))
     end
     return cache
 end
@@ -398,10 +402,17 @@ function tp_flash_multi_ss!(model,p,T,z,_result,ss_cache,options)
             # acceleration using DEM (1 eigenvalues)
             xdem = dem!(xdem, F5, F4, F3)
             copyto!(flash_result_dem,flash_result)
+            Fdem .= x
             fixpoint_multiphase!(Fdem, xdem, model, p, T, z, _result_dem, ss_cache, verbose)
-            gibbs = modified_gibbs(model,flash_result;vapour_phase_index=idx_vapour[])
-            gibbs_dem = modified_gibbs(model,flash_result_dem;vapour_phase_index=idx_vapour[])
-            if gibbs_dem < gibbs
+            #the accelerated point is only valid if the phase fractions are finite and non-negative
+            #(a negative fraction is the deactivation sentinel, unwritten blocks of Fdem are not valid)
+            dem_valid = all(β -> isfinite(β) && β >= 0, flash_result_dem.fractions)
+            if dem_valid
+                gibbs = first(modified_gibbs(model,flash_result;vapour_phase_index=idx_vapour[]))
+                gibbs_dem = first(modified_gibbs(model,flash_result_dem;vapour_phase_index=idx_vapour[]))
+                dem_valid = isfinite(gibbs) && isfinite(gibbs_dem) && gibbs_dem < gibbs
+            end
+            if dem_valid
                 copyto!(flash_result,flash_result_dem)
                 x .= Fdem
             end
