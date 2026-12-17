@@ -200,6 +200,15 @@ function tp_flash_multi(model,p,T,nn,options = MultiPhaseTPFlash())
         for i in eachindex(n0)
             push!(comps,convert(Vector{TT},n0[i]))
         end
+        nc_cap = length(z)
+        if length(comps) > nc_cap
+            #keep the nc compositions with the largest fractions (ties: lower index).
+            #ranking uses a copy-free solve: initial_beta! would overwrite compositions.
+            β_rank = reduce(hcat,comps) \ z
+            keep = sort!(sortperm(β_rank,rev = true,alg = MergeSort)[1:nc_cap]) #stable: ties keep the lower index
+            comps = comps[keep]
+        end
+        n_phases = length(comps)
         βi = initial_beta!(comps,z)
         volumes = similar(βi)
         for i in eachindex(comps)
@@ -223,6 +232,10 @@ function tp_flash_multi(model,p,T,nn,options = MultiPhaseTPFlash())
             δn_add = false
             verbose && @info "[MPFLASH] full_tpd: fallback to single-phase"
         else
+            if length(comps) > length(z) #candidates are sorted by tm: keep the first nc
+                comps = comps[1:length(z)]
+                phase_w = phase_w[1:length(z)]
+            end
             βi = initial_beta!(comps,z)
             volumes = similar(βi)
             n_phases = length(comps)
