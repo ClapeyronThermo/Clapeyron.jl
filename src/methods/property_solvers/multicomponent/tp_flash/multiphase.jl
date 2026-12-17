@@ -18,7 +18,7 @@ Method to solve non-reactive multiphase (`np` phases), multicomponent (`nc` comp
 
 The flash algorithm uses successive stability tests to find new phases [1], and then tries to solve the system via Rachford-Rice and succesive substitution for `nc * np * ss_iters` iterations.
 
-If the Rachford-Rice SS fails to converge, it proceeds to solve the system via Gibbs minimization in VT-space using lnK-β-ρ as variables [3].
+If the Rachford-Rice SS fails to converge, it proceeds to solve the system via Gibbs minimization in VT-space using lnK-β-ln v as variables [3].
 
 The algorithm finishes when SS or the Gibbs minimization converges and all resulting phases are stable.
 
@@ -37,7 +37,7 @@ For a `CompositeModel` with a solid model, the solids (stoichiometric compounds 
 - `nacc = 5`, accelerate successive substitution method every nacc steps. Should be an integer bigger than 3. Set to 0 for no acceleration.
 - `second_order = true`, whether to solve the Gibbs energy minimization using the analytical hessian or not. If set to `false`, the Gibbs minimization will be done using L-BFGS.
 - `full_tpd` = false, whether to start with a simple K-split or using an intensive TPD search first.
-- `max_phases = typemax(Int)`, the algorithm stops if there are more than `min(max_phases,nc)` phases.
+- `max_phases = typemax(Int)`, the maximum number of phases (at most `nc`): with that many phases, an unstable result replaces a phase instead of adding one.
 - `phase_iters = 20`, the maximum number of solve-add/remove-phase iterations.
 
 ## References
@@ -69,7 +69,7 @@ function MultiPhaseTPFlash(;
         for i in 1:np
             push!(n00,collect(comps[i]))
         end
-        return MultiPhaseTPFlash(;K0 = nothing,x0 = nothing, y0 = nothing,n0 = n00,K_tol,ss_iters,nacc,second_order,max_phases,phase_iters)
+        return MultiPhaseTPFlash(;K0 = nothing,x0 = nothing, y0 = nothing,n0 = n00,K_tol,ss_iters,nacc,second_order,full_tpd,max_phases,phase_iters,verbose)
     end
 
     if K0 == x0 == y0 == n0 === nothing #nothing specified
@@ -195,14 +195,13 @@ function tp_flash_multi(model,p,T,nn,options = MultiPhaseTPFlash())
     if options.n0 !== nothing
         #n phases provided. calculate volumes and fractions
         n0 = options.n0
-        n_phases = length(n0)
         comps = Vector{TT}[]
         for i in eachindex(n0)
             push!(comps,convert(Vector{TT},n0[i]))
         end
-        nc_cap = length(z)
+        nc_cap = min(options.max_phases,length(z))
         if length(comps) > nc_cap
-            #keep the nc compositions with the largest fractions (ties: lower index).
+            #keep the nc_cap compositions with the largest fractions (ties: lower index).
             #ranking uses a copy-free solve: initial_beta! would overwrite compositions.
             β_rank = reduce(hcat,comps) \ z
             keep = sort!(sortperm(β_rank,rev = true,alg = MergeSort)[1:nc_cap]) #stable: ties keep the lower index
@@ -232,9 +231,10 @@ function tp_flash_multi(model,p,T,nn,options = MultiPhaseTPFlash())
             δn_add = false
             verbose && @info "[MPFLASH] full_tpd: fallback to single-phase"
         else
-            if length(comps) > length(z) #candidates are sorted by tm: keep the first nc
-                comps = comps[1:length(z)]
-                phase_w = phase_w[1:length(z)]
+            nc_cap = min(options.max_phases,length(z))
+            if length(comps) > nc_cap #candidates are sorted by tm: keep the first nc_cap
+                comps = comps[1:nc_cap]
+                phase_w = phase_w[1:nc_cap]
             end
             βi = initial_beta!(comps,z)
             volumes = similar(βi)
@@ -322,7 +322,9 @@ function tp_flash_multi(model,p,T,nn,options = MultiPhaseTPFlash())
         verbose && @info("[MPFLASH] final cleanup: removed duplicate/degenerate phases")
     end
 
-    multiphase_lone_phase!(model,p,T,z,_result)
+    if multiphase_lone_phase!(model,p,T,z,_result)
+        gmix = oftype(gmix,NaN) #g of the lone phase, not of the state before the collapse
+    end
     set_idx_vapour!(idx_vapour,model,result)
     idx_vapour_final = iszero(idx_vapour[]) ? -1 : idx_vapour[]
 
@@ -393,6 +395,9 @@ function tp_flash_multi_ss!(model,p,T,z,_result,ss_cache,options)
     converged = false
     F3,F4,F5,xdem,Fdem = dem_cache
     xdem .= 0
+    F3 .= 0 #the acceleration history belongs to this call
+    F4 .= 0
+    F5 .= 0
     for i in 1:max_iters
         itacc += 1
         fixpoint_multiphase!(x, x0, model, p, T, z, _result, ss_cache, verbose)
@@ -794,7 +799,8 @@ function _add_phases!(model,p,T,z,_result,cache,options)
     np = length(comps)
     nc = length(z)
     verbose = options.verbose
-    np > nc && return false
+    cap = min(options.max_phases,nc)
+    np > cap && return false
 
     #np >= max_phases && return 0 #we cannot add new phases here
     iter = np
@@ -874,7 +880,7 @@ function _add_phases!(model,p,T,z,_result,cache,options)
     tpd_tol = 1e-12
     # println("[MPFLASH] _add_phases!: min(tpds)=", minimum(tpds), ", tol=", tpd_tol)
     (minimum(tpds) > -tpd_tol) && return false
-    np == nc && return _replace_phase!(model,p,T,z,_result,tpds,found_tpd,found_tpd_volumes,phases_tpd)
+    np == cap && return _replace_phase!(model,p,T,z,_result,tpds,found_tpd,found_tpd_volumes,phases_tpd)
     #check our current phases and the trial ones
     for ii in eachindex(found_tpd)
         for jj in eachindex(comps)
@@ -963,9 +969,19 @@ function _replace_phase!(model,p,T,z,_result,tpds,found_tpd,found_tpd_volumes,ph
     for k in eachindex(comps)
         y_vapour && idx_vapour[] != 0 && k != idx_vapour[] && continue
         comps_k = [j == k ? y : comps[j] for j in eachindex(comps)]
-        Fk = lu!(reduce(hcat,comps_k),check = false)
-        issuccess(Fk) || continue #singular: no unique fractions for this set (e.g. y coincides with a kept phase)
-        βk = Fk \ z
+        Ak = reduce(hcat,comps_k)
+        if size(Ak,1) == size(Ak,2)
+            Fk = lu!(Ak,check = false)
+            issuccess(Fk) || continue #singular: no unique fractions for this set (e.g. y coincides with a kept phase)
+            βk = Fk \ z
+        else
+            #fewer phases than components (max_phases < nc): the fractions are only valid if the feed is in their span
+            Fk = qr(Ak,ColumnNorm())
+            dk = abs.(diag(Fk.R))
+            minimum(dk) > 1e-10*maximum(dk) || continue #y coincides with a kept phase
+            βk = Fk \ z
+            norm(Ak*βk - z,Inf) < 1e-10 || continue
+        end
         (all(isfinite,βk) && minimum(βk) >= 0) || continue
         idx_k = y_vapour ? k : (idx_vapour[] == k ? 0 : idx_vapour[])
         volumes_k = [j == k ? vy : volumes[j] for j in eachindex(comps)]
@@ -983,7 +999,7 @@ function _replace_phase!(model,p,T,z,_result,tpds,found_tpd,found_tpd_volumes,ph
 end
 
 #a single remaining phase is the feed: it holds all the material, so its composition is z and its fraction is 1.
-#returns true if it changed anything.
+#returns true if a lone phase was reset to the feed.
 function multiphase_lone_phase!(model,p,T,z,_result)
     result, idx_vapour = _result
     isone(numphases(result)) || return false
@@ -1009,9 +1025,11 @@ function _remove_phases!(model,p,T,z,_result,cache,options)
         if i == j == 0
             break
         end
-        merge_phase!(result,i,j)
+        merge_phase!(result,i,j) #phase j is deleted, i < j
         if idx_vapour[] == j
             idx_vapour[] = i
+        elseif idx_vapour[] > j
+            idx_vapour[] -= 1
         end
     end
 
@@ -1185,7 +1203,7 @@ function tp_flash_multi_neq!(model,p,T,z,_result,ss_cache,options)
     end
     if any(!isfinite,βi) || minimum(βi) < 0
         gmix = zero(eltype(βi))/0
-        false,gmix
+        return false,gmix
     end
     opt_options = OptimizationOptions(maxiter = 30)
     f = multi_g_obj(model,p,T,z,_result,ss_cache)
@@ -1270,7 +1288,9 @@ function initial_beta!(comps,z)
     βmin,imin = findmin(βi)
 
     if βmin < 0
-        βi[imin] = 0
+        for i in eachindex(βi)
+            βi[i] < 0 && (βi[i] = 0)
+        end
         reconstitute_x!(comps,z,βi,imin)
     end
     βi ./= sum(βi)
@@ -1278,12 +1298,15 @@ function initial_beta!(comps,z)
 end
 
 function reconstitute_x!(comps,z,bi,i0)
-    #we suppose that bi is already set to zero.
+    #phase i0 is rebuilt: the other phases keep their relative amounts and together hold the fraction β,
+    #the new phase holds 1 - β with composition (z - β z1)/(1 - β), so that ∑ bi xi = z.
     z1 = similar(comps[1])
     z1 .= 0
+    S = zero(eltype(bi))
     for i in eachindex(bi)
         if i != i0
             z1 .+= bi[i] * comps[i]
+            S += bi[i]
         end
     end
     z1 ./= sum(z1)
@@ -1294,7 +1317,8 @@ function reconstitute_x!(comps,z,bi,i0)
     end
     β = 0.5*β
     z2 .= (z .- β .*z1)/(1 .- β)
-    bi .*= (1 - β)
-    bi[i0] = β
-    #we split the phases between z and z1.
+    for i in eachindex(bi)
+        i != i0 && (bi[i] = bi[i]/S*β)
+    end
+    bi[i0] = 1 - β
 end
