@@ -62,10 +62,10 @@ function default_ignore_missing_singleparams(::Type{T}) where T <: MathiasCopema
 end
 
 @inline function alpha_function_i(model::CubicModel,V,T,z,alpha_model::MathiasCopemanAlphaModel,i)
-    Tc = model.params.Tc.values[1]
-    c1 = alpha_model.params.c1.values[1]
-    c2 = alpha_model.params.c2.values[1]
-    c3 = alpha_model.params.c3.values[1]
+    Tc = model.params.Tc.values[i]
+    c1 = alpha_model.params.c1.values[i]
+    c2 = alpha_model.params.c2.values[i]
+    c3 = alpha_model.params.c3.values[i]
     _1_Tr = 1 - sqrt(T/Tc)
     return evalpoly(_1_Tr,(one(c1),c1,c2,c3))^2
 end
