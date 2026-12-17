@@ -48,7 +48,10 @@ own flash), after Michelsen [1, 2] and Michelsen & Mollerup [3, ch. 9-10]:
    that passes the check.
 7. Verification of a converged two-phase split that started from a stationary point of the stability test (step 2,
    also after the restart of step 5), after [3, ch. 10]: a stability test of the split (phase
-   x, with dᵢ = ln fᵢ(x); phase y is a trivial solution of the test). A trial phase w with tm < -1e-8 shows that the
+   x, with dᵢ = ln fᵢ(x); phase y is a trivial solution of the test), in every component present in x, also one far
+   below the amount at which [`Clapeyron.tpd`](@ref) otherwise leaves a component out (`index_reduction`, 4·eps): such a
+   trace can be all there is of a component in x (an alkane in a water-rich liquid, xᵢ ~ 1e-20), and the trial phase
+   rich in it is then the one that shows the instability. A trial phase w with tm < -1e-8 shows that the
    split is not the minimum of the Gibbs energy: two new splits start from w paired with each phase of the split
    (x and w, y and w; the phase of each composition is identified at its volume root, a liquid-liquid pair is skipped
    with `equilibrium = :vle`, a vapour-vapour pair always). The converged two-phase split with the lowest Gibbs energy
@@ -117,7 +120,8 @@ stability-based procedure for activity models is planned as a later extension.
   Failed results below), and when `check_stability` finds the kept result still unstable (step 8). `false` by default.
 - `check_stability`: equation-of-state models only. If `true`, every converged two-phase result is verified and, if
   unstable, restarted as in step 7 (step 8). Both phases share the tangent plane, so one stability test is enough:
-  phase x, with dᵢ = ln fᵢ(x), the other phase being a trivial solution of the test. If the kept split still has a
+  phase x, with dᵢ = ln fᵢ(x) in every component present in x (step 7), the other phase being a trivial solution of
+  the test. If the kept split still has a
   trial phase with tm < -1e-8, a third phase exists (with `equilibrium = :vle` or `:lle`: a third phase, or a split of
   the excluded kind with a lower Gibbs energy): the two-phase result is returned (with a message if `verbose`), or an
   error is thrown with `strict = true`. A single-phase result gets a stability test of its active phase (reused from
@@ -705,9 +709,9 @@ end
 
 #=
 Stability test of a two-phase result (in the components `idx`, model `model` reduced to them): phase x, with
-dᵢ = ln xᵢ + ln φᵢ(x) at its volume, and phase y as a trivial solution, so that the other existing phase is not reported
-as a new one (both phases share the tangent plane). Returns `nothing`, or (tm, w, phase of w) of the lowest-tm trial
-phase if tm < MICHELSEN_TM_UNSTABLE (michelsen_test_point).
+dᵢ = ln xᵢ + ln φᵢ(x) at its volume, in every component present in x (michelsen_phase_tpd), and phase y as a trivial
+solution, so that the other existing phase is not reported as a new one (both phases share the tangent plane). Returns
+`nothing`, or (tm, w, phase of w) of the lowest-tm trial phase if tm < MICHELSEN_TM_UNSTABLE (michelsen_test_point).
 =#
 function michelsen_split_tpd(model,p,T,result,idx)
     x,y = result.compositions[1][idx],result.compositions[2][idx]
@@ -718,22 +722,33 @@ function michelsen_split_tpd(model,p,T,result,idx)
     return tm,michelsen_test_point(model,T,x,test,i)...
 end
 
-#stability test (tpd2) of a phase x of a result at its volume vx: dᵢ = ln xᵢ + ln φᵢ(x). `trivial`, `lle`: see tpd2
+#=
+Stability test (tpd2) of a phase x of a result at its volume vx: dᵢ = ln xᵢ + ln φᵢ(x). `trivial`, `lle`: see tpd2.
+Every component present in x (xᵢ > 0) stays in the test (`reduced = true`), also one far below the amount at which
+tpd2 otherwise leaves a component out (index_reduction, 4·eps·Σx): a phase of a split can hold all of a component as
+such a trace (an alkane in a water-rich liquid, 7e-21), and without it the test has neither its dᵢ nor the trial phase
+rich in it, which is the one that shows the instability. A component absent from x (xᵢ = 0, no ln xᵢ) is left out of
+the test, and its trial phases come back without it (michelsen_test_point).
+=#
 function michelsen_phase_tpd(model,p,T,x,vx;trivial = nothing,lle = false)
     lnϕx,_ = modified_lnϕ(model,p,T,x,nothing;vol0 = vx)
-    return tpd2(model,p,T,x;di = log.(x) .+ lnϕx,trivial,lle)
+    di = log.(x) .+ lnϕx
+    all(>(0),x) && return tpd2(model,p,T,x;di,trivial,lle,reduced = true)
+    idx = x .> 0
+    model_x,_ = index_reduction(model,idx)
+    trivial_x = trivial === nothing ? nothing : [t[idx] for t in trivial]
+    return tpd2(model_x,p,T,x[idx];di = di[idx],trivial = trivial_x,lle,reduced = true)
 end
 
 #=
-Stationary point i of a stability test (tpd2) of the composition x: (w, phase of w at its root). tpd2 removes
-components below the index_reduction threshold in x (e.g. 5.6e-17) and returns w without them: w is expanded, and the
-absent components are floored so that K-values from w are finite.
+Stationary point i of a stability test (tpd2) of the composition x: (w, phase of w at its root). The test of a phase
+with an absent component (xᵢ = 0, michelsen_phase_tpd) returns w without it: w is expanded, and the absent components
+are floored so that K-values from w are finite.
 =#
 function michelsen_test_point(model,T,x,test,i)
     w,vw = test.compositions[i],test.volumes[i]
     if length(w) != length(x)
-        _,idx_x = index_reduction(model,x)
-        w = max.(index_expansion(w,idx_x),1e-300)
+        w = max.(index_expansion(w,x .> 0),1e-300)
     end
     return w,michelsen_root_phase(model,T,w,vw,test.phases[i])
 end

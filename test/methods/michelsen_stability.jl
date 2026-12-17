@@ -620,8 +620,8 @@ end
     rd = tp_flash2(pr4, 20e5, 300.0, zf, MichelsenTPFlash())
     rc = tp_flash2(pr4, 20e5, 300.0, zf, MichelsenTPFlash(check_stability = true))
     @test all(isfinite, rc.fractions) && g_rt(pr4, 20e5, 300.0, rc) <= g_rt(pr4, 20e5, 300.0, rd) + 1e-10
-    # pr4 at 280 K, 60 bar: butane at 5.6e-17 in the water-rich liquid is removed by the stability test of the result,
-    # whose trial phases come back without it; the restart is built with all four components
+    # pr4 at 280 K, 60 bar: butane at 5.6e-17 in the water-rich liquid (below the index_reduction threshold) stays in
+    # the stability test of the result; the restart is built with all four components
     rs = tp_flash2(pr4, 60e5, 280.0, zf, MichelsenTPFlash(check_stability = true))
     @test length(rs.compositions[1]) == 4 && all(isfinite, rs.fractions)
     err = try
@@ -1035,4 +1035,92 @@ end
     @test CL.numphases(r0, true) == 1
     @test r isa CL.FlashResult && isequal(r.fractions, r0.fractions) && isequal(r.compositions, r0.compositions) &&
           isequal(r.volumes, r0.volumes)
+end
+
+"""
+Lowest tm of successive substitution trials from each pure component and from each phase of the result `r`, each at the
+liquid and at the vapour root, in all components (no index reduction), against the tangent plane dᵢ = ln fᵢ of `r`
+(from the phase in which xᵢ is largest). Independent of `tpd`: it also tries the phases of `r` on their other root.
+"""
+function independent_tm(model, p, T, r; iters = 300)
+    act = [k for k in eachindex(r.fractions) if r.fractions[k] > 0]
+    nc = length(r.compositions[1])
+    lnf = [log.(r.compositions[k]) .+ first(CL.lnϕ(model, p, T, r.compositions[k]; vol = r.volumes[k])) for k in act]
+    d = [lnf[argmax([r.compositions[k][i] for k in act])][i] for i in 1:nc]
+    starts = vcat([[Float64(i == j) for j in 1:nc] for i in 1:nc], [r.compositions[k] for k in act])
+    tmin = Inf
+    for w0 in starts, phase in (:liquid, :vapour)
+        w = w0 ./ sum(w0)
+        for _ in 1:iters
+            v = volume(model, p, T, w; phase)
+            isfinite(v) || break
+            lnϕw = first(CL.lnϕ(model, p, T, w; vol = v))
+            tmin = min(tmin, sum(w[i] > 0 ? w[i] * (log(w[i]) + lnϕw[i] - d[i]) : 0.0 for i in 1:nc))
+            W = exp.(d .- lnϕw)
+            wn = W ./ sum(W)
+            done = maximum(abs.(log.(wn) .- log.(max.(w, 1e-300)))) < 1e-10
+            w = wn
+            done && break
+        end
+    end
+    return tmin
+end
+
+# PR water/n-alkane (kᵢⱼ = 0.48), z = [0.5, 0.5]: two liquids. The feed's lowest-Gibbs root is its vapour root, so the
+# split from the stability test of the feed pairs the water-rich liquid with a vapour, and successive substitution, which
+# keeps that phase on its vapour root, converges to a supersaturated alkane-rich "vapour" (water/hexane at 300 K, 1 bar:
+# G/RT -1.7953 per mole, against -2.5174 for the two liquids). The verification of that split must find the alkane-rich
+# liquid (tm -1.444), although the alkane is a trace in the tested water-rich liquid x (xᵢ = 7.4e-21, below the
+# index_reduction threshold 4·eps): before, the stability test of x ran without it and had no alkane-rich trial phase.
+@testset "MichelsenTPFlash: the verification keeps trace components of the tested phase" begin
+    wc6 = PR(["water", "hexane"]); CL.set_k!(wc6, symk(2, [(1,2)=>0.48]))
+    p, T, z = 1e5, 300.0, [0.5, 0.5]
+    r_split, _, from_test = CL.tp_flash_michelsen_result(wc6, p, T, z, MichelsenTPFlash())    # before the verification
+    (x, y), (vx, vy) = r_split.compositions, r_split.volumes
+    @test from_test && r_split.data.vapour_idx == 2 && 0 < x[2] < 4eps()
+    @test independent_tm(wc6, p, T, r_split) < -1
+    test = CL.michelsen_phase_tpd(wc6, p, T, x, vx; trivial = [y])
+    @test !isempty(test.tpd) && minimum(test.tpd) < -1
+    if !isempty(test.tpd)
+        tm, i = findmin(test.tpd)
+        w, phase_w = CL.michelsen_test_point(wc6, T, x, test, i)
+        @test length(w) == 2 && w[2] > 0.99 && phase_w == :liquid                 # the hexane-rich liquid
+    end
+    unstable = CL.michelsen_split_tpd(wc6, p, T, r_split, trues(2))
+    @test unstable !== nothing && first(unstable) < -1
+    # the flash: the restart from that trial phase gives the two liquids, also with check_stability and strict
+    r_lle = tp_flash2(wc6, p, T, z, MichelsenTPFlash(equilibrium = :lle))
+    for m in (MichelsenTPFlash(), MichelsenTPFlash(check_stability = true, strict = true))
+        r = tp_flash2(wc6, p, T, z, m)
+        @test CL.numphases(r, true) == 2 && both_liquid(wc6, T, r) && lnf_spread(wc6, T, r) < 1e-8
+        @test independent_tm(wc6, p, T, r) >= -1e-8
+        @test g_rt(wc6, p, T, r) ≈ g_rt(wc6, p, T, r_lle) atol = 1e-8
+    end
+    # the same with butane (280 K, 3 bar) and pentane (300 K, 1 bar)
+    for (alkane, pa, Ta) in (("butane", 3e5, 280.0), ("pentane", 1e5, 300.0))
+        wa = PR(["water", alkane]); CL.set_k!(wa, symk(2, [(1,2)=>0.48]))
+        r = tp_flash2(wa, pa, Ta, z, MichelsenTPFlash())
+        @test CL.numphases(r, true) == 2 && both_liquid(wa, Ta, r) && independent_tm(wa, pa, Ta, r) >= -1e-8
+    end
+    # water/hexane/methane (kᵢⱼ 0.48, 0.5, 0) at 325 K, 3 bar: two liquids and a vapour. The two-phase result stays
+    # unstable (a hexane-rich liquid against the water-rich liquid and the vapour); check_stability reports it
+    wc6c1 = PR(["water", "hexane", "methane"]); CL.set_k!(wc6c1, symk(3, [(1,2)=>0.48, (1,3)=>0.5]))
+    p3, T3, z3 = 3e5, 325.0, [0.3, 0.3, 0.4]
+    @test independent_tm(wc6c1, p3, T3, tp_flash2(wc6c1, p3, T3, z3, MichelsenTPFlash())) < -1e-8
+    err = try
+        tp_flash2(wc6c1, p3, T3, z3, MichelsenTPFlash(check_stability = true, strict = true)); nothing
+    catch e
+        e
+    end
+    @test err isa ErrorException && occursin("a third phase exists", err.msg)
+    # a component absent from the tested phase (xᵢ = 0, no ln xᵢ) is left out of its stability test; the trial phases
+    # come back with it at 1e-300, so that K-values from them are finite
+    x0 = [0.3, 0.0, 0.2, 0.5]
+    v0 = volume(pr4, 20e5, 300.0, x0, phase = :liquid)
+    test0 = CL.michelsen_phase_tpd(pr4, 20e5, 300.0, x0, v0)
+    @test !isempty(test0.tpd) && all(isfinite, test0.tpd)
+    if !isempty(test0.tpd)
+        w0, _ = CL.michelsen_test_point(pr4, 300.0, x0, test0, 1)
+        @test length(w0) == 4 && w0[2] == 1e-300 && all(>(0), w0)
+    end
 end
