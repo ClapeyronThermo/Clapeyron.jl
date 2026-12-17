@@ -1079,7 +1079,7 @@ end
     (x, y), (vx, vy) = r_split.compositions, r_split.volumes
     @test from_test && r_split.data.vapour_idx == 2 && 0 < x[2] < 4eps()
     @test independent_tm(wc6, p, T, r_split) < -1
-    test = CL.michelsen_phase_tpd(wc6, p, T, x, vx; trivial = [y])
+    test = CL.michelsen_phase_tpd(wc6, p, T, x, vx, :liquid; trivial = [y])
     @test !isempty(test.tpd) && minimum(test.tpd) < -1
     if !isempty(test.tpd)
         tm, i = findmin(test.tpd)
@@ -1117,7 +1117,7 @@ end
     # come back with it at 1e-300, so that K-values from them are finite
     x0 = [0.3, 0.0, 0.2, 0.5]
     v0 = volume(pr4, 20e5, 300.0, x0, phase = :liquid)
-    test0 = CL.michelsen_phase_tpd(pr4, 20e5, 300.0, x0, v0)
+    test0 = CL.michelsen_phase_tpd(pr4, 20e5, 300.0, x0, v0, :liquid)
     @test !isempty(test0.tpd) && all(isfinite, test0.tpd)
     if !isempty(test0.tpd)
         w0, _ = CL.michelsen_test_point(pr4, 300.0, x0, test0, 1)
@@ -1149,5 +1149,22 @@ end
         r2, failure, _ = CL.tp_flash_michelsen_result(wc6, p, T, z, MichelsenTPFlash(); start)
         @test failure === nothing && CL.numphases(r2, true) == 2 && both_liquid(wc6, T, r2)
         @test independent_tm(wc6, p, T, r2) >= -1e-8
+    end
+end
+
+# The stability test of a phase uses the tangent plane at the volume root the flash returned for it. The alkane-rich
+# phase y of the water/hexane split above is on its vapour root; at its liquid root, its lowest-Gibbs root, the plane is
+# another one (tm -4.06 and -0.69 instead of the split's -1.444). Tested at its vapour root, y shares the plane of x.
+@testset "MichelsenTPFlash: the stability test of a phase uses the plane at its returned root" begin
+    wc6 = PR(["water", "hexane"]); CL.set_k!(wc6, symk(2, [(1,2)=>0.48]))
+    p, T, z = 1e5, 300.0, [0.5, 0.5]
+    r_split, _, _ = CL.tp_flash_michelsen_result(wc6, p, T, z, MichelsenTPFlash())
+    (x, y), (vx, vy) = r_split.compositions, r_split.volumes
+    tx = CL.michelsen_phase_tpd(wc6, p, T, x, vx, :liquid; trivial = [y])
+    ty = CL.michelsen_phase_tpd(wc6, p, T, y, vy, :vapour; trivial = [x])
+    @test !isempty(tx.tpd) && !isempty(ty.tpd)
+    if !isempty(tx.tpd) && !isempty(ty.tpd)
+        @test minimum(ty.tpd) ≈ minimum(tx.tpd) atol = 1e-8
+        @test ty.compositions[argmin(ty.tpd)] ≈ tx.compositions[argmin(tx.tpd)] rtol = 1e-6
     end
 end

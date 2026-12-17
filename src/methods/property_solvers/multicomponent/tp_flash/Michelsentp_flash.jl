@@ -657,7 +657,8 @@ function michelsen_verify_single_phase(model,p,T,z,result,method,model_r,idx,fee
     i = iszero(result.fractions[2]) ? 1 : 2 #active phase
     zi,vi = result.compositions[i][idx],result.volumes[i]
     if feed_test === nothing
-        test = michelsen_phase_tpd(model_r,p,T,zi,vi;lle = is_lle(equilibrium))
+        #at the root the flash solved for the active phase: x on the liquid root, y on the vapour root
+        test = michelsen_phase_tpd(model_r,p,T,zi,vi,i == 1 ? :liquid : :vapour;lle = is_lle(equilibrium))
         phase_z = michelsen_root_phase(model_r,T,zi,vi,i == 2 && result.data.vapour_idx != -1 ? :vapour : :liquid)
     else
         test,phase_z = feed_test,feed_test.data.phase
@@ -725,7 +726,7 @@ function michelsen_split_tpd(model,p,T,result,idx)
     x,y = result.compositions[1][idx],result.compositions[2][idx]
     vx,vy = result.volumes[1],result.volumes[2]
     unstable = nothing
-    test = michelsen_phase_tpd(model,p,T,x,vx;trivial = [y])
+    test = michelsen_phase_tpd(model,p,T,x,vx,:liquid;trivial = [y])
     if !isempty(test.tpd)
         tm,i = findmin(test.tpd)
         tm < MICHELSEN_TM_UNSTABLE && (unstable = (tm,michelsen_test_point(model,T,x,test,i)...))
@@ -759,15 +760,17 @@ function michelsen_root_check(model,p,T,w,vw,phase)
 end
 
 #=
-Stability test (tpd2) of a phase x of a result at its volume vx: dᵢ = ln xᵢ + ln φᵢ(x). `trivial`, `lle`: see tpd2.
-Every component present in x (xᵢ > 0) stays in the test (`reduced = true`), also one far below the amount at which
-tpd2 otherwise leaves a component out (index_reduction, 4·eps·Σx): a phase of a split can hold all of a component as
-such a trace (an alkane in a water-rich liquid, 7e-21), and without it the test has neither its dᵢ nor the trial phase
-rich in it, which is the one that shows the instability. A component absent from x (xᵢ = 0, no ln xᵢ) is left out of
-the test, and its trial phases come back without it (michelsen_test_point).
+Stability test (tpd2) of a phase x of a result at its volume vx: dᵢ = ln xᵢ + ln φᵢ(x) at the volume root of x as the
+flash returned it (`phase`, :liquid or :vapour, the root the flash solved for x, and vol0 = vx; with phase = :unknown,
+a cubic would take its lowest-Gibbs root, another root than vx if x is on a metastable root). `trivial`, `lle`: see
+tpd2. Every component present in x (xᵢ > 0) stays in the test (`reduced = true`), also one far below the amount at
+which tpd2 otherwise leaves a component out (index_reduction, 4·eps·Σx): a phase of a split can hold all of a component
+as such a trace (an alkane in a water-rich liquid, 7e-21), and without it the test has neither its dᵢ nor the trial
+phase rich in it, which is the one that shows the instability. A component absent from x (xᵢ = 0, no ln xᵢ) is left out
+of the test, and its trial phases come back without it (michelsen_test_point).
 =#
-function michelsen_phase_tpd(model,p,T,x,vx;trivial = nothing,lle = false)
-    lnϕx,_ = modified_lnϕ(model,p,T,x,nothing;vol0 = vx)
+function michelsen_phase_tpd(model,p,T,x,vx,phase;trivial = nothing,lle = false)
+    lnϕx,_ = modified_lnϕ(model,p,T,x,nothing;phase,vol0 = vx)
     di = log.(x) .+ lnϕx
     all(>(0),x) && return tpd2(model,p,T,x;di,trivial,lle,reduced = true)
     idx = x .> 0
