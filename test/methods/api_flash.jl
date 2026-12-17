@@ -440,6 +440,24 @@
         @test Clapeyron.Solvers.derivative(gs,300.0) ≈ (gs(300.0 + 1e-2) - gs(300.0 - 1e-2))/2e-2 rtol = 1e-5
     end
 
+    @testset "Implicit AD with respect to the feed composition" begin
+        #PR methane/propane with z = [s, 1 - s] (Σz = 1): two phases at 250 K, 50 bar and one vapour at 300 K, 10 bar.
+        #d/ds of the phase fraction, composition and volume of each active phase agrees with central differences (step
+        #1e-4; in a binary two-phase state the phase compositions and volumes do not depend on z). Before, a dual feed
+        #composition threw a TypeError in the primal flash, where the primal feed is indexed with a Bool mask.
+        model = PR(["methane","propane"])
+        for (p,T) in ((50e5,250.0),(10e5,300.0)), method in (MichelsenTPFlash(),RRTPFlash(),MultiPhaseTPFlash())
+            f(s) = Clapeyron.tp_flash2(model,p,T,[s,1 - s],method)
+            r = f(0.5)
+            for k in findall(!iszero,r.fractions), g in (r -> r.fractions[k]/sum(r.fractions),r -> r.compositions[k][1],r -> r.volumes[k])
+                fs(s) = g(f(s))
+                @test Clapeyron.Solvers.derivative(fs,0.5) ≈ (fs(0.5 + 1e-4) - fs(0.5 - 1e-4))/2e-4 rtol = 1e-5 atol = 1e-6*abs(g(r))
+            end
+        end
+        #the primal values of a dual vector, indexed with a Bool mask
+        @test Clapeyron.Solvers.primalval([Clapeyron.ForwardDiff.Dual(1.0,2.0),Clapeyron.ForwardDiff.Dual(3.0,4.0)])[[false,true]] == [3.0]
+    end
+
     @testset "Convex envelope method" begin
         #no liquid root (v = Inf): the point must not enter the envelope with a meaningless g
         gl,vl,gv,vv = Clapeyron.cem_eval_point(PCSAFT(["methane","ethane","propane","n-butane"]),30e5,250.0,[37,21,6,0]/64,false)
