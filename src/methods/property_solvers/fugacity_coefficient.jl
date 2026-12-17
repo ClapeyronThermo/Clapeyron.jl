@@ -14,6 +14,7 @@ end
 StaticForwardDiffTags.inner_function(::typeof(__psi_res)) = psi_res
 
 #returns μ_res/RT and p_res/RT from isochoric derivatives of Ψ = A_res/(RT·V), V = 1.
+#(closed form for PR/RK with the vdW1f mixing rule and no translation, given a cache with T-data: models/cubic/vdW1f_fugacity.jl)
 function __μpr(model, T, ρ, cache)
     nc = length(model)
 
@@ -181,6 +182,7 @@ end
 
 
 #μ_res/RT, p_res/RT and the Hessian of Ψ over the nc densities.
+#(closed form for PR/RK with the vdW1f mixing rule and no translation, given a cache with T-data: models/cubic/vdW1f_fugacity.jl)
 function __μpr_hess(model, T, rhovec, cache)
     nc = length(rhovec)
 

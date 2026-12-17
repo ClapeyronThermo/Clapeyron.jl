@@ -308,3 +308,87 @@ end
         @test C.∂lnϕ_cache(model, 10e5, 280.0, z8[1:3], Val{false}()).tdata === nothing
     end
 end
+
+#Michelsen & Mollerup (2007), ch. 3: closed-form ln φ and ∂ln φ/∂n of PR and RK (SRK) with the vdW one-fluid mixing rule
+#and no volume translation, used by the fugacity functions given a ∂lnϕ_cache (`lnϕ`, `lnf`, `modified_∂lnϕ∂n`,
+#`∂lnϕ∂n∂P`). The reference is the ForwardDiff path: the same functions with a cache without T-data.
+@testset "closed-form ln φ of vdW1f cubics (Michelsen & Mollerup 2007, ch. 3)" begin
+    C = Clapeyron
+    ul2 = (; Tc = [190.564, 425.12], Pc = [4599200.0, 3796000.0], Mw = [16.043, 58.123], acentricfactor = [0.0115, 0.2002],
+           k = [0.0 0.02; 0.02 0.0], l = [0.0 0.01; 0.01 0.0])
+    comps8 = ["methane", "ethane", "propane", "n-butane", "n-pentane", "n-hexane", "nitrogen", "carbon dioxide"]
+    z8 = [0.40, 0.08, 0.07, 0.07, 0.08, 0.10, 0.05, 0.15]
+    generic_μpr = which(C.__μpr, Tuple{Any, Any, Any, Any})
+    generic_μpr_hess = which(C.__μpr_hess, Tuple{Any, Any, Any, Any})
+    ρview(model, cache) = @view(cache.aux[1:length(model)])
+    μpr_method(model, cache) = which(C.__μpr, Tuple{typeof(model), Float64, typeof(ρview(model, cache)), typeof(cache)})
+    μpr_hess_method(model, cache) = which(C.__μpr_hess, Tuple{typeof(model), Float64, typeof(ρview(model, cache)), typeof(cache)})
+    #the same cache without T-data: the ForwardDiff path
+    function ad_cache(model, p, T, z)
+        c = C.∂lnϕ_cache(model, p, T, z, Val{false}())
+        return C.∂lnϕCache(c.result, c.aux, c.lnϕ, c.∂lnϕ∂n, c.∂lnϕ∂P, c.scratch, c.∂lnϕ∂T, c.hconfig, c.jcache, c.dlnγdT_cache, nothing)
+    end
+    systems = ((PR(["methane", "n-butane"]; userlocations = ul2), [0.4, 0.6]),
+               (SRK(["methane", "n-butane"]; userlocations = ul2), [0.4, 0.6]),
+               (PR(comps8), z8), (SRK(comps8), z8))
+    #the closed form is used
+    for (model, z) in systems
+        cache = C.∂lnϕ_cache(model, 10e5, 280.0, z, Val{false}())
+        @test μpr_method(model, cache) !== generic_μpr
+        @test μpr_hess_method(model, cache) !== generic_μpr_hess
+    end
+    for (model, z) in systems
+        cache = C.∂lnϕ_cache(model, 10e5, 280.0, z, Val{false}())
+        vl = C.volume(model, 10e5, 280.0, z; phase = :liquid)
+        vv = C.volume(model, 10e5, 280.0, z; phase = :vapour)
+        @test vv > 10vl #distinct roots
+        #liquid and vapour root at 10 bar, and a vapour at 1 kPa (b/v ≈ 2e-5)
+        for (p, T, vol, phase) in ((10e5, 280.0, vl, :liquid), (10e5, 280.0, vv, :vapour),
+                                   (1e3, 300.0, C.volume(model, 1e3, 300.0, z; phase = :vapour), :vapour))
+            cad = ad_cache(model, p, T, z)
+            lnϕ_cf = copy(first(C.lnϕ(model, p, T, z, cache; vol)))
+            @test lnϕ_cf ≈ first(C.lnϕ(model, p, T, z, cad; vol)) rtol = 1e-12
+            @test lnϕ_cf ≈ first(C.lnϕ(model, p, T, z; vol)) rtol = 1e-12
+            l_cf, H_cf, v_cf = deepcopy(C.modified_∂lnϕ∂n(model, p, T, z, cache; phase))
+            l_ad, H_ad, v_ad = deepcopy(C.modified_∂lnϕ∂n(model, p, T, z, cad; phase))
+            @test v_cf == v_ad == vol
+            @test l_cf ≈ l_ad rtol = 1e-12
+            @test H_cf ≈ H_ad rtol = 1e-12
+            #∂ln φᵢ/∂nⱼ at constant T and p by its definition (ForwardDiff through the volume root)
+            @test H_cf ≈ C.ForwardDiff.jacobian(n -> first(C.lnϕ(model, p, T, n; phase)), z) rtol = 1e-10
+            l_np, H_np, P_np = deepcopy(C.∂lnϕ∂n∂P(model, p, T, z, cache; vol))
+            l_npad, H_npad, P_npad = C.∂lnϕ∂n∂P(model, p, T, z, cad; vol)
+            @test l_np ≈ l_npad rtol = 1e-12
+            @test H_np ≈ H_npad rtol = 1e-12
+            @test P_np ≈ P_npad rtol = 1e-12
+            lnf_cf, p_cf = deepcopy(C.lnf(model, vol, T, z, cache))
+            lnf_ad, p_ad = C.lnf(model, vol, T, z, cad)
+            @test lnf_cf ≈ lnf_ad rtol = 1e-12
+            @test p_cf ≈ p_ad rtol = 1e-12
+        end
+        #the T-data follow T: one cache used at another temperature and back, vs a new cache
+        for T in (250.0, 280.0)
+            lnϕ_1 = copy(first(C.lnϕ(model, 10e5, T, z, cache; phase = :liquid)))
+            lnϕ_2 = first(C.lnϕ(model, 10e5, T, z, C.∂lnϕ_cache(model, 10e5, T, z, Val{false}()); phase = :liquid))
+            @test lnϕ_1 == lnϕ_2
+        end
+        #ForwardDiff in p, T and z: the closed form with dual densities (p, z); the ForwardDiff path for a dual T
+        cf(p, T, x) = first(C.lnϕ(model, p, T, x, C.∂lnϕ_cache(model, p, T, x, Val{false}()); phase = :liquid))
+        ad(p, T, x) = first(C.lnϕ(model, p, T, x; phase = :liquid))
+        @test C.ForwardDiff.derivative(p -> cf(p, 280.0, z), 10e5) ≈ C.ForwardDiff.derivative(p -> ad(p, 280.0, z), 10e5) rtol = 1e-10
+        @test C.ForwardDiff.derivative(T -> cf(10e5, T, z), 280.0) ≈ C.ForwardDiff.derivative(T -> ad(10e5, T, z), 280.0) rtol = 1e-10
+        @test C.ForwardDiff.jacobian(x -> cf(10e5, 280.0, x), z) ≈ C.ForwardDiff.jacobian(x -> ad(10e5, 280.0, x), z) rtol = 1e-10
+        Hsum(p, c) = sum(C.modified_∂lnϕ∂n(model, p, 280.0, z, c; phase = :liquid)[2])
+        @test C.ForwardDiff.derivative(p -> Hsum(p, C.∂lnϕ_cache(model, p, 280.0, z, Val{false}())), 10e5) ≈
+              C.ForwardDiff.derivative(p -> Hsum(p, ad_cache(model, p, 280.0, z)), 10e5) rtol = 1e-10
+    end
+    #outside the guard (translation, another mixing rule, other cubics): the ForwardDiff path
+    for model in (PR(comps8[1:3]; translation = RackettTranslation), PR(comps8[1:3]; mixing = KayRule), vdW(comps8[1:3]),
+                  RKPR(comps8[1:3]))
+        z = z8[1:3]
+        cache = C.∂lnϕ_cache(model, 10e5, 280.0, z, Val{false}())
+        @test μpr_method(model, cache) === generic_μpr
+        @test μpr_hess_method(model, cache) === generic_μpr_hess
+        @test copy(first(C.lnϕ(model, 10e5, 280.0, z, cache; phase = :liquid))) ≈ first(C.lnϕ(model, 10e5, 280.0, z; phase = :liquid)) rtol = 1e-12
+    end
+end

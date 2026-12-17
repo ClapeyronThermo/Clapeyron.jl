@@ -552,7 +552,7 @@ The cache is internal and these rules are not enforced.
 | `hconfig` | | `ForwardDiff.HessianConfig`. Gradient and Jacobian configs are derived from it (`Solvers._GradientConfig`, `Solvers._JacobianConfig`) |
 | `jcache` | `nc+B` | `y` buffer for the Jacobian of `lnγ_impl!`. A distinct vector if `has_lnγ_impl(model)`, otherwise **aliases `aux`** |
 | `dlnγdT_cache` | `nc` or `0` | Dual buffer for `derivative!` of `lnγ_impl!` w.r.t. `T`. Empty if the model has no `lnγ_impl!` |
-| `tdata` | | T-only data of the model, recomputed when `T` changes (`lnϕ_tdata`). `nothing`, except for `PR` and `RK` models with the `vdW1fRule` mixing rule and `NoTranslation`: a `CubicTData` holding aᵢⱼ√(αᵢαⱼ), which the volume solve of the functions above uses (`volume_with_cache`) |
+| `tdata` | | T-only data of the model, recomputed when `T` changes (`lnϕ_tdata`). `nothing`, except for `PR` and `RK` models with the `vdW1fRule` mixing rule and `NoTranslation`: a `CubicTData` holding aᵢⱼ√(αᵢαⱼ), which the volume solve of the functions above uses (`volume_with_cache`), and with which `lnϕ`, `lnf`, `∂lnϕ∂n∂P` and `modified_∂lnϕ∂n` evaluate μ_res and its composition derivatives in closed form instead of with ForwardDiff (Michelsen & Mollerup (2007), ch. 3; `models/cubic/vdW1f_fugacity.jl`) |
 
 ## Aliasing
 
