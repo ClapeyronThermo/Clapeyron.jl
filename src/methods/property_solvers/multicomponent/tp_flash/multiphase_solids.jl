@@ -24,7 +24,7 @@ function tp_flash_multi_solid(model::CompositeModel,p,T,z,method,active,s)
     lnf0 = [insolid[k] ? first(modified_lnϕ(fluid,p,T,Float64.(1:N .== k),cache;phase = :liquid))[k] : 0.0 for k in 1:N]
     function fluid_state(s)
         nf = z .- @view(ν[:,active])*s
-        res = tp_flash_impl(model.fluid,p,T,nf ./ sum(nf),method)
+        res = tp_flash_multi_impl(model.fluid,p,T,nf ./ sum(nf),method) #without the output gate of tp_flash_impl
         x = res.compositions[1]
         lnϕ,_ = modified_lnϕ(fluid,p,T,x,cache;phase = identify_phase(res,1),vol0 = res.volumes[1])
         return nf,res,lnϕ .+ log.(x)

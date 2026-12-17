@@ -113,7 +113,7 @@ end
     # must give the same result as a fresh cache.
     p, T, z = 40e5, 320.0, [0.60, 0.35, 0.05]
     opt5 = MultiPhaseTPFlash(K_tol = 1e-14, ss_iters = 12, nacc = 5)
-    opt2 = CL.MultiPhaseTPFlash{Nothing}(nothing, nothing, 1e-14, 12, 2, true, false, typemax(Int), 20, false)
+    opt2 = CL.MultiPhaseTPFlash{Nothing}(nothing, nothing, 1e-14, 12, 2, true, false, typemax(Int), 20, false, false)
     function mp_ss_run(opt, cache)
         r0 = CL.pt_flash_x0(mp_pr3, p, T, z, opt)
         res = CL.FlashResult([collect(x) for x in r0.compositions], collect(r0.fractions), collect(r0.volumes), CL.FlashData(p, T))
@@ -210,4 +210,116 @@ end
     @test ok && β[3] == 0
     @test β[1:2] ≈ βu atol = 1e-10
     @test mp_rr_kkt(β, g)
+end
+
+@testset "MultiPhaseTPFlash: output gate, polish and failure contract" begin
+    # converged results pass; the polish brings a 1e-8..1e-7 split under 1e-8 (PR CO2/H2O/CH4, 285 K, 60 bar: VLL)
+    r = tp_flash2(mp_pr3, 60e5, 285.0, [0.60, 0.35, 0.05], MultiPhaseTPFlash())
+    @test CL.numphases(r) == 3
+    @test mp_lnf_spread(mp_pr3, 285.0, r) <= 1e-8
+    @test mp_balance(r, [0.60, 0.35, 0.05]) < 1e-10
+    # a broken result is NaN-filled with its phase count, strict throws
+    p, T, z = 1.9e6, 240.0, [0.05, 0.90, 0.05]
+    good = CL.tp_flash_multi_impl(mp_c1co2w, p, T, z, MultiPhaseTPFlash())
+    bad = CL.FlashResult([c .+ 0 for c in good.compositions], good.fractions .* [1.1; ones(CL.numphases(good) - 1)], copy(good.volumes), good.data)
+    nanr = CL.multiphase_gated_result(mp_c1co2w, p, T, z, bad, MultiPhaseTPFlash())
+    @test CL.numphases(nanr) == CL.numphases(good) && all(isnan, nanr.fractions) && all(c -> all(isnan, c), nanr.compositions)
+    @test all(isnan, nanr.volumes) && isnan(nanr.data.g) && nanr.data.vapour_idx == good.data.vapour_idx
+    @test_throws ErrorException CL.multiphase_gated_result(mp_c1co2w, p, T, z, bad, MultiPhaseTPFlash(strict = true))
+    f, lnf_only, _ = CL.multiphase_convergence(mp_c1co2w, p, T, z, good.compositions, good.fractions, good.volumes, fill(:liquid, CL.numphases(good)))
+    @test f === nothing && !lnf_only
+    f, lnf_only, _ = CL.multiphase_convergence(mp_c1co2w, p, T, z, bad.compositions, bad.fractions, bad.volumes, fill(:liquid, CL.numphases(good)))
+    @test occursin("material balance", f) && !lnf_only
+    # compositions that do not sum to 1 are normalised, the amounts βₖxᵢₖ kept: the gated result is that of the original
+    sc = 1 .+ 1e-6 .* (1:CL.numphases(good))
+    un = CL.FlashResult([c .* s for (c, s) in zip(good.compositions, sc)], good.fractions ./ sc, copy(good.volumes), good.data)
+    ru, rg = CL.multiphase_gated_result(mp_c1co2w, p, T, z, un, MultiPhaseTPFlash()), CL.multiphase_gated_result(mp_c1co2w, p, T, z, good, MultiPhaseTPFlash())
+    @test all(c -> abs(sum(c) - 1) < 1e-14, ru.compositions)
+    @test ru.fractions ≈ rg.fractions rtol = 1e-12
+    @test all(isapprox.(ru.compositions, rg.compositions; rtol = 1e-12)) && isapprox(ru.volumes, rg.volumes; rtol = 1e-10)
+    @test CL.index_reduction(MultiPhaseTPFlash(strict = true), trues(3)).strict
+    @test MultiPhaseTPFlash(flash_result = good, strict = true).strict
+    # a component absent from a phase (methane in the aqueous phase set to exactly 0) is not an equilibrium of an
+    # equation of state: the gate reports it, and the polish starts from the equal-fugacity value
+    k = argmax([c[3] for c in good.compositions])
+    c0 = [copy(c) for c in good.compositions]; c0[k][1] = 0.0; c0[k] ./= sum(c0[k])
+    z0 = sum(good.fractions .* c0) ./ sum(good.fractions)          # the feed of the modified phases: balance closed
+    f, lnf_only, _ = CL.multiphase_convergence(mp_c1co2w, p, T, z0, c0, good.fractions, good.volumes, fill(:liquid, CL.numphases(good)))
+    @test occursin("component 1 absent from phase $k", f) && lnf_only
+    r0 = CL.multiphase_gated_result(mp_c1co2w, p, T, z0, CL.FlashResult(c0, copy(good.fractions), copy(good.volumes), good.data), MultiPhaseTPFlash())
+    @test CL.numphases(r0) == CL.numphases(good) && all(isfinite, r0.fractions) && r0.compositions[k][1] > 0
+    @test mp_lnf_spread(mp_c1co2w, T, r0) <= 1e-8 && mp_balance(r0, z0) < 1e-10
+    @test r0.data.g ≈ first(CL.modified_gibbs(mp_c1co2w, r0)) rtol = 1e-12
+end
+
+@testset "MultiPhaseTPFlash: the gate leaves activity models, solids and CEM polish unchanged" begin
+    act = UNIFAC(["water", "cyclohexane", "propane"]; puremodel = DIPPR101Sat)
+    p, T, z = 1e5, 298.15, [0.333, 0.333, 0.334]          # the state of api_flash.jl's "Multiphase algorithm" (system3)
+    a, b = CL.tp_flash_impl(act, p, T, z, MultiPhaseTPFlash()), CL.tp_flash_multi_impl(act, p, T, z, MultiPhaseTPFlash())
+    @test a.fractions == b.fractions && a.compositions == b.compositions
+    # PR CO2/H2O/CH4 at 240 K, 30 bar: the flash returns three phases with methane absent from one of them, and the
+    # polish does not converge, so the gated result is NaN-filled (strict throws). CEMFlash's local flash returns the
+    # flash's own result, which its polish checks itself
+    p, T, z = 30e5, 240.0, [0.60, 0.35, 0.05]
+    @test_throws ErrorException CL.tp_flash_impl(mp_pr3, p, T, z, MultiPhaseTPFlash(strict = true))
+    @test all(isnan, CL.tp_flash_impl(mp_pr3, p, T, z, MultiPhaseTPFlash()).fractions)
+    m = MultiPhaseTPFlash(strict = true)
+    rc = CL.cem_local_flash(mp_pr3, p, T, z, m)
+    @test all(isfinite, rc.fractions) && isequal(rc.fractions, CL.tp_flash_multi_impl(mp_pr3, p, T, z, m).fractions)
+    @test CL.cem_local_flash(mp_c1co2w, 1.9e6, 240.0, [0.05, 0.90, 0.05], m).fractions ==
+          CL.tp_flash_multi_impl(mp_c1co2w, 1.9e6, 240.0, [0.05, 0.90, 0.05], m).fractions
+end
+
+@testset "MultiPhaseTPFlash: a phase cap that leaves an unstable result" begin
+    # SRK CH4/CO2/H2O at 240 K, 1.9 MPa is three-phase: with max_phases = 2 no phase can be added, and a swap needs the
+    # feed in the span of the two kept phases. The converged two-phase result is returned, strict throws
+    p, T, z = 1.9e6, 240.0, [0.05, 0.90, 0.05]
+    r2 = tp_flash2(mp_c1co2w, p, T, z, MultiPhaseTPFlash(max_phases = 2))
+    @test CL.numphases(r2) == 2 && all(isfinite, r2.fractions)
+    @test mp_lnf_spread(mp_c1co2w, T, r2) <= 1e-8 && mp_balance(r2, z) < 1e-10
+    @test mp_min_tm(mp_c1co2w, p, T, r2) < -1e-8
+    @test_throws ErrorException tp_flash2(mp_c1co2w, p, T, z, MultiPhaseTPFlash(max_phases = 2, strict = true))
+    @test_logs (:info, r"max_phases") match_mode = :any tp_flash2(mp_c1co2w, p, T, z, MultiPhaseTPFlash(max_phases = 2, verbose = true))
+    # without the cap the same state is three-phase, and strict does not throw
+    @test CL.numphases(tp_flash2(mp_c1co2w, p, T, z, MultiPhaseTPFlash(strict = true))) == 3
+end
+
+"""
+phase count, max|Δln f| ≤ 1e-8, material balance and stability of a MultiPhaseTPFlash result. A result that passes the
+gate without the polish keeps the material balance of successive substitution (up to a few 1e-10 here), a polished one
+closes it to rounding
+"""
+function mp_literature_check(model, p, T, z, np)
+    r = tp_flash2(model, p, T, z, MultiPhaseTPFlash())
+    @test CL.numphases(r) == np
+    @test mp_lnf_spread(model, T, r) <= 1e-8
+    @test mp_balance(r, z) < 1e-9
+    @test mp_min_tm(model, p, T, r) >= -1e-8
+    return r
+end
+
+@testset "MultiPhaseTPFlash: literature states" begin
+    @testset "Lapene et al. (2010) reservoir fluid with water, 450 K, 200 bar: three liquids" begin
+        r = mp_literature_check(mp_prl, 200e5, 450.0, mp_lz, 3)
+        @test r.data.vapour_idx == -1
+    end
+    @testset "Lapene et al. (2010) reservoir fluid with water, 300 K, 50 bar: VLL" begin
+        # the feed rounded to 12 significant digits: at lfeed/120 itself, the Gibbs minimisation of the flash returns a
+        # phase with an unnormalised composition, which the gate NaN-fills; a relative perturbation of 1e-12 of the feed
+        # converges
+        mp_literature_check(mp_prl, 50e5, 300.0, round.(mp_lz, sigdigits = 12), 3)
+    end
+    @testset "SRK CH4/CO2/H2O, 240 K, 1.9 MPa and 260 K, 3.1 MPa: VLL" begin
+        mp_literature_check(mp_c1co2w, 1.9e6, 240.0, [0.05, 0.90, 0.05], 3)
+        mp_literature_check(mp_c1co2w, 3.1e6, 260.0, [0.05, 0.90, 0.05], 3)
+    end
+    @testset "Okuno et al. (2010) CO2/CH4/nC20, 277.594444 K, 6894757 Pa: VLL" begin
+        mp_literature_check(mp_oku, 6894757.0, 277.594444, [0.696, 0.177, 0.127], 3)
+    end
+    @testset "Stateva & Tsvetkov (1994) SRK CH4/CO2/H2S, 211.4 K, 5.877 MPa: VLL" begin
+        mp_literature_check(mp_st94, 5.877e6, 211.4, [0.5, 0.1, 0.4], 3)
+    end
+    @testset "PR methane/nonane/water, 310 K, 240 bar: LL" begin
+        mp_literature_check(mp_c1c9w, 240e5, 310.0, [0.4, 0.2, 0.4], 2)
+    end
 end

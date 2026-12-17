@@ -9,6 +9,7 @@ struct MultiPhaseTPFlash{T} <: TPFlashMethod
     max_phases::Int
     phase_iters::Int
     verbose::Bool
+    strict::Bool
 end
 
 """
@@ -20,9 +21,10 @@ The flash algorithm uses successive stability tests to find new phases [1], and 
 
 If the Rachford-Rice SS fails to converge, it proceeds to solve the system via Gibbs minimization in VT-space using lnK-β-ln v as variables [3].
 
-The algorithm finishes when SS or the Gibbs minimization converges and all resulting phases are stable.
-
-If the result of the phase equilibria is not stable, then it proceeds to add/remove phases again, for a maximum of `phase_iters` iterations.
+After each solve, phases are removed (duplicates, vanishing fractions, or a phase whose combination with another lowers the Gibbs energy) or added from the stability test of each phase, for a maximum of `phase_iters` iterations.
+The algorithm finishes when SS or the Gibbs minimization converges and no phase is added or removed, or after `phase_iters` iterations.
+A converged result is not necessarily stable: the stability tests can miss a phase, and at the phase cap (see `max_phases`) an unstable result is kept when no phase can be replaced.
+For equation-of-state models, the result is then checked (see Failed results below).
 
 For a `CompositeModel` with a solid model, the solids (stoichiometric compounds of the fluid components given by the mapping) are added and removed in an outer loop until all of them are stable, the fluid phases are solved on the remaining feed. At least one fluid phase has to be present, use [`CEMFlash`](@ref) otherwise.
 
@@ -37,13 +39,31 @@ For a `CompositeModel` with a solid model, the solids (stoichiometric compounds 
 - `nacc = 5`, accelerate successive substitution method every nacc steps. Should be an integer bigger than 3. Set to 0 for no acceleration.
 - `second_order = true`, whether to solve the Gibbs energy minimization using the analytical hessian or not. If set to `false`, the Gibbs minimization will be done using L-BFGS.
 - `full_tpd` = false, whether to start with a simple K-split or using an intensive TPD search first.
-- `max_phases = typemax(Int)`, the maximum number of phases (at most `nc`): with that many phases, an unstable result replaces a phase instead of adding one.
+- `max_phases = typemax(Int)`, the maximum number of phases (at most `nc`): with that many phases, a trial phase of the stability test replaces an existing phase instead of being added, if that lowers the Gibbs energy. With `max_phases` below the number of components, a phase is replaced only when the material balance can be kept (the feed lies in the span of the new set of phase compositions). If no phase can be replaced, the unstable result is returned: with `verbose = true` a message names the trial phase (tm < -1e-8) that the cap kept out, and with `strict = true` (equation-of-state models) an error is thrown.
 - `phase_iters = 20`, the maximum number of solve-add/remove-phase iterations.
+- `verbose = false`, if `true`, prints information about the iterations, the polish and failures.
+- `strict = false`, equation-of-state models only. If `true`, an error is thrown instead of returning a NaN-filled result (see Failed results below), and when the phase cap leaves an unstable result (see `max_phases`).
+
+## Failed results
+
+For equation-of-state models, every result is checked before it is returned (output gate). Its compositions are first normalised to mole fractions, with the phase fractions scaled so that the amounts of the components in each phase are unchanged. Then:
+- all phase fractions and compositions are finite and the phase fractions are not negative;
+- the material balance closes;
+- the phase volumes, re-solved at the returned compositions, are finite;
+- every component of the feed is present in every phase: a component with a mole fraction of exactly 0 in a phase is not an equilibrium of an equation of state (its fugacity there is 0);
+- max |ln fᵢ(k) - ln fᵢ(1)| ≤ 1e-8 over the phases k ≥ 2 and the components present in phases 1 and k, at those volumes (`K_tol` instead of 1e-8 when it is set above its default).
+
+A result that fails only the last two checks is polished first. An absent component gets the mole fraction of equal fugacity with the phase holding most of it, xᵢₖ = xᵢⱼφᵢⱼ/φᵢₖ (phase k renormalised). Then the Gibbs energy is minimised in the mole numbers of all phases at a fixed number of phases, with the material balance of each component solved for the phase holding most of it, scaled variables and Newton steps with a modified Cholesky factorization of the Hessian, accepted only if the Gibbs energy decreases [4, pp. 29-30, eqs. 14-18], [5, ch. 11, eqs. 27-32, pp. 289-290] (a BFGS approximation of the Hessian with `second_order = false`). The polished result is checked again.
+A result that passes is returned with the re-solved volumes, the Gibbs energy of the returned state, and `vapour_idx` the phase identified as vapour at its own volume (the one with the largest volume if several, -1 if none).
+A result that fails is NaN-filled: NaN phase fractions, compositions, volumes and Gibbs energy, with the phase count of the failed result. With `strict = true`, an error is thrown instead.
+The check does not test stability. Activity-coefficient and other models without a residual Helmholtz energy, and the fluid flashes inside the solid-phase loop, are not checked.
 
 ## References
 1. Thermopack - Thermodynamic equilibrium algorithms reimplemented in a new framework. (2020, September 08). https://github.com/thermotools/thermopack. Retrieved May 4, 2024, from https://github.com/thermotools/thermopack/blob/main/docs/memo/flash/flash.pdf
 2.  Okuno, R., Johns, R. T. T., & Sepehrnoori, K. (2010). A new algorithm for Rachford-Rice for multiphase compositional simulation. SPE Journal, 15(02), 313–325. [doi:10.2118/117752-pa](https://doi.org/10.2118/117752-pa)
 3.  Adhithya, T. B., & Venkatarathnam, G. (2021). New pressure and density based methods for isothermal-isobaric flash calculations. Fluid Phase Equilibria, 537(112980), 112980. [doi:10.1016/j.fluid.2021.112980](https://doi.org/10.1016/j.fluid.2021.112980)
+4. Michelsen, M.L. (1982b). The isothermal flash problem. Part II. Phase-split calculation. Fluid Phase Equilibria, 9, 21-40. [doi:10.1016/0378-3812(82)85002-4](https://doi.org/10.1016/0378-3812(82)85002-4)
+5. Michelsen, M.L., & Mollerup, J.M. (2007). Thermodynamic Models: Fundamentals & Computational Aspects, 2nd ed. Tie-Line Publications, Holte, Denmark. ISBN 87-989961-3-4.
 """
 function MultiPhaseTPFlash(;
     K0 = nothing,
@@ -58,7 +78,8 @@ function MultiPhaseTPFlash(;
     max_phases = typemax(Int),
     flash_result = nothing,
     phase_iters = 20,
-    verbose = false) #TODO: find a better value for this
+    verbose = false,
+    strict = false) #TODO: find a better value for this
 
     if flash_result !== nothing
         comps = flash_result.compositions
@@ -69,7 +90,7 @@ function MultiPhaseTPFlash(;
         for i in 1:np
             push!(n00,collect(comps[i]))
         end
-        return MultiPhaseTPFlash(;K0 = nothing,x0 = nothing, y0 = nothing,n0 = n00,K_tol,ss_iters,nacc,second_order,full_tpd,max_phases,phase_iters,verbose)
+        return MultiPhaseTPFlash(;K0 = nothing,x0 = nothing, y0 = nothing,n0 = n00,K_tol,ss_iters,nacc,second_order,full_tpd,max_phases,phase_iters,verbose,strict)
     end
 
     if K0 == x0 == y0 == n0 === nothing #nothing specified
@@ -113,7 +134,7 @@ function MultiPhaseTPFlash(;
     ss_iters < 0 && throw(error("incorrect specification for ss_iters"))
     phase_iters < 1 && throw(error("incorrect specification for phase_iters"))
 
-    return MultiPhaseTPFlash{T}(K0,n00,K_tol,ss_iters,nacc,second_order,full_tpd,max_phases,phase_iters,verbose)
+    return MultiPhaseTPFlash{T}(K0,n00,K_tol,ss_iters,nacc,second_order,full_tpd,max_phases,phase_iters,verbose,strict)
 end
 
 is_vle(::MultiPhaseTPFlash) = false
@@ -125,7 +146,8 @@ export MultiPhaseTPFlash
 function index_reduction(m::MultiPhaseTPFlash{T},idx::AbstractVector) where T
     n0 = m.n0
     n0 !== nothing && (n0 = [n0i[idx] for n0i in n0])
-    return MultiPhaseTPFlash{T}(index_reduction(m.K0,idx),n0,m.K_tol,m.ss_iters,m.nacc,m.second_order,m.full_tpd,m.max_phases,m.phase_iters,m.verbose)
+    return MultiPhaseTPFlash{T}(index_reduction(m.K0,idx),n0,m.K_tol,m.ss_iters,m.nacc,m.second_order,m.full_tpd,m.max_phases,m.phase_iters,m.verbose,
+                                m.strict)
 end
 
 function tpd_cache end
@@ -178,13 +200,102 @@ function resize_cache!(cache,np)
     return cache
 end
 
-function tp_flash_impl(model,p,T,z,method::MultiPhaseTPFlash)
+#=
+The flash without the output gate: the activity-model path (PTFlashWrapper), the fluid flashes inside the solids loop
+(multiphase_solids.jl) and the local flash of the CEM polish (cem_local_flash) use it directly. `capped_tm`: `nothing`,
+or a Ref that receives the lowest tm of a trial phase that the phase cap kept out of the final result (NaN if none).
+=#
+function tp_flash_multi_impl(model,p,T,z,method::MultiPhaseTPFlash;capped_tm = nothing)
     cached_model = __tpflash_cache_model(model,p,T,z,:unknown)
-    return tp_flash_multi(cached_model,p,T,z,method)
+    return tp_flash_multi(cached_model,p,T,z,method;capped_tm)
 end
 
-function tp_flash_multi(model,p,T,nn,options = MultiPhaseTPFlash())
+#equation-of-state models (michelsen_eos): the result passes the output gate or is NaN-filled (multiphase_gated_result)
+function tp_flash_impl(model,p,T,z,method::MultiPhaseTPFlash)
+    michelsen_eos(model) || return tp_flash_multi_impl(model,p,T,z,method)
+    capped_tm = Ref(NaN)
+    result = tp_flash_multi_impl(model,p,T,z,method;capped_tm)
+    return multiphase_gated_result(model,p,T,z,result,method;capped_tm = capped_tm[])
+end
+
+"""
+    multiphase_gated_result(model,p,T,z,result::FlashResult,method::MultiPhaseTPFlash;capped_tm = NaN)::FlashResult
+
+Output gate and failure contract of `MultiPhaseTPFlash` for equation-of-state models (see "Failed results" in its
+docstring). The compositions of `result` are normalised to mole fractions on a copy, with the phase fractions scaled so
+that the amounts of the components in each phase are unchanged (`multiphase_normalize!`). The phases are labelled at
+their own volumes (`michelsen_root_phase`, the vapour index of `result` where that fails) and checked with
+`multiphase_convergence`. A result that fails only on the fugacities (an absent component or max |Δln f|) is polished
+on a copy (`multiphase_polish!`) and checked again. A passing result is returned with the re-solved volumes, its Gibbs energy evaluated at the returned state, and the vapour index of the
+phase identified as vapour at its own volume (the one with the largest volume if several, -1 if none). A failing one
+is NaN-filled (`multiphase_nan_result`), or an error is thrown with `method.strict`. `capped_tm`: the lowest tm of a
+trial phase that the phase cap kept out of the result (NaN if none); below `MICHELSEN_TM_UNSTABLE`, a passing result
+is unstable, and `method.strict` throws.
+"""
+function multiphase_gated_result(model,p,T,z,result::FlashResult,method::MultiPhaseTPFlash;capped_tm = NaN)
+    np = numphases(result)
+    TT = float(promote_type(eltype(result.fractions),eltype(result.volumes),mapreduce(eltype,promote_type,result.compositions)))
+    comps = [convert(Vector{TT},collect(c)) for c in result.compositions]
+    β = convert(Vector{TT},collect(result.fractions))
+    vols = result.volumes
+    multiphase_normalize!(comps,β)
+    ivap = result.data.vapour_idx
+    phases = [multiphase_label(model,T,comps[k],vols[k],k == ivap ? :vapour : :liquid) for k in 1:np]
+    lnf_tol = michelsen_lnf_tol(method)
+    failure,lnf_only,vols_new = multiphase_convergence(model,p,T,z,comps,β,vols,phases;lnf_tol)
+    if failure !== nothing && lnf_only
+        zn = z ./ sum(z)
+        c2 = [copy(c) for c in comps]
+        β2 = β ./ sum(β)
+        v2 = copy(vols_new)
+        out = multiphase_polish!(model,p,T,zn,c2,β2,v2,phases,method)
+        failure2,_,vols2 = multiphase_convergence(model,p,T,zn,c2,β2,v2,phases;lnf_tol)
+        method.verbose && @info "MultiPhaseTPFlash: polish of a result with $failure: $(out.iters) Newton steps, " *
+            (failure2 === nothing ? "converged" : "not converged ($failure2)")
+        if failure2 === nothing
+            failure = nothing
+            comps,β,vols_new = c2,β2,vols2
+        else
+            failure = "$failure, after the polish $failure2"
+        end
+    end
+    if failure !== nothing
+        method.strict && error("MultiPhaseTPFlash did not converge: $failure")
+        method.verbose && @info "MultiPhaseTPFlash did not converge: $failure. Returning a NaN-filled result."
+        return multiphase_nan_result(result)
+    end
+    if capped_tm < MICHELSEN_TM_UNSTABLE && method.strict
+        error("MultiPhaseTPFlash: the phase cap of $np phases (max_phases, at most the number of components) leaves an " *
+              "unstable result: a trial phase with tm = $capped_tm could not be added or swapped in")
+    end
+    #labels at the returned volumes: the vapour index is output only
+    vapour_idx,vmax = -1,zero(eltype(vols_new))
+    for k in 1:np
+        if is_vapour(multiphase_label(model,T,comps[k],vols_new[k],phases[k])) && (vapour_idx == -1 || vols_new[k] > vmax)
+            vapour_idx,vmax = k,vols_new[k]
+        end
+    end
+    gated = FlashResult(comps,β,vols_new,FlashData(p,T,zero(eltype(vols_new)),vapour_idx))
+    g,_ = modified_gibbs(model,gated)
+    return FlashResult(comps,β,vols_new,FlashData(p,T,g,vapour_idx))
+end
+
+#=
+Polish of a result that fails the output gate only on the fugacities (multiphase_gated_result), in place on comps, β
+(on the scale of z) and vols: components absent from a phase get the equal-fugacity value (multiphase_fill_absent!),
+then the F-phase Gibbs-energy Newton at fixed phase count (multiphase_newton!, merge = false; BFGS with
+second_order = false, with a larger iteration budget). Returns the NamedTuple of multiphase_newton!.
+=#
+function multiphase_polish!(model,p,T,z,comps,β,vols,phases,method::MultiPhaseTPFlash)
+    multiphase_fill_absent!(comps,model,p,T,z,β,vols,phases)
+    second_order = method.second_order
+    return multiphase_newton!(model,p,T,z,comps,β,vols,phases;second_order,maxiter = second_order ? 100 : 300,merge = false,
+                              verbose = method.verbose)
+end
+
+function tp_flash_multi(model,p,T,nn,options = MultiPhaseTPFlash();capped_tm = nothing)
     z = nn ./ sum(nn)
+    capped = something(capped_tm,Ref(NaN))
     max_iter = options.phase_iters
     verbose = options.verbose
     TT = Base.promote_eltype(model,p,T,z)
@@ -292,10 +403,11 @@ function tp_flash_multi(model,p,T,nn,options = MultiPhaseTPFlash())
             verbose && @info "[MPFLASH] flash with $n_phases phases done:"
             verbose && @info (repr("text/plain",result))
             #add/remove phases
+            capped[] = NaN
             δn_remove = _remove_phases!(model,p,T,z,_result,cache,options)
             #a single remaining phase still needs a stability test
             if !δn_remove || isone(numphases(result))
-                δn_add = _add_phases!(model,p,T,z,_result,cache,options)
+                δn_add = _add_phases!(model,p,T,z,_result,cache,options;capped)
             else
                 verbose && @info "[MPFLASH] removing phases:"
                 verbose && @info (repr("text/plain",result))
@@ -318,8 +430,13 @@ function tp_flash_multi(model,p,T,nn,options = MultiPhaseTPFlash())
     # Final cleanup: if duplicate phases remain (e.g., K≈1 leading to identical phases),
     # attempt a last consolidation to avoid returning duplicated phases.
     if numphases(result) > 1
-        _remove_phases!(model,p,T,z,_result,cache,options)
+        #the phases tested by _add_phases! changed: the phase cap no longer describes the result
+        _remove_phases!(model,p,T,z,_result,cache,options) && (capped[] = NaN)
         verbose && @info("[MPFLASH] final cleanup: removed duplicate/degenerate phases")
+    end
+    if verbose && capped[] < MICHELSEN_TM_UNSTABLE
+        @info "[MPFLASH] max_phases: the phase cap ($(min(options.max_phases,length(z))) phases) leaves an unstable result: " *
+            "a trial phase with tm = $(capped[]) could not be added or swapped in"
     end
 
     if multiphase_lone_phase!(model,p,T,z,_result)
@@ -788,7 +905,8 @@ end
 
 #if there is only one phase, tries diffusive stability - K values.
 #otherwise, tries to split the phases according to tpd and gibbs optimization.
-function _add_phases!(model,p,T,z,_result,cache,options)
+#capped: `nothing`, or a Ref that receives min tm when the phase cap keeps an unstable trial phase out (_replace_phase! false)
+function _add_phases!(model,p,T,z,_result,cache,options;capped = nothing)
     result, idx_vapour = _result
     comps, β, volumes = result.compositions,result.fractions,result.volumes
     phase_cache,ss_cache = cache
@@ -880,7 +998,11 @@ function _add_phases!(model,p,T,z,_result,cache,options)
     tpd_tol = 1e-12
     # println("[MPFLASH] _add_phases!: min(tpds)=", minimum(tpds), ", tol=", tpd_tol)
     (minimum(tpds) > -tpd_tol) && return false
-    np == cap && return _replace_phase!(model,p,T,z,_result,tpds,found_tpd,found_tpd_volumes,phases_tpd)
+    if np == cap
+        replaced = _replace_phase!(model,p,T,z,_result,tpds,found_tpd,found_tpd_volumes,phases_tpd)
+        replaced || capped === nothing || (capped[] = minimum(tpds))
+        return replaced
+    end
     #check our current phases and the trial ones
     for ii in eachindex(found_tpd)
         for jj in eachindex(comps)

@@ -109,7 +109,7 @@ function cem_polish(model,fluid,p,T,z,result,method::TPFlashMethod,lnf_tol)
     m = cem_polish_method(method,result)
     m === nothing && return result
     polished = try
-        tp_flash_impl(model,p,T,z,m)
+        cem_local_flash(model,p,T,z,m)
     catch
         return result
     end
@@ -143,6 +143,10 @@ function cem_equilibrium_gibbs(fluid,p,T,z,res,lnf_tol)
 end
 
 cem_polish_method(method::TPFlashMethod,result) = method
+
+#the local flash of the polish: MultiPhaseTPFlash without its output gate (cem_equilibrium_gibbs checks the result)
+cem_local_flash(model,p,T,z,method::TPFlashMethod) = tp_flash_impl(model,p,T,z,method)
+cem_local_flash(model,p,T,z,method::MultiPhaseTPFlash) = tp_flash_multi_impl(model,p,T,z,method)
 
 function cem_polish_method(m::MichelsenTPFlash,result)
     if numphases(result) > 2

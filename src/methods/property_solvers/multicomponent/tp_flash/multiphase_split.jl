@@ -293,3 +293,118 @@ function multiphase_rr_ΔQ(α, ΣΔβ, r, z, β, Δβ, active, kzero, e, Ẽ)
     end
     return ΔQ
 end
+
+"""
+    multiphase_convergence(model, p, T, z, comps, β, vols, phases; lnf_tol = MICHELSEN_LNF_TOL)
+        -> (failure::Union{Nothing,String}, lnf_only::Bool, vols_new::Vector)
+
+Output gate of an F-phase flash result (`F = length(β)`): `comps[k]`, `β[k]`, `vols[k]` and `phases[k]` are the
+composition, fraction, volume and volume root (`:liquid`, `:vapour`) of phase `k`, `z` the feed. The checks, in order:
+- all phase fractions and compositions finite;
+- `βₖ ≥ 0`;
+- the material balance closes (`material_balance_rr_converged` with the vector of `β`);
+- every phase has a finite volume, solved at its composition starting from `vols[k]`, on the root of the phase identified
+  at `vols[k]` (`michelsen_root_phase`; `phases[k]` where that fails, or if `vols[k]` is not finite): a cubic equation of
+  state chooses its root by the phase, not by the starting volume;
+- every component of the feed (`zᵢ > 0`) is present in every phase: `xᵢₖ = 0` exactly is not an equilibrium of an
+  equation-of-state model (the fugacity of `i` in phase `k` is 0, in the other phases it is not);
+- max over the phases `k ≥ 2` and the components present in phases 1 and `k` of `|ln fᵢ(k) − ln fᵢ(1)|` ≤ `lnf_tol`, at
+  those volumes.
+
+`failure` is `nothing` if every check passed, otherwise the failed criterion as a message ("component i absent from
+phase k" for an absent component). `lnf_only` is `true` exactly when every check passed except the last two (an absent
+component or max |Δln f|): the failure a polish can repair. `vols_new` are the solved volumes (NaN if the check stopped
+before). Stability is not tested. `modified_lnϕ`: the fugacity coefficients of the flash itself.
+"""
+function multiphase_convergence(model,p,T,z,comps,β,vols,phases;lnf_tol = MICHELSEN_LNF_TOL)
+    F = length(β)
+    TT = float(promote_type(Base.promote_eltype(model,p,T,z,β,vols),mapreduce(eltype,promote_type,comps)))
+    vols_new = fill(zero(TT)/zero(TT),F)
+    (all(isfinite,β) && all(c -> all(isfinite,c),comps)) || return "phase fractions or compositions not finite",false,vols_new
+    for k in 1:F
+        β[k] >= 0 || return "negative phase fraction (β[$k] = $(β[k]))",false,vols_new
+    end
+    material_balance_rr_converged(comps,z,β) || return "material balance not closed",false,vols_new
+    lnf = Vector{Vector{TT}}(undef,F)
+    for k in 1:F
+        phase = multiphase_label(model,T,comps[k],vols[k],phases[k])
+        lnϕk,vk = modified_lnϕ(model,p,T,comps[k],nothing;phase,vol0 = vols[k])
+        vols_new[k] = vk
+        lnf[k] = log.(comps[k]) .+ lnϕk
+    end
+    all(isfinite,vols_new) || return "volume not finite (v = $vols_new)",false,vols_new
+    for k in 1:F, i in eachindex(z)
+        z[i] > 0 && iszero(comps[k][i]) && return "component $i absent from phase $k",true,vols_new
+    end
+    lnf_err = zero(TT)
+    for k in 2:F, i in eachindex(z)
+        if comps[1][i] > 0 && comps[k][i] > 0
+            lnf_err = max(lnf_err,abs(lnf[k][i] - lnf[1][i]))
+        end
+    end
+    lnf_err <= lnf_tol || return "max |Δln f| = $lnf_err",true,vols_new
+    return nothing,false,vols_new
+end
+
+#=
+Compositions that do not sum to 1 (the Gibbs minimisation of the flash, tp_flash_multi_neq!, returns them unnormalised:
+by about 1e-9 in converged results, by much more in failed ones): each phase is normalised and its fraction multiplied
+by the same sum, so the amounts βₖxᵢₖ and the material balance are unchanged, and the volumes of the output gate are
+solved at mole fractions. A sum that is not finite or not positive is left alone (the gate fails it). In place on comps
+(mutable vectors) and β.
+=#
+function multiphase_normalize!(comps,β)
+    for k in eachindex(comps)
+        s = sum(comps[k])
+        if isfinite(s) && s > 0 && !isone(s)
+            comps[k] ./= s
+            β[k] *= s
+        end
+    end
+    return comps,β
+end
+
+#phase of a composition at its volume (michelsen_root_phase), or `label` if the values are not finite
+multiphase_label(model,T,x,v,label) = isfinite(v) && all(isfinite,x) ? michelsen_root_phase(model,T,x,v,label) : label
+
+"""
+    multiphase_nan_result(result::FlashResult)::FlashResult
+
+The NaN-filled result of a failed flash: the phase count of `result`, NaN phase fractions, compositions, volumes and
+Gibbs energy; pressure, temperature and the vapour and solid phase indices of `result` are kept.
+"""
+function multiphase_nan_result(result::FlashResult)
+    comps,β,vols,data = result.compositions,result.fractions,result.volumes,result.data
+    TT = float(promote_type(eltype(β),eltype(vols),mapreduce(eltype,promote_type,comps),typeof(data.g)))
+    nan = zero(TT)/zero(TT)
+    return FlashResult([fill(nan,length(c)) for c in comps],fill(nan,length(β)),fill(nan,length(vols)),
+                       FlashData(data.p,data.T,nan,data.vapour_idx,data.solid_idx))
+end
+
+#=
+Components absent from a phase (xᵢₖ = 0 exactly with zᵢ > 0, see multiphase_convergence) before a polish: xᵢₖ is set
+to the value of equal fugacity with the phase j that holds the largest amount βⱼxᵢⱼ of the component,
+xᵢₖ = xᵢⱼ φᵢⱼ/φᵢₖ, with the fugacity coefficients of all phases at the current compositions and volumes (vols, the
+roots `phases` if that fails); then phase k is renormalised. In place on comps; the material balance is closed again by
+multiphase_newton!, which sets the dependent amounts from it.
+=#
+function multiphase_fill_absent!(comps,model,p,T,z,β,vols,phases)
+    F = length(comps)
+    absent = [any(i -> z[i] > 0 && iszero(comps[k][i]),eachindex(z)) for k in 1:F]
+    any(absent) || return comps
+    lnϕ = [first(modified_lnϕ(model,p,T,comps[k],nothing;phase = phases[k],vol0 = vols[k])) for k in 1:F]
+    filled = [copy(c) for c in comps]
+    for k in 1:F, i in eachindex(z)
+        (z[i] > 0 && iszero(comps[k][i])) || continue
+        j,nj = 0,zero(eltype(β))
+        for m in 1:F
+            m != k && β[m]*comps[m][i] > nj && ((j,nj) = (m,β[m]*comps[m][i]))
+        end
+        j == 0 && continue #absent from every phase: the material balance check fails first
+        filled[k][i] = comps[j][i]*exp(lnϕ[j][i] - lnϕ[k][i])
+    end
+    for k in 1:F
+        absent[k] && (comps[k] .= filled[k] ./ sum(filled[k]))
+    end
+    return comps
+end
