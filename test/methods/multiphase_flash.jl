@@ -339,3 +339,51 @@ end
         mp_literature_check(mp_c1c9w, 240e5, 310.0, [0.4, 0.2, 0.4], 2)
     end
 end
+
+@testset "MichelsenMultiPhaseTPFlash: returns MichelsenTPFlash's result where it is stable" begin
+    for (model, p, T, z) in ((mp_pr3, 40e5, 320.0, [0.60, 0.35, 0.05]),            # vapour-liquid
+                             (mp_c1c9w, 240e5, 310.0, [0.4, 0.2, 0.4]),            # liquid-liquid
+                             (mp_c1h2s, 4052000.0, 190.0, [0.5, 0.5]),              # liquid-liquid (Michelsen & Mollerup 2007, p. 294)
+                             (mp_pr4, 2e5, 460.0, [0.30, 0.10, 0.20, 0.40]))        # single vapour
+        a = tp_flash2(model, p, T, z, MichelsenMultiPhaseTPFlash())
+        b = tp_flash2(model, p, T, z, MichelsenTPFlash())
+        @test a.fractions == b.fractions && a.compositions == b.compositions && a.volumes == b.volumes
+    end
+end
+
+@testset "MichelsenMultiPhaseTPFlash: scope, keywords, stability of a split, max_phases below the phase count" begin
+    @test_throws ArgumentError tp_flash2(UNIFAC(["water", "cyclohexane", "propane"]; puremodel = DIPPR101Sat), 1e5, 298.15, [1/3, 1/3, 1/3], MichelsenMultiPhaseTPFlash())
+    @test_throws ArgumentError MichelsenMultiPhaseTPFlash(max_phases = 1)
+    p, T, z = 20e5, 300.0, [0.30, 0.10, 0.20, 0.40]
+    r2 = tp_flash2(mp_pr4, p, T, z, MichelsenTPFlash())                               # VL, a third phase exists
+    st = CL.multiphase_split_tpd(mp_pr4, p, T, r2.compositions, r2.volumes, [:liquid, :vapour])
+    @test st !== nothing && st.tm < -0.5                                              # verifier: tm -0.735
+    @test st.w[3] ≈ 0.942 atol = 0.01
+    rs = tp_flash2(mp_pr3, 40e5, 320.0, [0.60, 0.35, 0.05], MichelsenTPFlash())
+    @test CL.multiphase_split_tpd(mp_pr3, 40e5, 320.0, rs.compositions, rs.volumes, [:liquid, :vapour]) === nothing
+    r = tp_flash2(mp_pr4, p, T, z, MichelsenMultiPhaseTPFlash(max_phases = 2))
+    @test CL.numphases(r) == 2 && mp_lnf_spread(mp_pr4, T, r) <= 1e-8 && mp_balance(r, z) < 1e-10
+    @test_throws ErrorException tp_flash2(mp_pr4, p, T, z, MichelsenMultiPhaseTPFlash(max_phases = 2, strict = true))
+    s = CL.michelsen_multiphase_state(mp_pr4, T, r2)
+    s.comps[2] .+= [1e-3, -1e-3, 0, 0]                          # vapour: stays positive, breaks the balance
+    @test all(isnan, CL.michelsen_multiphase_result(mp_pr4, p, T, z, s, MichelsenMultiPhaseTPFlash()).fractions)
+    @test_throws ErrorException CL.michelsen_multiphase_result(mp_pr4, p, T, z, s, MichelsenMultiPhaseTPFlash(strict = true))
+end
+
+# PR water/hexane (kᵢⱼ = 0.48) at 300 K, 1 bar, z = [0.5, 0.5]: two liquids. MichelsenTPFlash returns a metastable
+# vapour-liquid split here (a supersaturated hexane-rich "vapour"), in whose water-rich liquid hexane is a trace,
+# 7.4e-21, below the amount at which tpd2 otherwise leaves a component out (index_reduction, 4·eps). The stability test
+# of the split must keep it and find the hexane-rich liquid (tm about -1.44). Without the add/remove loop the new method
+# returns that split flagged unstable (a binary: max_phases = 2)
+@testset "MichelsenMultiPhaseTPFlash: the stability test of a split keeps trace components of the reference phase" begin
+    wc6 = PR(["water", "hexane"]); CL.set_k!(wc6, mp_symk(2, [(1,2)=>0.48]))
+    p, T, z = 1e5, 300.0, [0.5, 0.5]
+    r = tp_flash2(wc6, p, T, z, MichelsenTPFlash())
+    @test r.data.vapour_idx == 2 && 0 < r.compositions[1][2] < 4eps()                 # the metastable vapour-liquid split
+    st = CL.multiphase_split_tpd(wc6, p, T, r.compositions, r.volumes, [:liquid, :vapour])
+    @test st !== nothing && st.tm < -1 && st.w[2] > 0.99 && st.phase == :liquid      # the hexane-rich liquid
+    rn = tp_flash2(wc6, p, T, z, MichelsenMultiPhaseTPFlash())
+    @test CL.numphases(rn) == 2 && rn.fractions ≈ r.fractions && mp_lnf_spread(wc6, T, rn) <= 1e-8
+    @test_throws r"2-phase result is unstable \(tm = .*\): max_phases = 2 reached" tp_flash2(wc6, p, T, z, MichelsenMultiPhaseTPFlash(strict = true))
+    @test_logs (:info, r"2-phase result is unstable") match_mode = :any tp_flash2(wc6, p, T, z, MichelsenMultiPhaseTPFlash(verbose = true))
+end

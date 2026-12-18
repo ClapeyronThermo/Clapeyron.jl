@@ -40,6 +40,7 @@ include("../tp_flash/RachfordRicetp_flash.jl")
 include("../tp_flash/MCFlashJL.jl")
 include("../tp_flash/multiphase_split.jl")
 include("../tp_flash/multiphase.jl")
+include("../tp_flash/MichelsenMultiphase_tp_flash.jl")
 include("../tp_flash/multiphase_solids.jl")
 include("../tp_flash/electrolyte_flash.jl")
 

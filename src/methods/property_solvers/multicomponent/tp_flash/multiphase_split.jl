@@ -368,6 +368,85 @@ end
 multiphase_label(model,T,x,v,label) = isfinite(v) && all(isfinite,x) ? michelsen_root_phase(model,T,x,v,label) : label
 
 """
+    multiphase_vapour_index(model, T, comps, vols)::Int
+
+The phase `k` identified as vapour at its own volume `vols[k]` (`VT_identify_phase` at the composition `comps[k]`), the
+one with the largest volume if several are; -1 if none is. Phases with a volume or composition that is not finite are
+skipped.
+"""
+function multiphase_vapour_index(model,T,comps,vols)
+    ivap,vmax = -1,zero(eltype(vols))
+    for k in eachindex(comps,vols)
+        (isfinite(vols[k]) && all(isfinite,comps[k])) || continue
+        if is_vapour(VT_identify_phase(model,vols[k],T,comps[k])) && (ivap == -1 || vols[k] > vmax)
+            ivap,vmax = k,vols[k]
+        end
+    end
+    return ivap
+end
+
+"""
+    multiphase_split_tpd(model, p, T, comps, vols, phases; β = nothing)
+        -> Union{Nothing, NamedTuple{(:tm, :w, :v, :phase)}}
+
+Stability test of an F-phase state, the F-phase form of the verification of a two-phase split of `MichelsenTPFlash`
+(`michelsen_split_tpd`). `comps[k]`, `vols[k]` and `phases[k]` are the composition, the molar volume and the volume root
+(`:liquid`, `:vapour`) of phase `k`; `β`, if given, the phase fractions. At a converged state all phases share the
+tangent plane, so one test is enough: `tpd2` from a reference phase x, with dᵢ = ln xᵢ + ln φᵢ(x) at its volume (on the
+root identified at that volume, `multiphase_label`), and the other phases as trivial solutions of the test, so that
+they are not reported as new phases. The reference phase is the liquid with the largest `β` (without `β`: the first
+liquid), else the phase with the largest `β` (without `β`: phase 1); the phases are identified at their own volumes,
+`phases[k]` where that fails.
+
+Every component present in x (xᵢ > 0) stays in the test (`tpd2` with `reduced = true`), also one far below the amount
+at which `tpd2` otherwise leaves a component out (`index_reduction`, 4·eps·Σx): a phase can hold all of a component as
+such a trace (an alkane in a water-rich liquid, 7e-21), and the trial phase rich in it is then the one that shows the
+instability. A component absent from x (xᵢ = 0, no ln xᵢ) is left out of the test.
+
+Returns `nothing` if no trial phase has tm < `MICHELSEN_TM_UNSTABLE`. Otherwise the trial phase with the lowest tm: `tm`,
+its composition `w` over all components of `model` (a component left out of the test at 1e-300, so that K-values from
+`w` are finite), its molar volume `v` and its `phase` at that volume (`michelsen_test_point`).
+"""
+function multiphase_split_tpd(model,p,T,comps,vols,phases;β = nothing)
+    F = length(comps)
+    labels = [multiphase_label(model,T,comps[k],vols[k],phases[k]) for k in 1:F]
+    ref = multiphase_reference_phase(labels,β)
+    x = comps[ref]
+    lnϕx,_ = modified_lnϕ(model,p,T,x,nothing;phase = labels[ref],vol0 = vols[ref])
+    di = log.(x) .+ lnϕx
+    idx = x .> 0
+    others = [k for k in 1:F if k != ref]
+    #TODO(rebase): michelsen_root_check per phase
+    if all(idx)
+        model_x,x_r,d_r = model,x,di
+        trivial = isempty(others) ? nothing : [comps[k] for k in others]
+    else
+        model_x,_ = index_reduction(model,idx)
+        x_r,d_r = x[idx],di[idx]
+        trivial = isempty(others) ? nothing : [comps[k][idx] for k in others]
+    end
+    test = tpd2(model_x,p,T,x_r;di = d_r,trivial,reduced = true)
+    isempty(test.tpd) && return nothing
+    tm,i = findmin(test.tpd)
+    tm < MICHELSEN_TM_UNSTABLE || return nothing
+    w,phase_w = michelsen_test_point(model_x,T,x_r,test,i)
+    all(idx) || (w = max.(index_expansion(w,idx),1e-300))
+    return (tm = tm,w = w,v = test.volumes[i],phase = phase_w)
+end
+
+#reference phase of multiphase_split_tpd: the liquid with the largest β, else the phase with the largest β (the lowest
+#index on ties; without β, every β ties)
+function multiphase_reference_phase(labels,β)
+    ref = 0
+    for k in eachindex(labels)
+        is_liquid(labels[k]) || continue
+        (ref == 0 || (β !== nothing && β[k] > β[ref])) && (ref = k)
+    end
+    ref != 0 && return ref
+    return β === nothing ? 1 : argmax(β)
+end
+
+"""
     multiphase_nan_result(result::FlashResult)::FlashResult
 
 The NaN-filled result of a failed flash: the phase count of `result`, NaN phase fractions, compositions, volumes and
