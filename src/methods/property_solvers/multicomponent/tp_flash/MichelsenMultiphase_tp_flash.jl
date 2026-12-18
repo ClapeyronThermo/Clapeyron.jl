@@ -169,8 +169,12 @@ function michelsen_multiphase_check_scope(model)
     return nothing
 end
 
-#tp_flash2 returns a one-component model's result before consulting the method: it checks the scope first
-tp_flash_check_scope(model,::MichelsenMultiPhaseTPFlash) = michelsen_multiphase_check_scope(model)
+#tp_flash2 returns a one-component model's result before consulting the method: the scope and the state are checked first
+#(the NaN-filled result, or an error with strict, for T or p not finite and positive; nothing for a valid state)
+function tp_flash_check_scope(model,p,T,n,method::MichelsenMultiPhaseTPFlash)
+    michelsen_multiphase_check_scope(model)
+    return michelsen_multiphase_invalid_state(model,p,T,n,method)
+end
 
 #a single component (also a feed reduced to one): MichelsenTPFlash's two-entry result
 function tp_flash_pure(model,p,T,z,method::MichelsenMultiPhaseTPFlash)

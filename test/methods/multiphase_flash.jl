@@ -650,10 +650,10 @@ end
     @test_throws r"max_phases = 2 reached" tp_flash2(mp_prl, 50e5, 300.0, mp_lz, MichelsenMultiPhaseTPFlash(max_phases = 2, strict = true))
 end
 
-# U12-2: a single phase of the two-phase start goes through the stability test of step 2 (SRK CH4/H2S, kᵢⱼ 0.08, 190 K,
+# A single phase of the two-phase start goes through the stability test of step 2 (SRK CH4/H2S, kᵢⱼ 0.08, 190 K,
 # 40.52 bar, z = [0.5, 0.5], liquid-liquid, Michelsen & Mollerup 2007, p. 294). With ss_iters = 0, second_order = false and
 # K_tol = 0.01 (all three needed) the start returns one liquid, unstable (tm -0.086, G/RT 0.071 above the LL split)
-@testset "MichelsenMultiPhaseTPFlash: a single phase of the two-phase start is tested (Task 17 M4)" begin
+@testset "MichelsenMultiPhaseTPFlash: a single phase of the two-phase start is tested" begin
     p, T, z = 40.52e5, 190.0, [0.5, 0.5]
     kw = (; ss_iters = 0, second_order = false, K_tol = 0.01)
     r0 = tp_flash2(mp_c1h2s, p, T, z, MichelsenTPFlash(; kw...))
@@ -674,10 +674,10 @@ end
     end
 end
 
-# M2: the start's split can hold a component of the feed as exactly 0 (PR water/hexane, kᵢⱼ 0.48, 300 K, 1 bar, ss_iters = 4:
+# The start's split can hold a component of the feed as exactly 0 (PR water/hexane, kᵢⱼ 0.48, 300 K, 1 bar, ss_iters = 4:
 # hexane 0.0 in the water-rich liquid of the metastable vapour-liquid split). Step 2 gives it the composition of equal
 # fugacity and finds the hexane-rich liquid: the liquid-liquid split, G/RT -2.51740
-@testset "MichelsenMultiPhaseTPFlash: a component that the start holds as exactly 0 stays in the stability test (Task 17 M2)" begin
+@testset "MichelsenMultiPhaseTPFlash: a component that the start holds as exactly 0 stays in the stability test" begin
     wc6 = PR(["water", "hexane"]); CL.set_k!(wc6, mp_symk(2, [(1,2)=>0.48]))
     p, T, z = 1e5, 300.0, [0.5, 0.5]
     r2 = tp_flash2(wc6, p, T, z, MichelsenTPFlash(ss_iters = 4))
@@ -698,9 +698,9 @@ end
     @test a.fractions == b.fractions && a.compositions == b.compositions && a.volumes == b.volumes
 end
 
-# M8, M6: keywords. K_tol must be finite and positive. A tight valid K_tol (below about 1e-13) made the two-phase start fail
+# Keywords. K_tol must be finite and positive. A tight valid K_tol (below about 1e-13) made the two-phase start fail
 # (NaN where the default K_tol gives the three-phase split); the start runs with at least 1e-13
-@testset "MichelsenMultiPhaseTPFlash: K_tol validation and a tight K_tol (Task 17 M6, M8)" begin
+@testset "MichelsenMultiPhaseTPFlash: K_tol validation and a tight K_tol" begin
     for K in (0.0, -1.0, -1e-9, Inf, -Inf, NaN)
         @test_throws ArgumentError MichelsenMultiPhaseTPFlash(K_tol = K)
     end
@@ -720,8 +720,8 @@ end
     @test a.fractions == b.fractions && a.compositions == b.compositions && a.volumes == b.volumes
 end
 
-# M5: a one-component model is a result of tp_flash2 before the method is consulted; the scope still applies
-@testset "MichelsenMultiPhaseTPFlash: scope check for a one-component model (Task 17 M5)" begin
+# A one-component model is a result of tp_flash2 before the method is consulted; the scope still applies
+@testset "MichelsenMultiPhaseTPFlash: scope check for a one-component model" begin
     act1 = UNIFAC(["water"])
     @test_throws ArgumentError tp_flash2(act1, 1e5, 300.0, [1.0], MichelsenMultiPhaseTPFlash())
     @test_throws ArgumentError tp_flash2(act1, 1e5, 300.0, [2.0], MichelsenMultiPhaseTPFlash(strict = true))
@@ -731,10 +731,10 @@ end
     @test length(tp_flash2(act1, 1e5, 300.0, [1.0], MichelsenTPFlash()).fractions) == 1  # other methods are not affected
 end
 
-# M6: a state with T <= 0, p <= 0 or non-finite p, T. MichelsenTPFlash returns a non-NaN single phase for T = 0 and p < 0
+# A state with T <= 0, p <= 0 or non-finite p, T. MichelsenTPFlash returns a non-NaN single phase for T = 0 and p < 0
 # (and NaN for p = 0, with an error for strict = true). Here the result is NaN-filled (the phase count of the start, two
 # entries) for all of them, and strict = true throws, as for the other failures
-@testset "MichelsenMultiPhaseTPFlash: a non-physical state is NaN-filled (Task 17 M6)" begin
+@testset "MichelsenMultiPhaseTPFlash: a non-physical state is NaN-filled" begin
     z = [0.30, 0.10, 0.20, 0.40]
     for (p, T) in ((20e5, 0.0), (20e5, -300.0), (-1e5, 300.0), (0.0, 300.0), (NaN, 300.0), (20e5, NaN), (Inf, 300.0), (20e5, Inf))
         r = tp_flash2(mp_pr4, p, T, z, MichelsenMultiPhaseTPFlash())
@@ -746,9 +746,18 @@ end
     @test all(isnan, tp_flash2(mp_pr4, 20e5, -1.0, [1.0, 0.0, 0.0, 0.0], MichelsenMultiPhaseTPFlash()).fractions)  # pure feed
     @test_throws ErrorException tp_flash2(mp_pr4, 20e5, -1.0, [1.0, 0.0, 0.0, 0.0], MichelsenMultiPhaseTPFlash(strict = true))
     @test !any(isnan, tp_flash2(mp_pr4, 20e5, 300.0, z, MichelsenMultiPhaseTPFlash()).fractions)
+    # a genuine one-component model: tp_flash2 answers before the method's flash, the state is checked there too
+    srk1 = SRK(["water"])
+    for (p, T) in ((1e5, 0.0), (1e5, -300.0), (-1e5, 300.0), (0.0, 300.0), (NaN, 300.0), (1e5, NaN), (Inf, 300.0))
+        r = tp_flash2(srk1, p, T, [1.0], MichelsenMultiPhaseTPFlash())
+        @test length(r.fractions) == 2 && all(isnan, r.fractions) && all(isnan, r.volumes) && isnan(r.data.g)
+        @test_throws ErrorException tp_flash2(srk1, p, T, [1.0], MichelsenMultiPhaseTPFlash(strict = true))
+    end
+    @test tp_flash2(srk1, 1e5, 300.0, [1.0], MichelsenMultiPhaseTPFlash()).fractions == [1.0]
+    @test tp_flash2(srk1, 1e5, 0.0, [1.0], MichelsenTPFlash()).fractions == [1.0]       # other methods: unchanged short-circuit
 end
 
-# Task 14 minors: the add-failure fallback, the F = 1 path and the cycle bound of michelsen_multiphase_loop. The loop is
+# The add-failure fallback, the F = 1 path and the cycle bound of michelsen_multiphase_loop. The loop is
 # called from the converged state of the start with a chosen trial phase; its bound on additions and swaps (2nc) is a
 # keyword of the internal function only
 function mp_loop_from_start(model, p, T, z; maxcycles = 2length(z), st = nothing, kw...)
