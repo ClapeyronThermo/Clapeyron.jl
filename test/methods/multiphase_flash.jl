@@ -387,3 +387,117 @@ end
     @test_throws r"2-phase result is unstable \(tm = .*\): max_phases = 2 reached" tp_flash2(wc6, p, T, z, MichelsenMultiPhaseTPFlash(strict = true))
     @test_logs (:info, r"2-phase result is unstable") match_mode = :any tp_flash2(wc6, p, T, z, MichelsenMultiPhaseTPFlash(verbose = true))
 end
+
+@testset "F-phase solve: PR CH4/CO2/nC4/H2O, 300 K, 20 bar, from the two-phase split and the stationary point" begin
+    p, T, z = 20e5, 300.0, [0.30, 0.10, 0.20, 0.40]
+    r2 = tp_flash2(mp_pr4, p, T, z, MichelsenTPFlash())
+    st = CL.multiphase_split_tpd(mp_pr4, p, T, r2.compositions, r2.volumes, [:liquid, :vapour])
+    for m in (MichelsenMultiPhaseTPFlash(), MichelsenMultiPhaseTPFlash(ss_iters = 0), MichelsenMultiPhaseTPFlash(second_order = false))
+        s = CL.michelsen_multiphase_add_phase!(CL.michelsen_multiphase_state(mp_pr4, T, r2), mp_pr4, p, T, st)
+        @test CL.michelsen_multiphase_solve!(s, mp_pr4, p, T, z, m)
+        @test sort(s.β) ≈ sort([0.39916513, 0.14375586, 0.45707901]) atol = 1e-6
+    end
+end
+
+@testset "F-phase solve tolerates a duplicate phase (PR CO2/H2O/CH4, 320 K, 40 bar)" begin
+    p, T, z = 40e5, 320.0, [0.60, 0.35, 0.05]
+    r2 = tp_flash2(mp_pr3, p, T, z, MichelsenTPFlash())          # stable vapour-liquid split
+    w = r2.compositions[2] .* (1 .+ [1e-6, -1e-6, 2e-6]); w ./= sum(w)
+    st = (tm = -1e-3, w = w, v = r2.volumes[2], phase = :vapour)
+    s = CL.michelsen_multiphase_add_phase!(CL.michelsen_multiphase_state(mp_pr3, T, r2), mp_pr3, p, T, st)
+    @test CL.michelsen_multiphase_solve!(s, mp_pr3, p, T, z, MichelsenMultiPhaseTPFlash())
+    # fractions of the phases that coincide with each phase of the split add up to that phase's fraction
+    βgroup = [sum(s.β[k] for k in eachindex(s.β) if maximum(abs.(s.comps[k] .- r2.compositions[j])) < 1e-5; init = 0.0) for j in 1:2]
+    @test βgroup ≈ r2.fractions atol = 1e-7
+end
+
+# PR water/hexane (kᵢⱼ = 0.48) at 300 K, 1 bar, z = [0.5, 0.5]: the metastable vapour-liquid split of MichelsenTPFlash
+# (G/RT -1.7953) and the hexane-rich liquid of its stability test (tm about -1.44), added as a third phase. In a binary at
+# most two phases coexist: the solve takes the vapour out (β = 0) and converges the two liquids, G/RT -2.5174 (the
+# liquid-liquid split, as MichelsenTPFlash(equilibrium = :lle) finds it)
+@testset "F-phase solve: water/hexane, the second liquid replaces a metastable vapour" begin
+    wc6 = PR(["water", "hexane"]); CL.set_k!(wc6, mp_symk(2, [(1,2)=>0.48]))
+    p, T, z = 1e5, 300.0, [0.5, 0.5]
+    r = tp_flash2(wc6, p, T, z, MichelsenTPFlash())
+    st = CL.multiphase_split_tpd(wc6, p, T, r.compositions, r.volumes, [:liquid, :vapour])
+    s = CL.michelsen_multiphase_add_phase!(CL.michelsen_multiphase_state(wc6, T, r), wc6, p, T, st)
+    @test length(s.β) == 3 && s.phases == [:liquid, :vapour, :liquid] && s.β[3] == 1e-3
+    @test CL.michelsen_multiphase_solve!(s, wc6, p, T, z, MichelsenMultiPhaseTPFlash())
+    @test s.β[2] == 0 && count(>(0), s.β) == 2                    # the vapour is inactive
+    act = findall(>(0), s.β)
+    rl = CL.michelsen_multiphase_result(wc6, p, T, z, (comps = s.comps[act], β = s.β[act], vols = s.vols[act], phases = s.phases[act]),
+                                        MichelsenMultiPhaseTPFlash(strict = true))
+    @test rl.data.vapour_idx == -1 && mp_lnf_spread(wc6, T, rl) <= 1e-8 && mp_balance(rl, z) < 1e-10
+    # reduced Gibbs energy Σₖ βₖ Σᵢ xᵢₖ ln(xᵢₖ φᵢₖ) (G/RT per mole, against the ideal gas at T and p)
+    gred(r) = sum(r.fractions[k] * sum(r.compositions[k] .* log.(r.compositions[k] .* CL.VT_fugacity_coefficient(wc6, r.volumes[k], T, r.compositions[k])))
+                  for k in eachindex(r.fractions))
+    @test gred(rl) ≈ -2.5174 atol = 1e-4
+    @test gred(r) ≈ -1.7953 atol = 1e-4
+    rlle = tp_flash2(wc6, p, T, z, MichelsenTPFlash(equilibrium = :lle))
+    @test sort(rl.fractions) ≈ sort(rlle.fractions) atol = 1e-6
+    @test rl.data.g ≈ rlle.data.g rtol = 1e-10
+end
+
+@testset "MichelsenMultiPhaseTPFlash: scope check also for a pure feed" begin
+    act3 = UNIFAC(["water", "cyclohexane", "propane"]; puremodel = DIPPR101Sat)
+    @test_throws ArgumentError tp_flash2(act3, 1e5, 298.15, [1.0, 0.0, 0.0], MichelsenMultiPhaseTPFlash())
+end
+
+@testset "F-phase Newton: a vanishing phase leaves at the collapse bound" begin
+    # PR CO2/H2O/CH4, 320 K, 40 bar: the stable vapour-liquid split and a third phase (a CO2-rich liquid) that must
+    # vanish. Without merging, its amounts fall by a factor of about 100 per step (0.99 of the distance to nᵢₖ = 0) and
+    # the iteration runs to maxiter (β₃ about 1e-203 after 100 steps). With collapse_tol the phase leaves when β₃ falls
+    # below collapse_tol·Σz: β₃ = 0, and the other two phases are converged
+    p, T, z = 40e5, 320.0, [0.60, 0.35, 0.05]
+    r = tp_flash2(mp_pr3, p, T, z, MichelsenTPFlash())                # stable vapour-liquid split
+    w = [0.95, 0.01, 0.04]; vw = volume(mp_pr3, p, T, w; phase = :liquid)
+    mp_start3() = ([copy(r.compositions[1]), copy(r.compositions[2]), copy(w)], [(1 - 1e-3) .* r.fractions..., 1e-3],
+                   [r.volumes..., vw], [:liquid, :vapour, :liquid])
+    comps, β, vols, phases = mp_start3()
+    out = CL.multiphase_newton!(mp_pr3, p, T, z, comps, β, vols, phases; collapse_tol = 1e-30)
+    @test length(β) == 3 && β[3] == 0 && out.iters <= 30
+    # the exit stops the iteration: converged and max|Δln f| are those of the other two phases at that point
+    @test out.lnf_err ≈ mp_lnf_spread(mp_pr3, T, (compositions = comps[1:2], volumes = vols[1:2])) rtol = 1e-6
+    @test out.converged == (out.lnf_err <= 1e-10)
+    # the Newton on the other two phases converges to the split
+    c2, β2, v2, ph2 = comps[1:2], β[1:2], vols[1:2], phases[1:2]
+    out2 = CL.multiphase_newton!(mp_pr3, p, T, z, c2, β2, v2, ph2)
+    @test out2.converged && out2.iters <= 10
+    @test β2 ≈ r.fractions atol = 1e-8
+    @test CL.multiphase_convergence(mp_pr3, p, T, z, c2, β2, v2, ph2)[1] === nothing
+    comps, β, vols, phases = mp_start3()
+    out0 = CL.multiphase_newton!(mp_pr3, p, T, z, comps, β, vols, phases)      # without the exit: maxiter
+    @test !out0.converged && out0.iters == 100 && 0 < β[3] < 1e-150
+end
+
+@testset "F-phase solve: an added phase that must vanish (PR CO2/H2O/CH4, 320 K, 40 bar)" begin
+    # the stable vapour-liquid split and a CO2-rich liquid added as a third phase: the multiphase Rachford-Rice takes it
+    # out in the first iteration (β = 0, inactive), also with ss_iters = 0, and the two-phase result passes the gate
+    p, T, z = 40e5, 320.0, [0.60, 0.35, 0.05]
+    r2 = tp_flash2(mp_pr3, p, T, z, MichelsenTPFlash())
+    w = [0.95, 0.01, 0.04]
+    st = (tm = -1e-3, w = w, v = volume(mp_pr3, p, T, w; phase = :liquid), phase = :liquid)
+    for m in (MichelsenMultiPhaseTPFlash(), MichelsenMultiPhaseTPFlash(ss_iters = 0), MichelsenMultiPhaseTPFlash(second_order = false))
+        s = CL.michelsen_multiphase_add_phase!(CL.michelsen_multiphase_state(mp_pr3, T, r2), mp_pr3, p, T, st)
+        @test CL.michelsen_multiphase_solve!(s, mp_pr3, p, T, z, m)
+        @test length(s.β) == 3 && s.β[3] == 0
+        @test s.β[1:2] ≈ r2.fractions atol = 1e-9
+        @test all(isapprox.(s.comps[1:2], r2.compositions; atol = 1e-9))
+    end
+end
+
+@testset "F-phase solve: one more round after a second-order stage that stops early (Stateva & Tsvetkov 1994)" begin
+    # SRK CH4/CO2/H2S at 211.4 K, 5.877 MPa: three phases, two of them liquids near a critical point, slow in successive
+    # substitution. After 15 iterations, BFGS (second_order = false) stops at max|Δln f| 1.8e-6; successive substitution
+    # from there and BFGS again converge to the split that the modified-Cholesky Newton finds
+    p, T, z = 5.877e6, 211.4, [0.5, 0.1, 0.4]
+    r2 = tp_flash2(mp_st94, p, T, z, MichelsenTPFlash())
+    st = CL.multiphase_split_tpd(mp_st94, p, T, r2.compositions, r2.volumes, [:liquid, r2.data.vapour_idx == 2 ? :vapour : :liquid])
+    s1 = CL.michelsen_multiphase_add_phase!(CL.michelsen_multiphase_state(mp_st94, T, r2), mp_st94, p, T, st)
+    @test CL.michelsen_multiphase_solve!(s1, mp_st94, p, T, z, MichelsenMultiPhaseTPFlash())
+    s2 = CL.michelsen_multiphase_add_phase!(CL.michelsen_multiphase_state(mp_st94, T, r2), mp_st94, p, T, st)
+    ok2 = @test_logs (:info, r"one more round") match_mode = :any CL.michelsen_multiphase_solve!(s2, mp_st94, p, T, z, MichelsenMultiPhaseTPFlash(second_order = false, verbose = true))
+    @test ok2
+    @test count(>(0), s1.β) == 3
+    @test s2.β ≈ s1.β atol = 1e-8
+end
