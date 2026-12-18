@@ -385,6 +385,64 @@ function multiphase_vapour_index(model,T,comps,vols)
     return ivap
 end
 
+#whether two trial compositions are the same start: the same components present and z_norm < tol (a pure start has
+#components at 0, which z_norm skips)
+multiphase_same_start(w,v,tol = 1e-5) = all(i -> iszero(w[i]) == iszero(v[i]),eachindex(w)) && z_norm(w,v) < tol
+
+"""
+    multiphase_extra_trials(model, p, T, x, others, liquid; tol_trivial = 1e-5)
+        -> Vector{NamedTuple{(:group, :w, :phase)}}
+
+Trial compositions `w` (normalised) and their volume roots `phase` that the stability test of an F-phase state
+(`multiphase_split_tpd`) runs after the plan of `tpd2` from the reference phase `x` (`liquid`: whether `x` is a liquid;
+`others`: the compositions of the other phases). The plan of `tpd2` has pure components and Wilson K-values K and 1/K on
+`x`, at both roots from a liquid and at the liquid root from a vapour (ideal-gas starts too). In this order:
+1. `:pure`: the pure components (in the order of increasing xᵢ) at the vapour root, where `tpd2` does not run them
+   (only for a vapour `x`);
+2. `:K`: `x·K^e`, normalised, with `K` the K-values of `tp_flash_K0` (Wilson's for cubic models), for e = 1, -1 at the vapour root (only for a
+   vapour `x`), then e = 1/3 and -1/3 at the liquid and the vapour root;
+3. `:phase_K`: the same four forms (e = 1, -1, 1/3, -1/3) on the composition of each phase of `others`, at both roots.
+
+The cube roots of the K-values give starts nearer to `x` than K and 1/K are (a shallow instability can be missed from
+the far ones). The cube roots, and the starts from the other phases, are an addition of this implementation. K-values on
+one side of 1 (no split) leave out groups 2 and 3. A start that is not finite, coincides with `x` or a phase of `others`
+(`multiphase_same_start`, `tol_trivial`), or has already been listed with the same root, is left out. The order is
+fixed: the result is deterministic.
+"""
+function multiphase_extra_trials(model,p,T,x,others,liquid;tol_trivial = 1e-5)
+    TT = float(eltype(x))
+    trials = NamedTuple{(:group,:w,:phase),Tuple{Symbol,Vector{TT},Symbol}}[]
+    existing = vcat([x],others)
+    function push_trial!(group,w,phase)
+        (all(isfinite,w) && sum(w) > 0) || return
+        w = w ./ sum(w)
+        any(o -> multiphase_same_start(w,o,tol_trivial),existing) && return
+        any(t -> t.phase == phase && multiphase_same_start(w,t.w,tol_trivial),trials) && return
+        push!(trials,(group = group,w = w,phase = phase))
+    end
+    if !liquid
+        for i in sortperm(x)
+            w = zeros(TT,length(x))
+            w[i] = 1
+            push_trial!(:pure,w,:vapour)
+        end
+    end
+    K = tp_flash_K0(model,p,T,x)
+    Kmin,Kmax = extrema(K)
+    (Kmin > 1 || Kmax < 1) && return trials
+    if !liquid
+        push_trial!(:K,x .* K,:vapour)
+        push_trial!(:K,x ./ K,:vapour)
+    end
+    for e in (1/3,-1/3), phase in (:liquid,:vapour)
+        push_trial!(:K,x .* K .^ e,phase)
+    end
+    for xk in others, e in (1.0,-1.0,1/3,-1/3), phase in (:liquid,:vapour)
+        push_trial!(:phase_K,xk .* K .^ e,phase)
+    end
+    return trials
+end
+
 """
     multiphase_split_tpd(model, p, T, comps, vols, phases; β = nothing)
         -> Union{Nothing, NamedTuple{(:tm, :w, :v, :phase)}}
@@ -394,7 +452,8 @@ Stability test of an F-phase state, the F-phase form of the verification of a tw
 (`:liquid`, `:vapour`) of phase `k`; `β`, if given, the phase fractions. At a converged state all phases share the
 tangent plane, so one test is enough: `tpd2` from a reference phase x, with dᵢ = ln xᵢ + ln φᵢ(x) at its volume (on the
 root identified at that volume, `multiphase_label`), and the other phases as trivial solutions of the test, so that
-they are not reported as new phases. The reference phase is the liquid with the largest `β` (without `β`: the first
+they are not reported as new phases, followed by the trials of `multiphase_extra_trials` (same solver, same trivial
+solutions); the lowest tm over all of them is the result. The reference phase is the liquid with the largest `β` (without `β`: the first
 liquid), else the phase with the largest `β` (without `β`: phase 1); the phases are identified at their own volumes,
 `phases[k]` where that fails.
 
@@ -425,7 +484,17 @@ function multiphase_split_tpd(model,p,T,comps,vols,phases;β = nothing)
         x_r,d_r = x[idx],di[idx]
         trivial = isempty(others) ? nothing : [comps[k][idx] for k in others]
     end
-    test = tpd2(model_x,p,T,x_r;di = d_r,trivial,reduced = true)
+    cache = tpd_cache(model_x,p,T,x_r)
+    test = tpd2(model_x,p,T,x_r,cache;di = d_r,trivial,reduced = true)
+    #the trials beyond the plan of tpd2, added to its result as it adds its own (the same solver, the same trivial solutions)
+    extra = multiphase_extra_trials(model_x,p,T,x_r,trivial === nothing ? typeof(x_r)[] : trivial,is_liquid(labels[ref]))
+    if !isempty(extra)
+        model_c = __tpflash_cache_model(model_x,p,T,x_r,:vle)
+        for t in extra
+            proposed = tpd_solver(model_c,p,T,x_r,t.w,d_r,cache;phasew = t.phase)
+            add_to_tpd!(test,(model_c,p,T,x_r),proposed,labels[ref],t.phase,1e-5,trivial)
+        end
+    end
     isempty(test.tpd) && return nothing
     tm,i = findmin(test.tpd)
     tm < MICHELSEN_TM_UNSTABLE || return nothing

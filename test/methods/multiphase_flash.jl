@@ -846,3 +846,69 @@ end
     @test !lower(-4.0 - 1e-10, -4.0) && !lower(-4.0 - 4e-9, -4.0) && lower(-4.0 - 6e-9, -4.0)       # margin 1e-9·(1 + 4) = 5e-9
     @test !lower(NaN, -4.0) && !lower(-4.0, NaN)
 end
+
+# The stability test of a split tries, besides the starts of tpd2 from the reference phase, pure components and Wilson
+# K-values (K, 1/K, K^(1/3), K^(-1/3)) at both roots, on the reference composition and on the composition of every
+# other phase. The starts from the reference alone miss a shallow third liquid of the Stateva & Tsvetkov (1994) ternary
+# and the butane/CO2-rich liquid of the sCPA quaternary: the vapour-liquid split was returned as a success.
+"G/RT = Σₖ βₖ Σᵢ xᵢₖ ln fᵢₖ of a result (with ln p), comparable across methods"
+mp_gibbs_rt(model, p, T, r) = sum(r.fractions[k] * sum(r.compositions[k][i] > 0 ? r.compositions[k][i] *
+    (log(r.compositions[k][i]) + log(CL.VT_fugacity_coefficient(model, r.volumes[k], T, r.compositions[k])[i]) + log(p)) : 0.0
+    for i in eachindex(r.compositions[k])) for k in eachindex(r.fractions)) / sum(r.fractions)
+mp_phase_roots(model, T, r) = [CL.VT_identify_phase(model, v, T, x) for (x, v) in zip(r.compositions, r.volumes)]
+mp_margin(G) = 1e-9 * (1 + abs(G))
+
+@testset "MichelsenMultiPhaseTPFlash: Stateva & Tsvetkov (1994) SRK CH4/CO2/H2S, 211.615 K, 5.877 MPa: VLL above the start's VL" begin
+    p, T, z = 5.877e6, 211.615, [0.5, 0.1, 0.4]
+    r2 = tp_flash2(mp_st94, p, T, z, MichelsenTPFlash())
+    @test CL.numphases(r2) == 2
+    r = mp_michelsen_check(mp_st94, p, T, z, 3; strict = true)
+    @test CL.numphases(r) == 3
+    @test CL.multiphase_split_tpd(mp_st94, p, T, r.compositions, r.volumes, mp_phase_roots(mp_st94, T, r); β = r.fractions) === nothing
+    @test mp_gibbs_rt(mp_st94, p, T, r) < mp_gibbs_rt(mp_st94, p, T, r2) - mp_margin(mp_gibbs_rt(mp_st94, p, T, r2))
+end
+
+@testset "MichelsenMultiPhaseTPFlash: sCPA CH4/CO2/nC4/H2O, 256.58 K, 16.09 bar: the butane/CO2-rich liquid of the start's VL" begin
+    m = sCPA(["methane", "carbon dioxide", "butane", "water"])
+    T, p = 256.57849797293653, 1.6088778933195402e6
+    z = [0.3143218262914902, 0.556392396271586, 0.0376824657306423, 0.0916033117062816]
+    r2 = tp_flash2(m, p, T, z, MichelsenTPFlash())
+    @test CL.numphases(r2) == 2
+    r = mp_michelsen_check(m, p, T, z, 3; strict = true)
+    @test CL.numphases(r) == 3
+    @test mp_gibbs_rt(m, p, T, r2) - mp_gibbs_rt(m, p, T, r) ≈ 2.95e-3 atol = 2e-4
+    i = argmax([x[3] for x in r.compositions])                                                   # the butane-rich liquid
+    @test r.compositions[i][3] > 0.4 && r.compositions[i][2] + r.compositions[i][3] > 0.9
+end
+
+@testset "stability test of a split: the trial set of the starts beyond tpd2's plan" begin
+    p, T, z = 5.877e6, 211.615, [0.5, 0.1, 0.4]
+    r2 = tp_flash2(mp_st94, p, T, z, MichelsenTPFlash())
+    x, y = r2.compositions[1], r2.compositions[2]
+    function distinct(trials, x, others)
+        for (a, t) in enumerate(trials)
+            all(isfinite, t.w) && sum(t.w) ≈ 1 || return false
+            any(o -> CL.multiphase_same_start(t.w, o, 1e-5), vcat([x], others)) && return false
+            any(s -> s.phase == t.phase && CL.multiphase_same_start(t.w, s.w, 1e-5), trials[1:a-1]) && return false
+        end
+        return true
+    end
+    # liquid reference: tpd2 already runs pure components and K, 1/K at both roots: K^(1/3), K^(-1/3) at both roots,
+    # then the four forms on the other phase, at both roots
+    t = CL.multiphase_extra_trials(mp_st94, p, T, x, [y], true)
+    @test [s.group for s in t] == [fill(:K, 4); fill(:phase_K, 8)]
+    @test [s.phase for s in t[1:4]] == [:liquid, :vapour, :liquid, :vapour]
+    K = CL.tp_flash_K0(mp_st94, p, T, x)
+    @test t[1].w ≈ (x .* K .^ (1/3)) ./ sum(x .* K .^ (1/3)) && t[3].w ≈ (x .* K .^ (-1/3)) ./ sum(x .* K .^ (-1/3))
+    @test t[5].w ≈ (y .* K) ./ sum(y .* K) && t[5].phase == :liquid && t[6].phase == :vapour
+    @test distinct(t, x, [y])
+    @test t == CL.multiphase_extra_trials(mp_st94, p, T, x, [y], true)                           # deterministic
+    # vapour reference: pure components and K, 1/K at the vapour root, which tpd2 does not run from a vapour
+    t = CL.multiphase_extra_trials(mp_st94, p, T, y, [x], false)
+    groups = [s.group for s in t]
+    @test groups == sort(groups, by = g -> findfirst(==(g), [:pure, :K, :phase_K]))               # fixed order of the groups
+    @test count(==(:pure), groups) == 3 && all(s.phase == :vapour for s in t if s.group == :pure)
+    @test [s.phase for s in t if s.group == :pure] == fill(:vapour, 3)
+    @test 4 <= count(==(:K), groups) <= 6 && count(==(:phase_K), groups) <= 8                    # 1/K at the vapour root of y is x itself
+    @test distinct(t, y, [x])
+end

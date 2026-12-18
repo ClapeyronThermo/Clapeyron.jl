@@ -14,6 +14,12 @@ phase is missing; a missing phase is added and the phases are solved again, and 
 2. **Stability test of the converged state** (`Clapeyron.multiphase_split_tpd`) [1, pp. 3-4], [3, pp. 290-293]:
    [`Clapeyron.tpd`](@ref) from the liquid with the largest phase fraction (else the largest phase), with dᵢ = ln fᵢ of
    that phase at its volume, in every component present in it, and the other phases as trivial solutions of the test.
+   The trials of `tpd` (ideal gas, Wilson K-values K and 1/K, pure components) are followed by more
+   (`Clapeyron.multiphase_extra_trials`): the pure components at the vapour root (from a vapour reference), the
+   cube roots K^(1/3) and K^(-1/3) of the Wilson K-values on the composition of the reference phase, and K, 1/K,
+   K^(1/3) and K^(-1/3) on the composition of each other phase, each at both roots. The trial phase with the lowest tm
+   over all of them is used. The cube-root starts and the starts from the other phases are an addition of this
+   implementation, not taken from [1-3].
    A component of the feed that a phase of the two-phase start holds as exactly 0 first gets the composition of equal
    fugacity (`Clapeyron.multiphase_fill_absent!`), so that it stays in the test. A single phase of the start is the
    feed on its volume root. At an equilibrium all phases share the tangent plane [3, eq. (33), p. 291], so one test is
