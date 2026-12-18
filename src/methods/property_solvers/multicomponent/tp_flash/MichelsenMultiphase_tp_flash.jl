@@ -2,23 +2,63 @@
     MichelsenMultiPhaseTPFlash(;kwargs...)
 
 Method to solve the non-reactive multiphase, multicomponent flash at fixed temperature and pressure for
-equation-of-state models, after Michelsen: a two-phase flash, then a stability test of the converged state, which
-decides whether the state is the equilibrium or a phase is missing.
+equation-of-state models, after Michelsen [1, 2] and Michelsen & Mollerup [3, ch. 11]: stability analysis and phase-split
+calculations alternate [2, p. 28]. A stability test of the converged state decides whether it is the equilibrium or a
+phase is missing; a missing phase is added and the phases are solved again, and phases that vanish are removed.
 
-In this version the method solves at most two phases:
-1. Two-phase start: [`MichelsenTPFlash`](@ref) with the same `K_tol`, `ss_iters`, `nacc`, `second_order` and `verbose`
-   (its stability-based procedure, with its verification and restarts), in the components with zᵢ > 0. A single-phase
-   result is returned as it is, and so is a failed (NaN-filled) one (with `strict = true`, an error is thrown instead).
-2. Stability test of the converged two-phase state (`Clapeyron.multiphase_split_tpd`): [`Clapeyron.tpd`](@ref) from
-   the liquid with the larger phase fraction (else the larger phase), with dᵢ = ln fᵢ of that phase at its volume, in
-   every component present in it, and the other phase as a trivial solution of the test. Stable (no trial phase with
-   tm < -1e-8): `MichelsenTPFlash`'s result is returned as it is. Unstable: the two-phase state goes through the output
-   gate (see Failed results) and is returned as an unstable result (see Unstable results).
+## Procedure
+1. **Two-phase start.** [`MichelsenTPFlash`](@ref) with the same `K_tol`, `ss_iters`, `nacc`, `second_order` and
+   `verbose` (its stability-based procedure, with its verification and restarts), in the components with zᵢ > 0. A
+   single-phase result is returned as it is, and so is a failed (NaN-filled) one (with `strict = true`, an error is
+   thrown instead).
+2. **Stability test of the converged F-phase state** (`Clapeyron.multiphase_split_tpd`) [1, pp. 3-4], [3, pp. 291-293]:
+   [`Clapeyron.tpd`](@ref) from the liquid with the largest phase fraction (else the largest phase), with dᵢ = ln fᵢ of
+   that phase at its volume, in every component present in it, and the other phases as trivial solutions of the test.
+   At an equilibrium all phases share the tangent plane [3, eq. (33), p. 291], so one test is enough [1, p. 3]. With no
+   trial phase at tm < -1e-8, the state is stable: step 6 (for the two-phase start, `MichelsenTPFlash`'s result is
+   returned as it is).
+3. **Add a phase** (`Clapeyron.michelsen_multiphase_add_phase!`): the trial phase with the lowest tm becomes phase F+1,
+   with a phase fraction of 1e-3 (the others scaled by 1 - 1e-3). The stationary point of the stability test is the
+   initial estimate of the F+1-phase split [2, p. 28]: a small amount of a phase with a negative tangent plane distance
+   lowers the Gibbs energy [3, p. 292].
+4. **Solve the F+1 phases** (`Clapeyron.michelsen_multiphase_solve!`):
+   - successive substitution with Michelsen's multiphase Rachford-Rice [3, eqs. (10)-(17), pp. 283-285], [4, §2.5.2,
+     eqs. (32)-(35), p. 6]: the fractions of all phases minimise the convex Q-function with βₖ ≥ 0, and a phase whose
+     fraction reaches 0 is inactive and can return. Accelerated every `nacc` iterations by the dominant eigenvalue
+     method [5]; an extrapolation is kept only if it lowers the Gibbs energy [3, p. 289];
+   - if successive substitution has not converged after `ss_iters` iterations, or its result fails the output gate on
+     max |Δln f|: Gibbs energy minimisation in the mole numbers [2, pp. 29-30], [3, eqs. (27)-(32), pp. 289-290], each
+     component's dependent amount in the phase that holds most of it [2, eq. (15)], [3, eq. (31)], [4, §2.5,
+     eq. (31), p. 5], by Newton's method with a modified Cholesky factorization of the hessian [7] and a backtracking
+     line search [6], so that each step lowers the Gibbs energy [2, p. 29] (BFGS with `second_order = false`). A phase
+     that coincides with another one, or whose combination with another one lowers the Gibbs energy, is combined with
+     it [2, p. 30], [4, §2.5.1, p. 6];
+   - if the solve fails (the output gate of step 6), or the new phase vanishes (β = 0, or combined with another phase)
+     or coincides with another phase, the F-phase state of step 2 is returned (see Unstable results).
+5. **Remove phases and repeat** (`Clapeyron.michelsen_multiphase_remove!`): phases with β = 0 are deleted, and phases
+   that coincide (compositions within 1e-6, volumes within a relative 1e-6) are merged; if that changed the state, it is
+   solved again (step 4). Adding a phase can make another one vanish: in the liquid-liquid region near a three-phase
+   boundary, a vapour found first gives way to a second liquid [2, pp. 30-31]. A state left with one phase is the feed.
+   Then step 2 again.
+   - **At `max_phases` phases**, with a trial phase at tm < -1e-8: the trial phase takes the place of each phase k in
+     turn (with phase k's fraction as its start), and each start is solved (step 4). The converged result with
+     `max_phases` phases (none vanished, none coinciding) with the lowest Gibbs energy replaces the state if its Gibbs
+     energy is lower, and gets a new stability test (step 2): stable, step 6; still unstable, or if no swap lowered the
+     Gibbs energy, the state with the lowest Gibbs energy found is returned (see Unstable results). For a binary at two
+     phases, this is the only remedy.
+   - Additions and swaps are bounded by 2·nc (nc: the number of components with zᵢ > 0), against cycling; at the bound,
+     the state with the lowest Gibbs energy found is returned (see Unstable results).
+
+   The Gibbs energy compared is Σₖ βₖ Σᵢ xᵢₖ ln(xᵢₖ φᵢₖ), at the phase volumes.
+6. **Output gate** of every result that is not `MichelsenTPFlash`'s (see Failed results).
 
 ## Keyword Arguments:
 - `K_tol = sqrt(eps(Float64))`: tolerance on the change of the K-values that stops the successive substitution, as for
   `MichelsenTPFlash`. A `K_tol` above its default also loosens the output gate to max |Δln f| ≤ `K_tol`.
 - `ss_iters = nothing`: number of successive substitution iterations before the second-order stage (`nothing`: 15).
+  With `ss_iters = 0`, the solve of step 4 still does one iteration: as for `MichelsenTPFlash`, the first composition
+  step from the stationary point is part of the initial point (the start itself is no split: its phases do not satisfy
+  the material balance).
 - `nacc = 5`: accelerate successive substitution every `nacc` iterations (dominant eigenvalue method). Set to 0 for no
   acceleration, otherwise at least 4.
 - `second_order = nothing`: `true` (the default for `nothing`) for Newton's method with a modified Cholesky
@@ -38,14 +78,15 @@ Equation-of-state models: models with a residual Helmholtz energy (`Clapeyron.ha
 use [`MultiPhaseTPFlash`](@ref) for them.
 
 ## Result values
-A single phase and a stable two-phase result are `MichelsenTPFlash`'s result, with two entries (a single phase has an
-incipient phase with a phase fraction of zero; see "Result values" of `MichelsenTPFlash`). Any other result has one
-entry per phase with a phase fraction above zero; its volumes are solved at the returned compositions, its Gibbs
+A single phase and a stable two-phase result of the two-phase start (step 1) are `MichelsenTPFlash`'s result, with two
+entries (a single phase has an incipient phase with a phase fraction of zero; see "Result values" of
+`MichelsenTPFlash`). Any other result has one entry per phase with a phase fraction above zero (one entry for a single
+phase that the loop of step 5 reduced to the feed); its volumes are solved at the returned compositions, its Gibbs
 energy is that of the returned state, and `vapour_idx` is the phase identified as vapour at its own volume (the one
 with the largest volume if several are), -1 if none is.
 
-**Consistency with `MichelsenTPFlash`.** Where the stability test of step 2 finds the two-phase result stable, and for
-a single phase, the result is `MichelsenTPFlash`'s: bit-identical phase fractions, compositions and volumes.
+**Consistency with `MichelsenTPFlash`.** Where the stability test of step 2 finds the two-phase start stable, and for
+a single phase of step 1, the result is `MichelsenTPFlash`'s: bit-identical phase fractions, compositions and volumes.
 
 ### Failed results
 A result that is not `MichelsenTPFlash`'s is checked before it is returned (output gate): all phase fractions and
@@ -58,9 +99,19 @@ result. So is a failed two-phase start (step 1). With `strict = true`, an error 
 
 ### Unstable results
 A result that passes the output gate, but whose stability test still finds a trial phase with tm < -1e-8, is returned
-and not NaN-filled: its instability is a missing phase, not a failed solve. This happens at `max_phases` phases, and
-in this version for every unstable two-phase result. With `verbose = true` a message gives the tm and the reason; with
+and not NaN-filled: its instability is a missing phase, not a failed solve. This happens at `max_phases` phases when no
+swap removes the instability, when the solve with one more phase fails (step 4), and at the bound of step 5. The tm is
+that of the stability test of the returned state. With `verbose = true` a message gives the tm and the reason; with
 `strict = true` an error is thrown instead.
+
+## References
+1. Michelsen, M.L. (1982a). The isothermal flash problem. Part I. Stability. Fluid Phase Equilibria, 9, 1-19. [doi:10.1016/0378-3812(82)85001-2](https://doi.org/10.1016/0378-3812(82)85001-2)
+2. Michelsen, M.L. (1982b). The isothermal flash problem. Part II. Phase-split calculation. Fluid Phase Equilibria, 9, 21-40. [doi:10.1016/0378-3812(82)85002-4](https://doi.org/10.1016/0378-3812(82)85002-4)
+3. Michelsen, M.L., & Mollerup, J.M. (2007). Thermodynamic Models: Fundamentals & Computational Aspects, 2nd ed. Tie-Line Publications, Holte, Denmark. ISBN 87-989961-3-4.
+4. Thermopack - Thermodynamic equilibrium algorithms reimplemented in a new framework. (2020, September 08). https://github.com/thermotools/thermopack. Retrieved May 4, 2024, from https://github.com/thermotools/thermopack/blob/main/docs/memo/flash/flash.pdf
+5. Crowe, A.M., & Nishio, M. (1975). Convergence promotion in the simulation of chemical processes - the general dominant eigenvalue method. AIChE Journal, 21(3), 528-533. [doi:10.1002/aic.690210314](https://doi.org/10.1002/aic.690210314)
+6. Nocedal, J., & Wright, S.J. (2006). Numerical Optimization, 2nd ed. Springer, New York. [doi:10.1007/978-0-387-40065-5](https://doi.org/10.1007/978-0-387-40065-5)
+7. Holy, T. PositiveFactorizations.jl: positive definite factorization of a symmetric matrix by modifying the diagonal of its LDLᵀ factorization (modified Cholesky). <https://github.com/timholy/PositiveFactorizations.jl>
 """
 struct MichelsenMultiPhaseTPFlash <: TPFlashMethod
     K_tol::Float64
@@ -367,9 +418,14 @@ function michelsen_multiphase_ss!(state,model,p,T,zn,method,itss,cache)
                     michelsen_multiphase_lnϕ!(lnϕ_d,vols_dem,model,p,T,comps_dem,phases,cache)
                     #the Gibbs energy must decrease (the extrapolated point is rejected if it is not finite)
                     if michelsen_multiphase_gibbs(comps_dem,β_dem,lnϕ_d) < michelsen_multiphase_gibbs(comps,β,lnϕ)
+                        #the whole extrapolated point (in place: the vectors of comps keep their identity), so that a
+                        #Rachford-Rice failure below leaves a consistent state
                         lnϕ .= lnϕ_d
                         vols .= vols_dem
                         β .= β_dem
+                        for k in 1:F
+                            comps[k] .= comps_dem[k]
+                        end
                         nkept += 1
                     end
                 end
@@ -457,6 +513,186 @@ function michelsen_multiphase_gibbs(comps,β,lnϕ)
 end
 
 """
+    michelsen_multiphase_remove!(state, model, p, T; xtol = 1e-6, vtol = 1e-6)::Bool
+
+Removes phases from the F-phase `state` (`comps`, `β`, `vols`, `phases`; see `michelsen_multiphase_state`), in place,
+after a converged `michelsen_multiphase_solve!` (step 5 of `MichelsenMultiPhaseTPFlash`):
+1. the phases with β = 0 are deleted: phases that the multiphase Rachford-Rice made inactive, that the Newton combined
+   with another phase, or that collapsed;
+2. phases that coincide (`multiphase_coincide`: max |xₐ − x_b| ≤ `xtol` and |vₐ/v_b − 1| ≤ `vtol`, the duplicate test
+   of `multiphase_newton!`) are merged, one pair at a time, into the one with the lower index: the phase fractions are
+   added, the composition is the amount-weighted mean (βₐxₐ + β_b x_b)/(βₐ + β_b), so that the material balance is
+   unchanged, and the volume is solved at that composition, from the volume and on the root of the phase with the
+   larger fraction. The merged phase is solved again by the next `michelsen_multiphase_solve!`.
+
+Returns `true` if it changed the state (it then has fewer phases).
+"""
+function michelsen_multiphase_remove!(state,model,p,T;xtol = 1e-6,vtol = 1e-6)
+    comps,β,vols,phases = state.comps,state.β,state.vols,state.phases
+    changed = false
+    for k in reverse(eachindex(β))
+        if iszero(β[k])
+            deleteat!(comps,k); deleteat!(β,k); deleteat!(vols,k); deleteat!(phases,k)
+            changed = true
+        end
+    end
+    while (pair = michelsen_multiphase_coinciding_pair(state;xtol,vtol)) !== nothing
+        a,b = pair
+        big = β[a] >= β[b] ? a : b
+        βab = β[a] + β[b]
+        comps[a] .= (β[a] .* comps[a] .+ β[b] .* comps[b]) ./ βab
+        v = volume(model,p,T,comps[a];phase = phases[big],vol0 = vols[big])
+        vols[a] = isfinite(v) ? v : vols[big]
+        phases[a] = phases[big]
+        β[a] = βab
+        deleteat!(comps,b); deleteat!(β,b); deleteat!(vols,b); deleteat!(phases,b)
+        changed = true
+    end
+    return changed
+end
+
+#the first pair (a, b), a < b, of phases with β > 0 of a state that coincide (multiphase_coincide), or nothing
+function michelsen_multiphase_coinciding_pair(state;xtol = 1e-6,vtol = 1e-6)
+    comps,β,vols = state.comps,state.β,state.vols
+    for a in eachindex(β), b in (a + 1):lastindex(β)
+        (β[a] > 0 && β[b] > 0) || continue
+        multiphase_coincide(comps[a],comps[b],vols[a],vols[b];xtol,vtol) && return (a,b)
+    end
+    return nothing
+end
+
+#whether phase k of a state coincides with another phase with β > 0 (multiphase_coincide)
+function michelsen_multiphase_coincides(state,k;xtol = 1e-6,vtol = 1e-6)
+    comps,β,vols = state.comps,state.β,state.vols
+    for j in eachindex(β)
+        (j != k && β[j] > 0) || continue
+        multiphase_coincide(comps[k],comps[j],vols[k],vols[j];xtol,vtol) && return true
+    end
+    return false
+end
+
+#step 5 after a converged solve: michelsen_multiphase_remove!, then michelsen_multiphase_solve! again while that changes
+#the state (each change removes a phase). A state left with one phase is not solved (michelsen_multiphase_loop makes it
+#the feed). Returns false if a solve fails
+function michelsen_multiphase_settle!(state,model,p,T,z,method)
+    while michelsen_multiphase_remove!(state,model,p,T)
+        length(state.β) == 1 && return true
+        method.verbose && @info "MichelsenMultiPhaseTPFlash: phases removed, solving the $(length(state.β)) phases left again"
+        michelsen_multiphase_solve!(state,model,p,T,z,method) || return false
+    end
+    return true
+end
+
+#reduced Gibbs energy Σₖ βₖ Σᵢ xᵢₖ(ln xᵢₖ + ln φᵢₖ) of the phases with β > 0 of a state, at their volumes (on the roots
+#identified there): the Gibbs energy (per mole of feed, ln p dropped) that michelsen_multiphase_loop compares
+function michelsen_multiphase_state_gibbs(model,p,T,state)
+    G = zero(eltype(state.β))
+    for k in eachindex(state.β)
+        βk,x,vk = state.β[k],state.comps[k],state.vols[k]
+        βk > 0 || continue
+        lnϕk,_ = modified_lnϕ(model,p,T,x,nothing;phase = multiphase_label(model,T,x,vk,state.phases[k]),vol0 = vk)
+        for i in eachindex(x)
+            x[i] > 0 && (G += βk*x[i]*(log(x[i]) + lnϕk[i]))
+        end
+    end
+    return G
+end
+
+#a state reduced to one phase: the feed zn, on its volume root of lowest Gibbs energy (as MultiPhaseTPFlash)
+function michelsen_multiphase_lone_phase(model,p,T,zn,state)
+    TT = eltype(state.β)
+    v = volume(model,p,T,zn)
+    phase = is_vapour(identify_phase(model,p,T,zn;vol = v)) ? :vapour : :liquid
+    return (comps = [Vector{TT}(zn)],β = TT[1],vols = TT[v],phases = [phase])
+end
+
+#swap at the phase cap (step 5): for each phase k in turn (at most nsolves), the trial phase st of the stability test
+#takes phase k's place in a copy of the state (phase k's β as its start β), and michelsen_multiphase_solve! solves it.
+#Returns the converged candidate (all F phases with β > 0, none coinciding) with the lowest Gibbs energy, or nothing; its
+#Gibbs energy; and the number of solves
+function michelsen_multiphase_swap(model,p,T,z,state,st,method,nsolves)
+    F = length(state.β)
+    TT = eltype(state.β)
+    w = Vector{TT}(st.w)
+    w ./= sum(w)
+    best,Gbest,n = nothing,zero(TT),0
+    for k in 1:F
+        n < nsolves || break
+        n += 1
+        trial = deepcopy(state)
+        trial.comps[k] = copy(w)
+        trial.vols[k] = st.v
+        trial.phases[k] = st.phase
+        ok = michelsen_multiphase_solve!(trial,model,p,T,z,method) && all(>(0),trial.β) &&
+             michelsen_multiphase_coinciding_pair(trial) === nothing
+        G = ok ? michelsen_multiphase_state_gibbs(model,p,T,trial) : zero(TT)/zero(TT)
+        method.verbose && @info "MichelsenMultiPhaseTPFlash: swap: the trial phase in place of phase $k: " *
+                                (ok ? "converged with $F phases, G = $G" : "not converged with $F phases")
+        if ok && (best === nothing || G < Gbest)
+            best,Gbest = trial,G
+        end
+    end
+    return best,Gbest,n
+end
+
+#steps 3-5 of MichelsenMultiPhaseTPFlash from the converged state of the two-phase start, whose stability test gave the
+#trial phase st (tm < MICHELSEN_TM_UNSTABLE); in the components with zᵢ > 0. Every state the loop keeps is converged (it
+#passes the output gate), has no phase with β = 0 and no two coinciding phases, and is copied before it is changed
+function michelsen_multiphase_loop(model,p,T,z,state,st,method)
+    nc = length(z)
+    mp = michelsen_multiphase_max_phases(method,nc)
+    maxcycles = 2nc
+    verbose = method.verbose
+    zn = z ./ sum(z)
+    state.β ./= sum(state.β)
+    #the converged state with the lowest Gibbs energy so far, with the tm of its own stability test
+    best = (state = deepcopy(state),G = michelsen_multiphase_state_gibbs(model,p,T,state),tm = st.tm)
+    cycles = 0
+    while true
+        F = length(state.β)
+        if F < mp
+            if cycles >= maxcycles
+                verbose && @info "MichelsenMultiPhaseTPFlash: $cycles additions and swaps (the bound): returning the state with the lowest Gibbs energy"
+                return michelsen_multiphase_result(model,p,T,z,best.state,method;unstable = (best.tm,"the add/remove cycle bound was reached"))
+            end
+            cycles += 1
+            #step 3: add the trial phase; step 4: solve; step 5: remove phases
+            verbose && @info "MichelsenMultiPhaseTPFlash: adding the trial phase (tm = $(st.tm), $(st.phase)) as phase $(F + 1)"
+            trial = michelsen_multiphase_add_phase!(deepcopy(state),model,p,T,st)
+            ok = michelsen_multiphase_solve!(trial,model,p,T,z,method)
+            ok = ok && trial.β[end] > 0 && !michelsen_multiphase_coincides(trial,lastindex(trial.β))
+            ok = ok && michelsen_multiphase_settle!(trial,model,p,T,z,method)
+            if !ok
+                verbose && @info "MichelsenMultiPhaseTPFlash: the solve with $(F + 1) phases did not converge, or its new phase vanished: returning the $F-phase state"
+                return michelsen_multiphase_result(model,p,T,z,state,method;unstable = (st.tm,"the solve with one more phase did not converge"))
+            end
+            state = trial
+            length(state.β) == 1 && (state = michelsen_multiphase_lone_phase(model,p,T,zn,state))
+        else
+            #at the phase cap: the trial phase in place of each phase in turn; the converged candidate with the lowest
+            #Gibbs energy replaces the state if its Gibbs energy is lower, and is tested again
+            cand,Gc,n = michelsen_multiphase_swap(model,p,T,z,state,st,method,maxcycles - cycles)
+            cycles += n
+            if cand !== nothing && Gc < michelsen_multiphase_state_gibbs(model,p,T,state)
+                state = cand
+                st = multiphase_split_tpd(model,p,T,state.comps,state.vols,state.phases;β = state.β)
+                st === nothing && return michelsen_multiphase_result(model,p,T,z,state,method)
+                verbose && @info "MichelsenMultiPhaseTPFlash: stability test after the swap: tm = $(st.tm), trial phase $(st.phase) at w = $(st.w)"
+                Gc < best.G && (best = (state = deepcopy(state),G = Gc,tm = st.tm))
+            end
+            reason = n < F ? "the add/remove cycle bound was reached" : "max_phases = $mp reached"
+            return michelsen_multiphase_result(model,p,T,z,best.state,method;unstable = (best.tm,reason))
+        end
+        #step 2 on the new state
+        st = multiphase_split_tpd(model,p,T,state.comps,state.vols,state.phases;β = state.β)
+        st === nothing && return michelsen_multiphase_result(model,p,T,z,state,method)
+        verbose && @info "MichelsenMultiPhaseTPFlash: stability test of the $(length(state.β))-phase state: tm = $(st.tm), trial phase $(st.phase) at w = $(st.w)"
+        G = michelsen_multiphase_state_gibbs(model,p,T,state)
+        G < best.G && (best = (state = deepcopy(state),G = G,tm = st.tm))
+    end
+end
+
+"""
     michelsen_multiphase(model, p, T, z, method::MichelsenMultiPhaseTPFlash)::FlashResult
 
 `MichelsenMultiPhaseTPFlash` on an equation-of-state model (see its docstring). Works in the components with zᵢ > 0
@@ -483,8 +719,7 @@ function michelsen_multiphase_reduced(model,p,T,z,method)
     state = michelsen_multiphase_state(model,T,result)
     st = multiphase_split_tpd(model,p,T,state.comps,state.vols,state.phases;β = state.β)
     st === nothing && return result #stable: MichelsenTPFlash's result, unchanged
-    max_phases = michelsen_multiphase_max_phases(method,length(model))
-    reason = max_phases == 2 ? "max_phases = 2 reached" : "adding a phase is not implemented in this version"
     method.verbose && @info "MichelsenMultiPhaseTPFlash: stability test of the two-phase result: tm = $(st.tm), trial phase $(st.phase) at w = $(st.w)"
-    return michelsen_multiphase_result(model,p,T,z,state,method;unstable = (st.tm,reason))
+    #steps 3-5: add, solve, remove, repeat
+    return michelsen_multiphase_loop(model,p,T,z,state,st,method)
 end
