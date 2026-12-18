@@ -645,3 +645,101 @@ end
     @test r.data.g < r2.data.g - 0.4
     @test_throws r"max_phases = 2 reached" tp_flash2(mp_prl, 50e5, 300.0, mp_lz, MichelsenMultiPhaseTPFlash(max_phases = 2, strict = true))
 end
+
+# U12-2: a single phase of the two-phase start goes through the stability test of step 2 (SRK CH4/H2S, kᵢⱼ 0.08, 190 K,
+# 40.52 bar, z = [0.5, 0.5], liquid-liquid, Michelsen & Mollerup 2007, p. 294). With ss_iters = 0, second_order = false and
+# K_tol = 0.01 (all three needed) the start returns one liquid, unstable (tm -0.086, G/RT 0.071 above the LL split)
+@testset "MichelsenMultiPhaseTPFlash: a single phase of the two-phase start is tested (Task 17 M4)" begin
+    p, T, z = 40.52e5, 190.0, [0.5, 0.5]
+    kw = (; ss_iters = 0, second_order = false, K_tol = 0.01)
+    r0 = tp_flash2(mp_c1h2s, p, T, z, MichelsenTPFlash(; kw...))
+    @test any(iszero, r0.fractions) && mp_min_tm(mp_c1h2s, p, T, (compositions = [z, z], volumes = [r0.volumes[1], r0.volumes[1]])) < -0.05
+    r = tp_flash2(mp_c1h2s, p, T, z, MichelsenMultiPhaseTPFlash(; kw...))
+    rll = tp_flash2(mp_c1h2s, p, T, z, MichelsenMultiPhaseTPFlash())
+    @test CL.numphases(r, true) == 2
+    @test sort(r.fractions) ≈ sort(rll.fractions) atol = 1e-4
+    @test mp_lnf_spread(mp_c1h2s, T, r) <= 0.01 && mp_balance(r, z) < 1e-10
+    @test r.data.g ≈ rll.data.g atol = 1e-6
+    @test tp_flash2(mp_c1h2s, p, T, z, MichelsenMultiPhaseTPFlash(; strict = true, kw...)).fractions ≈ r.fractions     # resolved: strict does not throw
+    # a stable single phase is MichelsenTPFlash's result, bit-identical and in its shape (two entries)
+    for (model, pp, TT, zz) in ((mp_pr4, 2e5, 460.0, [0.30, 0.10, 0.20, 0.40]), (mp_pr3, 1e5, 400.0, [0.60, 0.35, 0.05]))
+        a = tp_flash2(model, pp, TT, zz, MichelsenMultiPhaseTPFlash(strict = true))
+        b = tp_flash2(model, pp, TT, zz, MichelsenTPFlash())
+        @test any(iszero, b.fractions) && length(a.fractions) == 2
+        @test a.fractions == b.fractions && a.compositions == b.compositions && a.volumes == b.volumes && a.data.g == b.data.g
+    end
+end
+
+# M2: the start's split can hold a component of the feed as exactly 0 (PR water/hexane, kᵢⱼ 0.48, 300 K, 1 bar, ss_iters = 4:
+# hexane 0.0 in the water-rich liquid of the metastable vapour-liquid split). Step 2 gives it the composition of equal
+# fugacity and finds the hexane-rich liquid: the liquid-liquid split, G/RT -2.51740
+@testset "MichelsenMultiPhaseTPFlash: a component that the start holds as exactly 0 stays in the stability test (Task 17 M2)" begin
+    wc6 = PR(["water", "hexane"]); CL.set_k!(wc6, mp_symk(2, [(1,2)=>0.48]))
+    p, T, z = 1e5, 300.0, [0.5, 0.5]
+    r2 = tp_flash2(wc6, p, T, z, MichelsenTPFlash(ss_iters = 4))
+    @test r2.data.vapour_idx == 2 && iszero(r2.compositions[1][2])                    # the exact zero
+    rlle = tp_flash2(wc6, p, T, z, MichelsenTPFlash(equilibrium = :lle))
+    gred(r) = sum(r.fractions[k] * sum(r.compositions[k] .* log.(r.compositions[k] .* CL.VT_fugacity_coefficient(wc6, r.volumes[k], T, r.compositions[k])))
+                  for k in eachindex(r.fractions))
+    for kw in ((; ss_iters = 4), (; ss_iters = 3, K_tol = 1e-4), (; max_phases = 2, ss_iters = 3, nacc = 0, K_tol = 1e-6))
+        r = tp_flash2(wc6, p, T, z, MichelsenMultiPhaseTPFlash(; strict = true, kw...))
+        @test CL.numphases(r) == 2 && r.data.vapour_idx == -1
+        @test sort(r.fractions) ≈ sort(rlle.fractions) atol = 1e-6
+        @test mp_balance(r, z) < 1e-10 && mp_lnf_spread(wc6, T, r) <= max(1e-8, get(kw, :K_tol, 0.0))
+        @test gred(r) ≈ -2.51740 atol = 1e-5
+    end
+    # the fill leaves the start's result alone where it is stable: MichelsenTPFlash's, bit-identical
+    a = tp_flash2(mp_pr3, 40e5, 320.0, [0.60, 0.35, 0.05], MichelsenMultiPhaseTPFlash(ss_iters = 4))
+    b = tp_flash2(mp_pr3, 40e5, 320.0, [0.60, 0.35, 0.05], MichelsenTPFlash(ss_iters = 4))
+    @test a.fractions == b.fractions && a.compositions == b.compositions && a.volumes == b.volumes
+end
+
+# M8, M6: keywords. K_tol must be finite and positive. A tight valid K_tol (below about 1e-13) made the two-phase start fail
+# (NaN where the default K_tol gives the three-phase split); the start runs with at least 1e-13
+@testset "MichelsenMultiPhaseTPFlash: K_tol validation and a tight K_tol (Task 17 M6, M8)" begin
+    for K in (0.0, -1.0, -1e-9, Inf, -Inf, NaN)
+        @test_throws ArgumentError MichelsenMultiPhaseTPFlash(K_tol = K)
+    end
+    @test MichelsenMultiPhaseTPFlash(K_tol = 1e-20).K_tol == 1e-20                   # valid: kept as it is
+    p, T, z = 20e5, 300.0, [0.30, 0.10, 0.20, 0.40]
+    r0 = tp_flash2(mp_pr4, p, T, z, MichelsenMultiPhaseTPFlash())
+    @test CL.numphases(r0) == 3
+    for K in (1e-13, 3e-14, 1e-14, 1e-15)
+        r = tp_flash2(mp_pr4, p, T, z, MichelsenMultiPhaseTPFlash(K_tol = K, strict = true))
+        @test CL.numphases(r) == 3 && all(isfinite, r.fractions)
+        @test mp_lnf_spread(mp_pr4, T, r) <= 1e-8 && mp_balance(r, z) < 1e-10 && mp_min_tm(mp_pr4, p, T, r) >= -1e-8
+        @test sort(r.fractions) ≈ sort(r0.fractions) atol = 1e-8
+    end
+    # a stable two-phase result of the start with a tight K_tol: MichelsenTPFlash's at the floor
+    a = tp_flash2(mp_pr3, 40e5, 320.0, [0.60, 0.35, 0.05], MichelsenMultiPhaseTPFlash(K_tol = 1e-15))
+    b = tp_flash2(mp_pr3, 40e5, 320.0, [0.60, 0.35, 0.05], MichelsenTPFlash(K_tol = 1e-13))
+    @test a.fractions == b.fractions && a.compositions == b.compositions && a.volumes == b.volumes
+end
+
+# M5: a one-component model is a result of tp_flash2 before the method is consulted; the scope still applies
+@testset "MichelsenMultiPhaseTPFlash: scope check for a one-component model (Task 17 M5)" begin
+    act1 = UNIFAC(["water"])
+    @test_throws ArgumentError tp_flash2(act1, 1e5, 300.0, [1.0], MichelsenMultiPhaseTPFlash())
+    @test_throws ArgumentError tp_flash2(act1, 1e5, 300.0, [2.0], MichelsenMultiPhaseTPFlash(strict = true))
+    @test_throws ArgumentError tp_flash2(CompositeModel(["water"]; fluid = SRK, liquid = RackettLiquid), 1e5, 300.0, [1.0], MichelsenMultiPhaseTPFlash())
+    r = tp_flash2(SRK(["water"]), 1e5, 300.0, [1.0], MichelsenMultiPhaseTPFlash())     # an equation of state: as before
+    @test length(r.fractions) == 1 && r.fractions == [1.0]
+    @test length(tp_flash2(act1, 1e5, 300.0, [1.0], MichelsenTPFlash()).fractions) == 1  # other methods are not affected
+end
+
+# M6: a state with T <= 0, p <= 0 or non-finite p, T. MichelsenTPFlash returns a non-NaN single phase for T = 0 and p < 0
+# (and NaN for p = 0, with an error for strict = true). Here the result is NaN-filled (the phase count of the start, two
+# entries) for all of them, and strict = true throws, as for the other failures
+@testset "MichelsenMultiPhaseTPFlash: a non-physical state is NaN-filled (Task 17 M6)" begin
+    z = [0.30, 0.10, 0.20, 0.40]
+    for (p, T) in ((20e5, 0.0), (20e5, -300.0), (-1e5, 300.0), (0.0, 300.0), (NaN, 300.0), (20e5, NaN), (Inf, 300.0), (20e5, Inf))
+        r = tp_flash2(mp_pr4, p, T, z, MichelsenMultiPhaseTPFlash())
+        @test length(r.fractions) == 2 && all(isnan, r.fractions) && all(isnan, r.volumes) && isnan(r.data.g)
+        @test all(c -> length(c) == 4 && all(isnan, c), r.compositions)
+        @test_throws ErrorException tp_flash2(mp_pr4, p, T, z, MichelsenMultiPhaseTPFlash(strict = true))
+        @test_throws ErrorException tp_flash2(mp_pr4, p, T, [0.0, 0.5, 0.0, 0.5], MichelsenMultiPhaseTPFlash(strict = true))
+    end
+    @test all(isnan, tp_flash2(mp_pr4, 20e5, -1.0, [1.0, 0.0, 0.0, 0.0], MichelsenMultiPhaseTPFlash()).fractions)  # pure feed
+    @test_throws ErrorException tp_flash2(mp_pr4, 20e5, -1.0, [1.0, 0.0, 0.0, 0.0], MichelsenMultiPhaseTPFlash(strict = true))
+    @test !any(isnan, tp_flash2(mp_pr4, 20e5, 300.0, z, MichelsenMultiPhaseTPFlash()).fractions)
+end

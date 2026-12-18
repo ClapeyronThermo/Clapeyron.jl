@@ -7,16 +7,19 @@ calculations alternate [2, p. 28]. A stability test of the converged state decid
 phase is missing; a missing phase is added and the phases are solved again, and phases that vanish are removed.
 
 ## Procedure
-1. **Two-phase start.** [`MichelsenTPFlash`](@ref) with the same `K_tol`, `ss_iters`, `nacc`, `second_order` and
-   `verbose` (its stability-based procedure, with its verification and restarts), in the components with zᵢ > 0. A
-   single-phase result is returned as it is, and so is a failed (NaN-filled) one (with `strict = true`, an error is
-   thrown instead).
-2. **Stability test of the converged F-phase state** (`Clapeyron.multiphase_split_tpd`) [1, pp. 3-4], [3, pp. 291-293]:
+1. **Two-phase start.** [`MichelsenTPFlash`](@ref) with the same `ss_iters`, `nacc`, `second_order` and `verbose`, and
+   the same `K_tol` (but at least 1e-13, see the keyword) (its stability-based procedure, with its verification and
+   restarts), in the components with zᵢ > 0. A failed (NaN-filled) result is returned as it is (with `strict = true`,
+   an error is thrown instead). Every other result, a single phase too, goes through step 2.
+2. **Stability test of the converged state** (`Clapeyron.multiphase_split_tpd`) [1, pp. 3-4], [3, pp. 290-293]:
    [`Clapeyron.tpd`](@ref) from the liquid with the largest phase fraction (else the largest phase), with dᵢ = ln fᵢ of
    that phase at its volume, in every component present in it, and the other phases as trivial solutions of the test.
-   At an equilibrium all phases share the tangent plane [3, eq. (33), p. 291], so one test is enough [1, p. 3]. With no
-   trial phase at tm < -1e-8, the state is stable: step 6 (for the two-phase start, `MichelsenTPFlash`'s result is
-   returned as it is).
+   A component of the feed that a phase of the two-phase start holds as exactly 0 first gets the composition of equal
+   fugacity (`Clapeyron.multiphase_fill_absent!`), so that it stays in the test. A single phase of the start is the
+   feed on its volume root. At an equilibrium all phases share the tangent plane [3, eq. (33), p. 291], so one test is
+   enough [1, p. 3]. With no trial phase at tm < -1e-8, the state is stable: step 6 (for the two-phase start,
+   `MichelsenTPFlash`'s result is returned as it is, a single phase too, bit-identical and in its shape). A single
+   phase that is unstable starts the loop of step 3 as the lone feed phase.
 3. **Add a phase** (`Clapeyron.michelsen_multiphase_add_phase!`): the trial phase with the lowest tm becomes phase F+1,
    with a phase fraction of 1e-3 (the others scaled by 1 - 1e-3). The stationary point of the stability test is the
    initial estimate of the F+1-phase split [2, p. 28]: a small amount of a phase with a negative tangent plane distance
@@ -54,7 +57,10 @@ phase is missing; a missing phase is added and the phases are solved again, and 
 
 ## Keyword Arguments:
 - `K_tol = sqrt(eps(Float64))`: tolerance on the change of the K-values that stops the successive substitution, as for
-  `MichelsenTPFlash`. A `K_tol` above its default also loosens the output gate to max |Δln f| ≤ `K_tol`.
+  `MichelsenTPFlash`. A `K_tol` above its default also loosens the output gate to max |Δln f| ≤ `K_tol`. It must be
+  finite and positive (an `ArgumentError` otherwise). `MichelsenTPFlash` accepts any value, and its flow cannot reach a
+  `K_tol` below about 1e-13 (it returns a failed result); here such a value is valid, and the two-phase start of step 1
+  runs with at least 1e-13. The multiphase solve and the output gate use `K_tol` as it is.
 - `ss_iters = nothing`: number of successive substitution iterations before the second-order stage (`nothing`: 15).
   With `ss_iters = 0`, the solve of step 4 still does one iteration: as for `MichelsenTPFlash`, the first composition
   step from the stationary point is part of the initial point (the start itself is no split: its phases do not satisfy
@@ -73,20 +79,27 @@ There are no initial points, no `equilibrium` keyword (the phases are found by t
 `equilibrium = :unknown`) and no `noncondensables` or `nonvolatiles`.
 
 ## Scope
-Equation-of-state models: models with a residual Helmholtz energy (`Clapeyron.has_a_res`), except
-`ESElectrolyteModel`s. Other models (activity models, `CompositeModel`s, electrolyte models) throw an `ArgumentError`;
-use [`MultiPhaseTPFlash`](@ref) for them.
+Equation-of-state models: models with a residual Helmholtz energy (`Clapeyron.has_a_res`), except `ESElectrolyteModel`s.
+Other models (activity models, `CompositeModel`s, electrolyte models) throw an `ArgumentError`, also with one component
+(`tp_flash2` consults the method before it returns the one-component result); use [`MultiPhaseTPFlash`](@ref) for them.
+A state with a temperature or pressure that is not finite and positive has no result: it is NaN-filled (two entries, no
+phase), and an error is thrown with `strict = true`.
 
 ## Result values
-A single phase and a stable two-phase result of the two-phase start (step 1) are `MichelsenTPFlash`'s result, with two
-entries (a single phase has an incipient phase with a phase fraction of zero; see "Result values" of
-`MichelsenTPFlash`). Any other result has one entry per phase with a phase fraction above zero (one entry for a single
-phase that the loop of step 5 reduced to the feed); its volumes are solved at the returned compositions, its Gibbs
-energy is that of the returned state, and `vapour_idx` is the phase identified as vapour at its own volume (the one
-with the largest volume if several are), -1 if none is.
+A stable single phase or two-phase result of the two-phase start (step 1) is `MichelsenTPFlash`'s result, with two
+entries: a single phase has an incipient phase with a phase fraction of zero (see "Result values" of `MichelsenTPFlash`).
+Any other result has one entry per phase with a phase fraction above zero. So a single phase has two entries where it is
+a stable single phase of the start, and one entry where the loop of step 5 reduced a state to the feed, or where an
+unstable single phase of the start could not be resolved (see Unstable results); `Clapeyron.numphases(result, true)`, the
+number of active phases, is 1 for both. The
+two-entry shape is that of `MichelsenTPFlash` and is kept for its result, not padded for the others. For a result with one
+entry per phase, the volumes are solved at the returned compositions, the Gibbs energy is that of the returned state, and
+`vapour_idx` is the phase identified as vapour at its own volume (the one with the largest volume if several are), -1 if
+none is.
 
-**Consistency with `MichelsenTPFlash`.** Where the stability test of step 2 finds the two-phase start stable, and for
-a single phase of step 1, the result is `MichelsenTPFlash`'s: bit-identical phase fractions, compositions and volumes.
+**Consistency with `MichelsenTPFlash`.** Where the stability test of step 2 finds the result of the start stable, a single phase
+too, the result is `MichelsenTPFlash`'s: bit-identical phase fractions, compositions and volumes (for `K_tol` below
+1e-13: those of `MichelsenTPFlash(K_tol = 1e-13)`).
 
 ### Failed results
 A result that is not `MichelsenTPFlash`'s is checked before it is returned (output gate): all phase fractions and
@@ -130,6 +143,7 @@ function MichelsenMultiPhaseTPFlash(;K_tol = MICHELSEN_K_TOL,
                                     max_phases = nothing,
                                     strict = false,
                                     verbose = false)
+    (isfinite(K_tol) && K_tol > 0) || throw(ArgumentError("incorrect specification for K_tol: $K_tol (finite and positive)"))
     (nacc in (1,2,3) || nacc < 0) && throw(ArgumentError("incorrect specification for nacc: $nacc (0 for no acceleration, or at least 4)"))
     ss_iters !== nothing && ss_iters < 0 && throw(ArgumentError("incorrect specification for ss_iters: $ss_iters (at least 0, or nothing)"))
     max_phases !== nothing && max_phases < 2 && throw(ArgumentError("incorrect specification for max_phases: $max_phases (at least 2, or nothing)"))
@@ -154,9 +168,14 @@ function michelsen_multiphase_check_scope(model)
     return nothing
 end
 
+#tp_flash2 returns a one-component model's result before consulting the method: it checks the scope first
+tp_flash_check_scope(model,::MichelsenMultiPhaseTPFlash) = michelsen_multiphase_check_scope(model)
+
 #a single component (also a feed reduced to one): MichelsenTPFlash's two-entry result
 function tp_flash_pure(model,p,T,z,method::MichelsenMultiPhaseTPFlash)
     michelsen_multiphase_check_scope(model)
+    invalid = michelsen_multiphase_invalid_state(model,p,T,z,method)
+    invalid === nothing || return invalid
     return tp_flash_pure_michelsen(model,p,T,z)
 end
 
@@ -164,11 +183,32 @@ export MichelsenMultiPhaseTPFlash
 
 function tp_flash_impl(model::EoSModel,p,T,z,method::MichelsenMultiPhaseTPFlash)
     michelsen_multiphase_check_scope(model)
+    invalid = michelsen_multiphase_invalid_state(model,p,T,z,method)
+    invalid === nothing || return invalid
     return michelsen_multiphase(model,p,T,z,method)
 end
 
+#a state with T or p that is not finite and positive has no result: `nothing` for a valid state. Otherwise the NaN-filled
+#result of a failed flash (two entries, as the failed two-phase start), or an error with `strict` (MichelsenTPFlash
+#returns a single phase for T = 0 and p < 0, which is no answer, and fails for p = 0, as here)
+function michelsen_multiphase_invalid_state(model,p,T,z,method)
+    (isfinite(p) && isfinite(T) && p > 0 && T > 0) && return nothing
+    msg = "MichelsenMultiPhaseTPFlash: the state is not physical (T = $T, p = $p)"
+    method.strict && error(msg)
+    method.verbose && @info "$msg. Returning a NaN-filled result."
+    TT = float(promote_type(typeof(p),typeof(T),eltype(z)))
+    nan = TT(NaN)
+    nc = length(z)
+    return FlashResult([fill(nan,nc),fill(nan,nc)],[nan,nan],[nan,nan],FlashData(p,T,nan,-1))
+end
+
+#lowest K_tol of the two-phase start (step 1): MichelsenTPFlash fails (NaN-filled result) below about 3e-14, where its
+#Rachford-Rice cannot reach the tolerance (PR CH4/CO2/nC4/H2O, 300 K, 20 bar: NaN at 3e-14, a result at 1e-13). It accepts
+#every K_tol without a check, and so does this method (K_tol > 0): the start runs with at least this value
+const MICHELSEN_MULTIPHASE_START_K_TOL = 1e-13
+
 #the two-phase method of the start (step 1): strict and check_stability off, its other defaults kept
-michelsen_multiphase_two_phase(method::MichelsenMultiPhaseTPFlash) = MichelsenTPFlash(;K_tol = method.K_tol,ss_iters = method.ss_iters,
+michelsen_multiphase_two_phase(method::MichelsenMultiPhaseTPFlash) = MichelsenTPFlash(;K_tol = max(method.K_tol,MICHELSEN_MULTIPHASE_START_K_TOL),ss_iters = method.ss_iters,
                                                                                     nacc = method.nacc,second_order = method.second_order,
                                                                                     verbose = method.verbose)
 
@@ -714,12 +754,33 @@ function michelsen_multiphase_reduced(model,p,T,z,method)
         method.verbose && @info "MichelsenMultiPhaseTPFlash did not converge: the two-phase start failed. Returning a NaN-filled result."
         return result
     end
-    any(iszero,result.fractions) && return result #single phase, decided by the stability test of the two-phase start
-    #step 2: stability test of the two-phase state
-    state = michelsen_multiphase_state(model,T,result)
-    st = multiphase_split_tpd(model,p,T,state.comps,state.vols,state.phases;β = state.β)
-    st === nothing && return result #stable: MichelsenTPFlash's result, unchanged
-    method.verbose && @info "MichelsenMultiPhaseTPFlash: stability test of the two-phase result: tm = $(st.tm), trial phase $(st.phase) at w = $(st.w)"
+    length(z) == 1 && return result
+    #step 2: stability test of the converged state
+    if any(iszero,result.fractions)
+        #a single phase of the start: tested as the feed on its own root, and the loop from it if it is unstable
+        state = michelsen_multiphase_single_state(model,T,z,result)
+        st = multiphase_split_tpd(model,p,T,state.comps,state.vols,state.phases;β = state.β)
+        st === nothing && return result #stable: MichelsenTPFlash's result, unchanged
+        method.verbose && @info "MichelsenMultiPhaseTPFlash: stability test of the single phase of the two-phase start: tm = $(st.tm), trial phase $(st.phase) at w = $(st.w)"
+    else
+        state = michelsen_multiphase_state(model,T,result)
+        #a component with zᵢ > 0 that is exactly 0 in a phase gets the value of equal fugacity (as the Newton stage)
+        multiphase_fill_absent!(state.comps,model,p,T,z ./ sum(z),state.β,state.vols,state.phases)
+        st = multiphase_split_tpd(model,p,T,state.comps,state.vols,state.phases;β = state.β)
+        st === nothing && return result #stable: MichelsenTPFlash's result, unchanged
+        method.verbose && @info "MichelsenMultiPhaseTPFlash: stability test of the two-phase result: tm = $(st.tm), trial phase $(st.phase) at w = $(st.w)"
+    end
     #steps 3-5: add, solve, remove, repeat
     return michelsen_multiphase_loop(model,p,T,z,state,st,method)
+end
+
+#the state of a single phase of the two-phase start (result with a phase fraction of zero): the feed as the one phase,
+#at the volume of the phase with a fraction above zero and on its root, identified at that volume
+function michelsen_multiphase_single_state(model,T,z,result)
+    k = findfirst(>(0),result.fractions)
+    zn = z ./ sum(z)
+    TT = float(promote_type(eltype(zn),eltype(result.volumes)))
+    v = TT(result.volumes[k])
+    label = multiphase_label(model,T,zn,v,k == result.data.vapour_idx ? :vapour : :liquid)
+    return (comps = [Vector{TT}(zn)],β = TT[1],vols = TT[v],phases = [label])
 end
