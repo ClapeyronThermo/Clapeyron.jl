@@ -618,6 +618,10 @@ end
     @test length(s.β) == 2 && length(s.comps) == 2 && length(s.vols) == 2 && length(s.phases) == 2
     @test s.β ≈ r.fractions atol = 1e-12
     @test maximum(abs.(s.comps[1] .- x)) < 1e-8 && s.comps[2] == y
+    @test s.phases == [:liquid, :vapour]
+    @test s.vols[1] ≈ r.volumes[1] rtol = 1e-6                                      # the merged phase's volume, solved at its composition
+    @test s.vols[2] == r.volumes[2]
+    @test s.vols[1] ≈ volume(mp_pr3, p, T, s.comps[1]; phase = :liquid) rtol = 1e-12
     @test !CL.michelsen_multiphase_remove!(s, mp_pr3, p, T)            # nothing left to remove
 end
 
@@ -742,4 +746,94 @@ end
     @test all(isnan, tp_flash2(mp_pr4, 20e5, -1.0, [1.0, 0.0, 0.0, 0.0], MichelsenMultiPhaseTPFlash()).fractions)  # pure feed
     @test_throws ErrorException tp_flash2(mp_pr4, 20e5, -1.0, [1.0, 0.0, 0.0, 0.0], MichelsenMultiPhaseTPFlash(strict = true))
     @test !any(isnan, tp_flash2(mp_pr4, 20e5, 300.0, z, MichelsenMultiPhaseTPFlash()).fractions)
+end
+
+# Task 14 minors: the add-failure fallback, the F = 1 path and the cycle bound of michelsen_multiphase_loop. The loop is
+# called from the converged state of the start with a chosen trial phase; its bound on additions and swaps (2nc) is a
+# keyword of the internal function only
+function mp_loop_from_start(model, p, T, z; maxcycles = 2length(z), st = nothing, kw...)
+    r2 = tp_flash2(model, p, T, z, MichelsenTPFlash())
+    s = CL.michelsen_multiphase_state(model, T, r2)
+    s.β ./= sum(s.β)
+    st === nothing && (st = CL.multiphase_split_tpd(model, p, T, s.comps, s.vols, s.phases; β = s.β))
+    return CL.michelsen_multiphase_loop(model, p, T, z, s, st, MichelsenMultiPhaseTPFlash(; kw...); maxcycles), r2, s
+end
+
+@testset "MichelsenMultiPhaseTPFlash: loop, fallback of a failed addition (PR CO2/H2O/CH4, 320 K, 40 bar)" begin
+    p, T, z = 40e5, 320.0, [0.60, 0.35, 0.05]
+    r2 = tp_flash2(mp_pr3, p, T, z, MichelsenTPFlash())
+    # a trial phase that duplicates the vapour: the added phase coincides with it, the solve with 3 phases is not an answer
+    w = r2.compositions[2] .* (1 .+ [1e-6, -1e-6, 2e-6]); w ./= sum(w)
+    st = (tm = -1e-3, w = w, v = r2.volumes[2], phase = :vapour)
+    r, _, s = mp_loop_from_start(mp_pr3, p, T, z; st)
+    @test CL.numphases(r) == 2
+    @test r.fractions ≈ r2.fractions atol = 1e-8
+    @test r.compositions ≈ r2.compositions atol = 1e-8
+    @test mp_lnf_spread(mp_pr3, T, r) <= 1e-8 && mp_balance(r, z) < 1e-10
+    @test_throws r"2-phase result is unstable \(tm = -0.001\): the solve with one more phase did not converge" mp_loop_from_start(mp_pr3, p, T, z; st, strict = true)
+    @test_logs (:info, r"did not converge, or its new phase vanished") match_mode = :any mp_loop_from_start(mp_pr3, p, T, z; st, verbose = true)
+    # a trial phase that the Rachford-Rice takes out
+    w2 = [0.95, 0.01, 0.04]
+    st2 = (tm = -1e-3, w = w2, v = volume(mp_pr3, p, T, w2; phase = :liquid), phase = :liquid)
+    rv, _, _ = mp_loop_from_start(mp_pr3, p, T, z; st = st2)
+    @test CL.numphases(rv) == 2 && mp_lnf_spread(mp_pr3, T, rv) <= 1e-8
+    @test rv.fractions ≈ r2.fractions atol = 1e-8
+    @test_throws ErrorException mp_loop_from_start(mp_pr3, p, T, z; st = st2, strict = true)
+end
+
+@testset "MichelsenMultiPhaseTPFlash: loop from a lone feed phase (F = 1)" begin
+    p, T, z = 20e5, 300.0, [0.30, 0.10, 0.20, 0.40]
+    # unstable: the loop adds phases (VLL, as from the two-phase start)
+    lone = CL.michelsen_multiphase_lone_phase(mp_pr4, p, T, z, (β = [1.0],))
+    @test length(lone.β) == 1 && lone.comps == [z] && lone.phases == [:vapour]
+    st = CL.multiphase_split_tpd(mp_pr4, p, T, lone.comps, lone.vols, lone.phases; β = lone.β)
+    @test st !== nothing && st.tm < -1 && st.phase == :liquid
+    r = CL.michelsen_multiphase_loop(mp_pr4, p, T, z, deepcopy(lone), st, MichelsenMultiPhaseTPFlash(strict = true))
+    r3 = tp_flash2(mp_pr4, p, T, z, MichelsenMultiPhaseTPFlash())
+    @test CL.numphases(r) == 3
+    @test sort(r.fractions) ≈ sort(r3.fractions) atol = 1e-8
+    @test mp_lnf_spread(mp_pr4, T, r) <= 1e-8 && mp_balance(r, z) < 1e-10 && mp_min_tm(mp_pr4, p, T, r) >= -1e-8
+    # stable: the one-phase result, one entry
+    y = tp_flash2(mp_pr3, 40e5, 320.0, [0.60, 0.35, 0.05], MichelsenTPFlash()).compositions[2]
+    lone3 = CL.michelsen_multiphase_lone_phase(mp_pr3, 40e5, 320.0, y, (β = [1.0],))
+    @test CL.multiphase_split_tpd(mp_pr3, 40e5, 320.0, lone3.comps, lone3.vols, lone3.phases; β = lone3.β) === nothing
+    r1 = CL.michelsen_multiphase_result(mp_pr3, 40e5, 320.0, y, lone3, MichelsenMultiPhaseTPFlash(strict = true))
+    @test length(r1.fractions) == 1 && r1.fractions == [1.0] && r1.compositions == [y] && r1.data.vapour_idx == 1 && isfinite(r1.data.g)
+    # the one-entry result of a single phase that the loop reduced to the feed, and the two-entry one of the start, count
+    # one active phase each
+    @test CL.numphases(r1, true) == 1
+    rs = tp_flash2(mp_pr4, 2e5, 460.0, z, MichelsenMultiPhaseTPFlash())
+    @test length(rs.fractions) == 2 && CL.numphases(rs, true) == 1
+end
+
+@testset "MichelsenMultiPhaseTPFlash: loop, the bound on additions and swaps" begin
+    # PR CO2/CH4/hexadecane/H2O (issue 664), 255 K, 5 MPa, z = [0.45, 0.20, 0.20, 0.15]: bound 0 returns the start's
+    # 2-phase state, bound 1 allows one addition (3 phases); both unstable at the bound (strict throws), default: no
+    z4 = [0.45, 0.20, 0.20, 0.15]
+    r0, _, _ = mp_loop_from_start(mp_664, 5e6, 255.0, z4; maxcycles = 0)
+    r1, _, _ = mp_loop_from_start(mp_664, 5e6, 255.0, z4; maxcycles = 1)
+    rd, _, _ = mp_loop_from_start(mp_664, 5e6, 255.0, z4)
+    @test CL.numphases(r0) == 2 && CL.numphases(r1) == 3 && CL.numphases(rd) >= 3
+    @test r1.data.g < r0.data.g && rd.data.g <= r1.data.g + 1e-10
+    for r in (r0, r1)
+        @test mp_lnf_spread(mp_664, 255.0, r) <= 1e-8 && mp_balance(r, z4) < 1e-10 && mp_min_tm(mp_664, 5e6, 255.0, r) < -1e-8
+    end
+    @test_throws r"2-phase result is unstable \(tm = .*\): the add/remove cycle bound was reached" mp_loop_from_start(mp_664, 5e6, 255.0, z4; maxcycles = 0, strict = true)
+    @test_throws r"3-phase result is unstable \(tm = .*\): the add/remove cycle bound was reached" mp_loop_from_start(mp_664, 5e6, 255.0, z4; maxcycles = 1, strict = true)
+    @test_logs (:info, r"0 additions and swaps \(the bound\)") match_mode = :any mp_loop_from_start(mp_664, 5e6, 255.0, z4; maxcycles = 0, verbose = true)
+    # a swap round cut short by the bound: PR CH4/CO2/nC4/H2O, 300 K, 20 bar, max_phases = 2, 2 phases to swap, 1 solve allowed
+    z = [0.30, 0.10, 0.20, 0.40]
+    rc, _, _ = mp_loop_from_start(mp_pr4, 20e5, 300.0, z; max_phases = 2, maxcycles = 1)
+    rf, _, _ = mp_loop_from_start(mp_pr4, 20e5, 300.0, z; max_phases = 2)
+    @test CL.numphases(rc) == 2 && CL.numphases(rf) == 2 && mp_min_tm(mp_pr4, 20e5, 300.0, rc) < -1e-8
+    @test_throws r"2-phase result is unstable \(tm = .*\): the add/remove cycle bound was reached" mp_loop_from_start(mp_pr4, 20e5, 300.0, z; max_phases = 2, maxcycles = 1, strict = true)
+    @test_throws r"max_phases = 2 reached" mp_loop_from_start(mp_pr4, 20e5, 300.0, z; max_phases = 2, strict = true)
+end
+
+# the tie margin: a candidate must be lower by more than 1e-9·(1 + |G|)
+@testset "MichelsenMultiPhaseTPFlash: tie margin of the swap and best-state comparisons" begin
+    lower = CL.michelsen_multiphase_lower
+    @test lower(-5.0, -4.0) && !lower(-4.0, -5.0) && !lower(-4.0, -4.0)
+    @test !lower(-4.0 - 1e-10, -4.0) && !lower(-4.0 - 4e-9, -4.0) && lower(-4.0 - 6e-9, -4.0)       # margin 1e-9·(1 + 4) = 5e-9
+    @test !lower(NaN, -4.0) && !lower(-4.0, NaN)
 end
