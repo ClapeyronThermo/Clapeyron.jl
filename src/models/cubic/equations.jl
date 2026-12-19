@@ -220,13 +220,15 @@ function a_res(model::DeltaCubicModel, V, T, z,_data = data(model,V,T,z))
     end
 end
 
-function cubic_p(model::DeltaCubicModel, V, T, z,_data = @f(data),Δ = cubic_ΔT(model,T,z))
-    Δ1,Δ2 = Δ
+function cubic_p(model::DeltaCubicModel, V, T, z, _data = @f(data),uw = cubic_uwT(model,T,z))
+    u,w = uw
     n,a,b,c = _data
-    v = V/n+c
-    p = Rgas(model)*T/(v-b) - real(a/((v-Δ1*b)*(v-Δ2*b)))
-    return p
+    v = V/n + c
+    return cubic_p_impl(Rgas(model)*T,v,a,b,u,w)
 end
+
+cubic_p_impl(RT, v, a, b, u, w) = RT/(v-b) - a/(v*v + u*b*v + w*b*b)
+
 
 function cubic_pure_zc(model::DeltaCubicModel)
     Tc = model.params.Tc[1]
@@ -439,15 +441,14 @@ function cubic_poly_solver(a,b,p,R,T,u,w,phase)
     εp = 1e-6*abs(max(p,one(p)))
 
     good_solve_1 = true
-
-    p1 = RT/(v1-b) - a/(v1*v1 + u*b*v1 + w*b*b)
+    p1 = cubic_p_impl(RT,v1,a,b,u,w)
     abs(p - p1) > εp && (good_solve_1 = false)
     good_solve_1 && nr == 1 && (return 1,v1,v1) #no other root,both liquid an vapour roots converge to the same phase
 
 
     good_solve_2 = true
     if nr > 1
-        p2 = RT/(v2-b) - a/(v2*v2 + u*b*v2 + w*b*b)
+        p1 = cubic_p_impl(RT,v2,a,b,u,w)
         abs(p - p2) > εp && (good_solve_2 = false)
     end
 
