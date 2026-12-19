@@ -485,14 +485,17 @@ function multiphase_split_tpd(model,p,T,comps,vols,phases;β = nothing)
         trivial = isempty(others) ? nothing : [comps[k][idx] for k in others]
     end
     cache = tpd_cache(model_x,p,T,x_r)
-    test = tpd2(model_x,p,T,x_r,cache;di = d_r,trivial,reduced = true)
+    tol_trivial = 1e-5 #the value tpd2 uses
+    test = tpd2(model_x,p,T,x_r,cache;di = d_r,trivial,reduced = true,tol_trivial)
     #the trials beyond the plan of tpd2, added to its result as it adds its own (the same solver, the same trivial solutions)
-    extra = multiphase_extra_trials(model_x,p,T,x_r,trivial === nothing ? typeof(x_r)[] : trivial,is_liquid(labels[ref]))
+    #`liquid` comes from is_liquid(labels[ref]); it agrees with the identification of tpd2, except for a reference on a
+    #metastable root, which the per-phase root check (TODO(rebase) above) catches
+    extra = multiphase_extra_trials(model_x,p,T,x_r,trivial === nothing ? typeof(x_r)[] : trivial,is_liquid(labels[ref]);tol_trivial)
     if !isempty(extra)
         model_c = __tpflash_cache_model(model_x,p,T,x_r,:vle)
         for t in extra
-            proposed = tpd_solver(model_c,p,T,x_r,t.w,d_r,cache;phasew = t.phase)
-            add_to_tpd!(test,(model_c,p,T,x_r),proposed,labels[ref],t.phase,1e-5,trivial)
+            proposed = tpd_solver(model_c,p,T,x_r,t.w,d_r,cache;phasew = t.phase,tol_trivial)
+            add_to_tpd!(test,(model_c,p,T,x_r),proposed,labels[ref],t.phase,tol_trivial,trivial)
         end
     end
     isempty(test.tpd) && return nothing

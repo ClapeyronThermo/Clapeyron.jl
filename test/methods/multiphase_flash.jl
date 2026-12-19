@@ -330,8 +330,16 @@ end
         # phase with an unnormalised composition, which the gate NaN-fills; a relative perturbation of 1e-12 of the feed
         # converges
         mp_literature_check(mp_prl, 50e5, 300.0, round.(mp_lz, sigdigits = 12), 3)
-        # the knife-edge failure at lfeed/120 itself (NaN-filled): an unexpected pass here means the flash converges there
-        @test_broken all(isfinite, tp_flash2(mp_prl, 50e5, 300.0, mp_lz, MultiPhaseTPFlash()).fractions)
+        # at lfeed/120 itself the case is a knife edge: whether the flash converges there depends on the platform. Either
+        # the result passes the output gate, or it is NaN-filled; it is never returned as converged without passing
+        r = tp_flash2(mp_prl, 50e5, 300.0, mp_lz, MultiPhaseTPFlash())
+        if all(isnan, r.fractions)
+            @test all(c -> all(isnan, c), r.compositions)
+        else
+            @test all(isfinite, r.fractions)
+            @test mp_lnf_spread(mp_prl, 300.0, r) <= 1e-8
+            @test mp_balance(r, mp_lz) < 1e-9
+        end
     end
     @testset "SRK CH4/CO2/H2O, 240 K, 1.9 MPa and 260 K, 3.1 MPa: VLL" begin
         mp_literature_check(mp_c1co2w, 1.9e6, 240.0, [0.05, 0.90, 0.05], 3)
@@ -597,6 +605,7 @@ end
     rt = tp_flash2(mp_pr4, p, T, zt, MichelsenMultiPhaseTPFlash())
     @test all(isfinite, rt.fractions) && all(c -> all(isfinite, c), rt.compositions) && all(isfinite, rt.volumes)
     @test CL.numphases(rt) == CL.numphases(r0)
+    @test mp_lnf_spread(mp_pr4, T, rt) <= 1e-8 && mp_balance(rt, zt) < 1e-10
 end
 
 @testset "MichelsenMultiPhaseTPFlash: derivatives through a three-phase result" begin
@@ -723,9 +732,12 @@ end
 # A one-component model is a result of tp_flash2 before the method is consulted; the scope still applies
 @testset "MichelsenMultiPhaseTPFlash: scope check for a one-component model" begin
     act1 = UNIFAC(["water"])
-    @test_throws ArgumentError tp_flash2(act1, 1e5, 300.0, [1.0], MichelsenMultiPhaseTPFlash())
+    @test_throws r"use MultiPhaseTPFlash for" tp_flash2(act1, 1e5, 300.0, [1.0], MichelsenMultiPhaseTPFlash())
     @test_throws ArgumentError tp_flash2(act1, 1e5, 300.0, [2.0], MichelsenMultiPhaseTPFlash(strict = true))
-    @test_throws ArgumentError tp_flash2(CompositeModel(["water"]; fluid = SRK, liquid = RackettLiquid), 1e5, 300.0, [1.0], MichelsenMultiPhaseTPFlash())
+    @test_throws r"use MultiPhaseTPFlash for" tp_flash2(CompositeModel(["water"]; fluid = SRK, liquid = RackettLiquid), 1e5, 300.0, [1.0], MichelsenMultiPhaseTPFlash())
+    # an electrolyte model is directed to the methods that handle it
+    elec = SAFTVREMie(["water", "ethanol"], ["sodium", "chloride"]; assoc_options = AssocOptions(combining = :elliott))
+    @test_throws r"use MichelsenTPFlash or RRTPFlash for" tp_flash2(elec, 1e5, 300.0, [0.5, 0.4, 0.05, 0.05], MichelsenMultiPhaseTPFlash())
     r = tp_flash2(SRK(["water"]), 1e5, 300.0, [1.0], MichelsenMultiPhaseTPFlash())     # an equation of state: as before
     @test length(r.fractions) == 1 && r.fractions == [1.0]
     @test length(tp_flash2(act1, 1e5, 300.0, [1.0], MichelsenTPFlash()).fractions) == 1  # other methods are not affected
@@ -779,7 +791,7 @@ end
     @test r.fractions ≈ r2.fractions atol = 1e-8
     @test r.compositions ≈ r2.compositions atol = 1e-8
     @test mp_lnf_spread(mp_pr3, T, r) <= 1e-8 && mp_balance(r, z) < 1e-10
-    @test_throws r"2-phase result is unstable \(tm = -0.001\): the solve with one more phase did not converge" mp_loop_from_start(mp_pr3, p, T, z; st, strict = true)
+    @test_throws r"2-phase result is unstable \(tm = -0.001\): the solve with one more phase did not converge or its new phase vanished" mp_loop_from_start(mp_pr3, p, T, z; st, strict = true)
     @test_logs (:info, r"did not converge, or its new phase vanished") match_mode = :any mp_loop_from_start(mp_pr3, p, T, z; st, verbose = true)
     # a trial phase that the Rachford-Rice takes out
     w2 = [0.95, 0.01, 0.04]

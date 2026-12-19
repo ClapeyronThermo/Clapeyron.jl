@@ -705,7 +705,7 @@
         @test Clapeyron.numphases(r_vll) == 3
         @test maximum(abs.(sum(r_vll.fractions .* r_vll.compositions) .- z_vll)) < 1e-10
         lnf_vll = [log.(x) .+ log.(Clapeyron.VT_fugacity_coefficient(m_vll, v, T_vll, x)) for (x, v) in zip(r_vll.compositions, r_vll.volumes)]
-        @test maximum(maximum(abs.(lnf_vll[k] .- lnf_vll[1])[(r_vll.compositions[1] .> 0) .& (r_vll.compositions[k] .> 0)]) for k in 2:3) < 1e-6
+        @test maximum(maximum(abs.(lnf_vll[k] .- lnf_vll[1])[(r_vll.compositions[1] .> 0) .& (r_vll.compositions[k] .> 0)]) for k in 2:3) < 1e-8
     end
 end
 

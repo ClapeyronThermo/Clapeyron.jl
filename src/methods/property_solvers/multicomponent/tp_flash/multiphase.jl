@@ -956,7 +956,6 @@ function _add_phases!(model,p,T,z,_result,cache,options;capped = nothing)
     cap = min(options.max_phases,nc)
     np > cap && return false
 
-    #np >= max_phases && return 0 #we cannot add new phases here
     iter = np
     phases_comps = fill(:unknown,length(comps))
     if idx_vapour[] != 0

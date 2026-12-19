@@ -85,7 +85,7 @@ function tp_flash2(model::EoSModel, _p, _T, _n, method::FlashMethod)
 
     if n isa SingleComp || length(model) == 1
         #a method with a restricted scope or state check answers before the short-circuit (`nothing`: no override)
-        override = tp_flash_check_scope(model,p,T,n,method)
+        override = tp_flash_override(model,p,T,n,method)
         override === nothing || return override
         return FlashResult(model,p,T,SVector(n[1]))
     end
@@ -132,7 +132,7 @@ tp_flash_pure(model,p,T,z,method) = FlashResult(model,p,T,z)
 #hook of tp_flash2 for the single-component short-circuit: a method with a restricted scope throws an ArgumentError for
 #a model outside it, and can return its result for an invalid state (MichelsenMultiPhaseTPFlash); `nothing` for the
 #other methods (the short-circuit result)
-tp_flash_check_scope(model,p,T,n,method) = nothing
+tp_flash_override(model,p,T,n,method) = nothing
 
 function tp_flash2_to_tpflash(model,p,T,z,result)
     comps, β, volumes, data = result

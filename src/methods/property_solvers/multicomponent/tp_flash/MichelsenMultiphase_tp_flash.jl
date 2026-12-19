@@ -88,7 +88,8 @@ There are no initial points, no `equilibrium` keyword (the phases are found by t
 ## Scope
 Equation-of-state models: models with a residual Helmholtz energy (`Clapeyron.has_a_res`), except `ESElectrolyteModel`s.
 Other models (activity models, `CompositeModel`s, electrolyte models) throw an `ArgumentError`, also with one component
-(`tp_flash2` consults the method before it returns the one-component result); use [`MultiPhaseTPFlash`](@ref) for them.
+(`tp_flash2` consults the method before it returns the one-component result); use [`MultiPhaseTPFlash`](@ref) for them,
+and [`MichelsenTPFlash`](@ref) or [`RRTPFlash`](@ref) for electrolyte models.
 A state with a temperature or pressure that is not finite and positive has no result: it is NaN-filled (two entries, no
 phase), and an error is thrown with `strict = true`.
 
@@ -98,8 +99,7 @@ entries: a single phase has an incipient phase with a phase fraction of zero (se
 Any other result has one entry per phase with a phase fraction above zero. So a single phase has two entries where it is
 a stable single phase of the start, and one entry where the loop of step 5 reduced a state to the feed, or where an
 unstable single phase of the start could not be resolved (see Unstable results); `Clapeyron.numphases(result, true)`, the
-number of active phases, is 1 for both. The
-two-entry shape is that of `MichelsenTPFlash` and is kept for its result, not padded for the others. For a result with one
+number of active phases, is 1 for both. The two-entry shape is that of `MichelsenTPFlash` and is kept for its result, not padded for the others. For a result with one
 entry per phase, the volumes are solved at the returned compositions, the Gibbs energy is that of the returned state, and
 `vapour_idx` is the phase identified as vapour at its own volume (the one with the largest volume if several are), -1 if
 none is.
@@ -128,7 +128,7 @@ that of the stability test of the returned state. With `verbose = true` a messag
 1. Michelsen, M.L. (1982a). The isothermal flash problem. Part I. Stability. Fluid Phase Equilibria, 9, 1-19. [doi:10.1016/0378-3812(82)85001-2](https://doi.org/10.1016/0378-3812(82)85001-2)
 2. Michelsen, M.L. (1982b). The isothermal flash problem. Part II. Phase-split calculation. Fluid Phase Equilibria, 9, 21-40. [doi:10.1016/0378-3812(82)85002-4](https://doi.org/10.1016/0378-3812(82)85002-4)
 3. Michelsen, M.L., & Mollerup, J.M. (2007). Thermodynamic Models: Fundamentals & Computational Aspects, 2nd ed. Tie-Line Publications, Holte, Denmark. ISBN 87-989961-3-4.
-4. Thermopack - Thermodynamic equilibrium algorithms reimplemented in a new framework. (2020, September 08). https://github.com/thermotools/thermopack. Retrieved May 4, 2024, from https://github.com/thermotools/thermopack/blob/main/docs/memo/flash/flash.pdf
+4. Hammer, M. (2025, January 03). Thermodynamic equilibrium algorithms - Reimplemented in a new framework. Thermotools memo, Trondheim. <https://github.com/thermotools/thermopack/blob/main/docs/memo/flash/flash.pdf>
 5. Crowe, A.M., & Nishio, M. (1975). Convergence promotion in the simulation of chemical processes - the general dominant eigenvalue method. AIChE Journal, 21(3), 528-533. [doi:10.1002/aic.690210314](https://doi.org/10.1002/aic.690210314)
 6. Nocedal, J., & Wright, S.J. (2006). Numerical Optimization, 2nd ed. Springer, New York. [doi:10.1007/978-0-387-40065-5](https://doi.org/10.1007/978-0-387-40065-5)
 7. Holy, T. PositiveFactorizations.jl: positive definite factorization of a symmetric matrix by modifying the diagonal of its LDLᵀ factorization (modified Cholesky). <https://github.com/timholy/PositiveFactorizations.jl>
@@ -169,7 +169,9 @@ michelsen_second_order(m::MichelsenMultiPhaseTPFlash,model) = something(m.second
 
 #scope of the method: equation-of-state models, except ESElectrolyteModels (an ArgumentError otherwise)
 function michelsen_multiphase_check_scope(model)
-    if !(michelsen_eos(model) && !(model isa ESElectrolyteModel))
+    if model isa ESElectrolyteModel
+        throw(ArgumentError("MichelsenMultiPhaseTPFlash supports equation-of-state models only; use MichelsenTPFlash or RRTPFlash for $(typeof(model))"))
+    elseif !michelsen_eos(model)
         throw(ArgumentError("MichelsenMultiPhaseTPFlash supports equation-of-state models only; use MultiPhaseTPFlash for $(typeof(model))"))
     end
     return nothing
@@ -177,7 +179,7 @@ end
 
 #tp_flash2 returns a one-component model's result before consulting the method: the scope and the state are checked first
 #(the NaN-filled result, or an error with strict, for T or p not finite and positive; nothing for a valid state)
-function tp_flash_check_scope(model,p,T,n,method::MichelsenMultiPhaseTPFlash)
+function tp_flash_override(model,p,T,n,method::MichelsenMultiPhaseTPFlash)
     michelsen_multiphase_check_scope(model)
     return michelsen_multiphase_invalid_state(model,p,T,n,method)
 end
@@ -348,7 +350,7 @@ test, with a small phase fraction. Steps:
    (`multiphase_fill_absent!`). Phases are removed during the minimisation: a phase that coincides with another one or
    whose combination with another one lowers the Gibbs energy is combined with it (`merge = true`) [1, p. 30], and a
    phase whose amount falls below 1e-30·Σz leaves (`collapse_tol`; if the other phases are not converged then, the
-   Newton runs again on them). With `second_order = false`, a component far below 1e-15 in a phase can keep the BFGS
+   Newton runs again on them). With `second_order = false`, a component below about 1e-15 in a phase can keep the BFGS
    stage from converging (see `multiphase_newton!`); the solve then fails the gate.
 5. The phases with β > 0 go through the output gate; their volumes are set to those solved by the gate.
 6. If they fail it only on the fugacities, one more round from that state: SS (at least 15 iterations, also with a
@@ -719,7 +721,7 @@ function michelsen_multiphase_loop(model,p,T,z,state,st,method;maxcycles = 2leng
             ok = ok && michelsen_multiphase_settle!(trial,model,p,T,z,method)
             if !ok
                 verbose && @info "MichelsenMultiPhaseTPFlash: the solve with $(F + 1) phases did not converge, or its new phase vanished: returning the $F-phase state"
-                return michelsen_multiphase_result(model,p,T,z,state,method;unstable = (st.tm,"the solve with one more phase did not converge"))
+                return michelsen_multiphase_result(model,p,T,z,state,method;unstable = (st.tm,"the solve with one more phase did not converge or its new phase vanished"))
             end
             state = trial
             length(state.β) == 1 && (state = michelsen_multiphase_lone_phase(model,p,T,zn,state))
