@@ -113,7 +113,9 @@ A result that is not `MichelsenTPFlash`'s is checked before it is returned (outp
 compositions are finite and the phase fractions are not negative; the material balance closes; the phase volumes,
 solved again at the returned compositions on the root identified at the phase's volume, are finite; every component of
 the feed is present in every phase; and max |ln fᵢ(k) - ln fᵢ(1)| ≤ 1e-8 over the phases k ≥ 2 and the components
-present in phases 1 and k, at those volumes (`K_tol` instead of 1e-8 when it is set above its default). A result that
+present in phases 1 and k, at those volumes (`K_tol` instead of 1e-8 when it is set above its default); and no two
+phases coincide (max |xᵢₐ - xᵢᵦ| ≤ 1e-6 and |vₐ/vᵦ - 1| ≤ 1e-6, at the solved volumes: two identical phases satisfy
+every other check, and are not merged but fail). A result that
 fails is NaN-filled: NaN phase fractions, compositions, volumes and Gibbs energy, with the phase count of the failed
 result. So is a failed two-phase start (step 1). With `strict = true`, an error is thrown instead.
 
@@ -253,7 +255,7 @@ The result of `MichelsenMultiPhaseTPFlash` from the F-phase `state` (`comps`, `�
 `michelsen_multiphase_state`; `β` on the scale Σβ = 1), with the output gate and the failure contract (see "Failed
 results" in the method's docstring). The compositions are normalised to mole fractions on a copy, with the phase
 fractions scaled so that the amounts in each phase are unchanged (`multiphase_normalize!`), and checked with
-`multiphase_convergence` at `michelsen_lnf_tol(method)`. A passing state is returned with the volumes solved at its
+`multiphase_convergence` at `michelsen_lnf_tol(method)` with `distinct = true` (two coinciding phases fail). A passing state is returned with the volumes solved at its
 compositions, its Gibbs energy (`modified_gibbs`, per phase at the returned volumes) and the vapour index of
 `multiphase_vapour_index`. A failing one is NaN-filled (`multiphase_nan_result`), or an error is thrown with
 `method.strict`. `unstable = (tm, reason)` marks a passing state whose stability test found a trial phase with this
@@ -266,7 +268,7 @@ function michelsen_multiphase_result(model,p,T,z,state,method::MichelsenMultiPha
     β = Vector{TT}(state.β)
     vols,phases = Vector{TT}(state.vols),state.phases
     multiphase_normalize!(comps,β)
-    failure,_,vols_new = multiphase_convergence(model,p,T,z,comps,β,vols,phases;lnf_tol = michelsen_lnf_tol(method))
+    failure,_,vols_new = multiphase_convergence(model,p,T,z,comps,β,vols,phases;lnf_tol = michelsen_lnf_tol(method),distinct = true)
     if failure !== nothing
         method.strict && error("MichelsenMultiPhaseTPFlash did not converge: $failure")
         method.verbose && @info "MichelsenMultiPhaseTPFlash did not converge: $failure. Returning a NaN-filled result."

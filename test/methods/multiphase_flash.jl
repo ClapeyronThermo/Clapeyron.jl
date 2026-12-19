@@ -924,3 +924,38 @@ end
     @test 4 <= count(==(:K), groups) <= 6 && count(==(:phase_K), groups) <= 8                    # 1/K at the vapour root of y is x itself
     @test distinct(t, y, [x])
 end
+
+@testset "output gate: two coinciding phases fail (PR CO2/H2O/CH4, 320 K, 40 bar)" begin
+    # the stable vapour-liquid split, with the liquid split into two identical copies: every other check passes
+    p, T, z = 40e5, 320.0, [0.60, 0.35, 0.05]
+    r2 = tp_flash2(mp_pr3, p, T, z, MichelsenTPFlash())
+    s2 = CL.michelsen_multiphase_state(mp_pr3, T, r2)
+    il = findfirst(==(:liquid), s2.phases)
+    s3 = (comps = [s2.comps..., copy(s2.comps[il])], β = [s2.β..., s2.β[il] / 2], vols = [s2.vols..., s2.vols[il]],
+          phases = [s2.phases..., :liquid])
+    s3.β[il] /= 2
+    pair = Regex("phases $il and 3 coincide")
+    comps, β, vols, phases = [copy(c) for c in s3.comps], copy(s3.β), copy(s3.vols), copy(s3.phases)
+    # the helper: passes by default, fails with distinct = true, as a failure that a polish does not repair
+    @test CL.multiphase_convergence(mp_pr3, p, T, z, comps, β, vols, phases)[1] === nothing
+    f, lnf_only, _ = CL.multiphase_convergence(mp_pr3, p, T, z, comps, β, vols, phases; distinct = true)
+    @test f == "phases $il and 3 coincide" && !lnf_only
+    @test CL.multiphase_convergence(mp_pr3, p, T, z, [copy(c) for c in s2.comps], copy(s2.β), copy(s2.vols), copy(s2.phases); distinct = true)[1] === nothing
+    # a phase that differs by more than the tolerances is distinct
+    comps2 = [copy(c) for c in comps]
+    comps2[3] .*= 1 .+ [1e-4, -1e-4, 0.0]; comps2[3] ./= sum(comps2[3])
+    @test CL.multiphase_convergence(mp_pr3, p, T, z, comps2, β, vols, phases; distinct = true)[1] !== nothing   # not at equal fugacity, but not "coincide"
+    @test !occursin("coincide", CL.multiphase_convergence(mp_pr3, p, T, z, comps2, β, vols, phases; distinct = true)[1])
+    # MichelsenMultiPhaseTPFlash's result function
+    r = CL.michelsen_multiphase_result(mp_pr3, p, T, z, s3, MichelsenMultiPhaseTPFlash())
+    @test CL.numphases(r) == 3 && all(isnan, r.fractions) && all(isnan, r.volumes) && isnan(r.data.g)
+    @test_throws pair CL.michelsen_multiphase_result(mp_pr3, p, T, z, s3, MichelsenMultiPhaseTPFlash(strict = true))
+    @test_logs (:info, pair) match_mode = :any CL.michelsen_multiphase_result(mp_pr3, p, T, z, s3, MichelsenMultiPhaseTPFlash(verbose = true))
+    @test !any(isnan, CL.michelsen_multiphase_result(mp_pr3, p, T, z, s2, MichelsenMultiPhaseTPFlash(strict = true)).fractions)
+    # MultiPhaseTPFlash's
+    ivap = findfirst(==(:vapour), s2.phases)
+    res = CL.FlashResult([copy(c) for c in s3.comps], copy(s3.β), copy(s3.vols), CL.FlashData(p, T, 0.0, ivap))
+    rg = CL.multiphase_gated_result(mp_pr3, p, T, z, res, MultiPhaseTPFlash())
+    @test CL.numphases(rg) == 3 && all(isnan, rg.fractions) && all(isnan, rg.volumes) && isnan(rg.data.g)
+    @test_throws pair CL.multiphase_gated_result(mp_pr3, p, T, z, res, MultiPhaseTPFlash(strict = true))
+end

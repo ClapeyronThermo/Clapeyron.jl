@@ -51,9 +51,10 @@ For equation-of-state models, every result is checked before it is returned (out
 - the material balance closes;
 - the phase volumes, re-solved at the returned compositions, are finite;
 - every component of the feed is present in every phase: a component with a mole fraction of exactly 0 in a phase is not an equilibrium of an equation of state (its fugacity there is 0);
-- max |ln fᵢ(k) - ln fᵢ(1)| ≤ 1e-8 over the phases k ≥ 2 and the components present in phases 1 and k, at those volumes (`K_tol` instead of 1e-8 when it is set above its default).
+- max |ln fᵢ(k) - ln fᵢ(1)| ≤ 1e-8 over the phases k ≥ 2 and the components present in phases 1 and k, at those volumes (`K_tol` instead of 1e-8 when it is set above its default);
+- no two phases coincide: max |xᵢₐ - xᵢᵦ| ≤ 1e-6 and |vₐ/vᵦ - 1| ≤ 1e-6 for no pair of phases, at the re-solved volumes. Two identical phases satisfy every other check; they are not merged but fail the check.
 
-A result that fails only the last two checks is polished first. An absent component gets the mole fraction of equal fugacity with the phase holding most of it, xᵢₖ = xᵢⱼφᵢⱼ/φᵢₖ (phase k renormalised). Then the Gibbs energy is minimised in the mole numbers of all phases at a fixed number of phases, with the material balance of each component solved for the phase holding most of it, scaled variables and Newton steps with a modified Cholesky factorization of the Hessian, accepted only if the Gibbs energy decreases [4, pp. 29-30, eqs. 14-18], [5, ch. 11, eqs. 27-32, pp. 289-290] (a BFGS approximation of the Hessian with `second_order = false`). The polished result is checked again.
+A result that fails only the two fugacity checks (the fourth and fifth) is polished first. An absent component gets the mole fraction of equal fugacity with the phase holding most of it, xᵢₖ = xᵢⱼφᵢⱼ/φᵢₖ (phase k renormalised). Then the Gibbs energy is minimised in the mole numbers of all phases at a fixed number of phases, with the material balance of each component solved for the phase holding most of it, scaled variables and Newton steps with a modified Cholesky factorization of the Hessian, accepted only if the Gibbs energy decreases [4, pp. 29-30, eqs. 14-18], [5, ch. 11, eqs. 27-32, pp. 289-290] (a BFGS approximation of the Hessian with `second_order = false`). The polished result is checked again.
 A result that passes is returned with the re-solved volumes, the Gibbs energy of the returned state, and `vapour_idx` the phase identified as vapour at its own volume (the one with the largest volume if several, -1 if none).
 A result that fails is NaN-filled: NaN phase fractions, compositions, volumes and Gibbs energy, with the phase count of the failed result. With `strict = true`, an error is thrown instead.
 The check does not test stability. Activity-coefficient and other models without a residual Helmholtz energy, and the fluid flashes inside the solid-phase loop, are not checked.
@@ -225,7 +226,7 @@ Output gate and failure contract of `MultiPhaseTPFlash` for equation-of-state mo
 docstring). The compositions of `result` are normalised to mole fractions on a copy, with the phase fractions scaled so
 that the amounts of the components in each phase are unchanged (`multiphase_normalize!`). The phases are labelled at
 their own volumes (`michelsen_root_phase`, the vapour index of `result` where that fails) and checked with
-`multiphase_convergence`. A result that fails only on the fugacities (an absent component or max |Δln f|) is polished
+`multiphase_convergence` with `distinct = true` (two coinciding phases fail, and are not polished). A result that fails only on the fugacities (an absent component or max |Δln f|) is polished
 on a copy (`multiphase_polish!`) and checked again. A passing result is returned with the re-solved volumes, its Gibbs
 energy evaluated at the returned state, and the vapour index of the phase identified as vapour at its own volume (the
 one with the largest volume if several, -1 if none). A failing one is NaN-filled (`multiphase_nan_result`), or an error
@@ -244,14 +245,14 @@ function multiphase_gated_result(model,p,T,z,result::FlashResult,method::MultiPh
     ivap = result.data.vapour_idx
     phases = [multiphase_label(model,T,comps[k],vols[k],k == ivap ? :vapour : :liquid) for k in 1:np]
     lnf_tol = michelsen_lnf_tol(method)
-    failure,lnf_only,vols_new = multiphase_convergence(model,p,T,z,comps,β,vols,phases;lnf_tol)
+    failure,lnf_only,vols_new = multiphase_convergence(model,p,T,z,comps,β,vols,phases;lnf_tol,distinct = true)
     if failure !== nothing && lnf_only
         zn = z ./ sum(z)
         c2 = [copy(c) for c in comps]
         β2 = β ./ sum(β)
         v2 = copy(vols_new)
         out = multiphase_polish!(model,p,T,zn,c2,β2,v2,phases,method)
-        failure2,_,vols2 = multiphase_convergence(model,p,T,zn,c2,β2,v2,phases;lnf_tol)
+        failure2,_,vols2 = multiphase_convergence(model,p,T,zn,c2,β2,v2,phases;lnf_tol,distinct = true)
         method.verbose && @info "MultiPhaseTPFlash: polish of a result with $failure: $(out.iters) Newton steps, " *
             (failure2 === nothing ? "converged" : "not converged ($failure2)")
         if failure2 === nothing
