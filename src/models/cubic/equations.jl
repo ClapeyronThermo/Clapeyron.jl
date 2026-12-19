@@ -448,7 +448,7 @@ function cubic_poly_solver(a,b,p,R,T,u,w,phase)
 
     good_solve_2 = true
     if nr > 1
-        p1 = cubic_p_impl(RT,v2,a,b,u,w)
+        p2 = cubic_p_impl(RT,v2,a,b,u,w)
         abs(p - p2) > εp && (good_solve_2 = false)
     end
 
