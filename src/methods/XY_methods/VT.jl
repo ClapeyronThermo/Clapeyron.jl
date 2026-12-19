@@ -40,4 +40,9 @@ end
 function flash(model,V,T,z = Clapeyron.SA[1.0],args...;kwargs...)
     return Clapeyron.vt_flash(model,V,T,z,args...;kwargs...)
 end
+
+function properties(model,V,T,z = Clapeyron.SA[1.0],args...;kwargs...)
+    result = Clapeyron.vt_flash(model,V,T,z,args...;kwargs...)
+    return Clapeyron.properties(result)
+end
 end #VT module

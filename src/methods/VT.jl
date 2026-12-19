@@ -523,27 +523,22 @@ function VT_fugacity_coefficient(model::EoSModel,V,T,z=SA[1.])
     return _VT_fugacity_coefficient(model,V,T,z)
 end
 
+function _VT_fugacity_coefficient end
+function _VT_fugacity_coefficient! end
+
 #i saw some code that calls only(fugacity_coefficient(model,p,T)).
 #this is specialization for the case of a single component.
+#methods moved to property_solvers/fugacity_coefficient.jl
+
+#=
 function _VT_fugacity_coefficient(model::EoSModel,V,T,z)
     p = pressure(model,V,T,z)
     μ_res = VT_chemical_potential_res(model,V,T,z)
-    R̄ = Rgas(model)
-    Z = p*V/R̄/T/sum(z)
-    return exp.(μ_res ./ R̄ ./ T) ./ Z
-end
+    RT = Rgas(model)*T
+    Z = p*V/RT/sum(z)
+    return exp.(μ_res ./ RT) ./ Z
+end 
 
-function _VT_fugacity_coefficient(model::EoSModel,V,T,z::SingleComp)
-    A,dAdV = f∂fdV_res(model,V,T,z)
-    R̄ = Rgas(model)
-    ∑z= sum(z)
-    p_ideal = ∑z*R̄*T/V
-    p = -dAdV + p_ideal
-    μ_res = muladd(-V,dAdV,A)
-    Z = p*V/R̄/T/sum(z)
-    ϕ = exp(μ_res/R̄/T)/Z
-    return SVector(ϕ)
-end
 
 function VT_fugacity_coefficient!(φ,model::EoSModel,V,T,z=SA[1.],p = pressure(model,V,T,z))
     if isnan(V)
@@ -558,7 +553,7 @@ function VT_fugacity_coefficient!(φ,model::EoSModel,V,T,z=SA[1.],p = pressure(m
     φ ./= Z
     return φ
 end
-
+=#
 function VT_thermodynamic_factor(model::EoSModel, V, T, z)
     N = length(model)
     ∑z = sum(z)
@@ -604,6 +599,11 @@ function VT_∑zlogϕ(model,V,T,z,p = nothing)
     logZ = log1p(PrV/(n*RT))
     ∑zlogϕi = g_res/RT - n*logZ
     return ∑zlogϕi
+end
+
+function _VT_fugacity_coefficient(model::EoSModel,V,T,z::SingleComp)
+    nlnϕ = VT_∑zlogϕ(model,V,T,z)
+    return SVector(exp(nlnϕ/sum(z)))
 end
 
 export pressure

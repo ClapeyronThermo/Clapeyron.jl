@@ -39,6 +39,10 @@ end
 function flash(model,q,T,z = Clapeyron.SA[1.0],args...;kwargs...)
     return Clapeyron.qt_flash(model,q,T,z,args...;kwargs...)
 end
+
+function properties(model,q,T,z = Clapeyron.SA[1.0],args...;kwargs...)
+    return Clapeyron.qt_flash(model,q,T,z,args...;kwargs...) |> Clapeyron.properties
+end
 end #module
 
 function QP_property(model,q,p,z,f::F,T0) where F
@@ -80,5 +84,9 @@ for f in Clapeyron.CLAPEYRON_PROPS
 end
 function flash(model,q,p,z = Clapeyron.SA[1.0],args...;kwargs...)
     return Clapeyron.qp_flash(model,q,p,z,args...;kwargs...)
+end
+
+function properties(model,q,p,z = Clapeyron.SA[1.0],args...;kwargs...)
+    return Clapeyron.qp_flash(model,q,p,z,args...;kwargs...) |> Clapeyron.properties
 end
 end #module
