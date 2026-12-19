@@ -1226,3 +1226,35 @@ end
     # without check_stability a single phase is not verified
     @test CL.michelsen_verify(wc6, p, T, zh, r_v, MichelsenTPFlash(stability = false)) === r_v
 end
+
+# The second-order stage with a component far below 1e-15 in a phase, started without successive substitution
+# (ss_iters = 0, or 1). PR butane/water at 300 K, 1 bar with k = 0.60 (butane at 5e-17 in the water-rich liquid) and
+# k = 0.48 (2e-15), PR methane/butane/water at 300 K, 3 bar with k(butane, water) = 2.0 (butane at 2e-36 in water), and
+# the liquid-liquid split of PR water/hexane at 300 K, 20 bar with k = 0.60 (hexane at 7e-24 in water). In the vapour
+# mole numbers, the liquid amount of a trace is zᵢ - vᵢ, which is lost to rounding below about 1e-15, and the ideal
+# curvature of the trace raised the pivot tolerance of the modified Cholesky factorization above the pivots of the major
+# components (before: the stage stopped at max |Δln f| = 0.9, 0.015 and 1.04, and the extra round of successive
+# substitution rescued the split; the ternary returned NaN). In the mole numbers of both phases, with the dependent
+# phase of each component in the phase holding most of it, the trace amount is a variable itself: the stage converges
+# to the split of the default settings, as its verbose line reports, and no extra round runs.
+@testset "MichelsenTPFlash: the second-order stage converges with traces far below 1e-15 in a phase" begin
+    c4w(k) = (m = PR(["butane", "water"]); CL.set_k!(m, symk(2, [(1,2)=>k])); m)
+    c1c4w = PR(["methane", "butane", "water"]); CL.set_k!(c1c4w, symk(3, [(1,2)=>0.022, (1,3)=>0.50, (2,3)=>2.0]))
+    wc6 = PR(["water", "hexane"]); CL.set_k!(wc6, symk(2, [(1,2)=>0.60]))
+    for (model, p, T, z, trace) in ((c4w(0.60), 1e5, 300.0, [0.5, 0.5], 1e-15), (c4w(0.48), 1e5, 300.0, [0.5, 0.5], 1e-14),
+                                    (c1c4w, 3e5, 300.0, [0.2, 0.3, 0.5], 1e-30), (wc6, 20e5, 300.0, [0.5, 0.5], 1e-20))
+        r_def = tp_flash2(model, p, T, z, MichelsenTPFlash())
+        @test CL.numphases(r_def, true) == 2 && minimum(minimum, r_def.compositions) < trace
+        for ss_iters in (0, 1)
+            logger = Test.TestLogger(min_level = Base.CoreLogging.Info)
+            r = Base.CoreLogging.with_logger(() -> tp_flash2(model, p, T, z, MichelsenTPFlash(; ss_iters, verbose = true)), logger)
+            msgs = [string(l.message) for l in logger.logs]
+            stage = filter(m -> startswith(m, "second-order stage"), msgs)
+            @test !isempty(stage) && occursin("Newton iterations, converged", first(stage))
+            @test !any(m -> occursin("extra round", m) || occursin("did not converge", m), msgs)
+            @test CL.numphases(r, true) == 2 && lnf_spread(model, T, r) < 1e-8
+            @test r.fractions ≈ r_def.fractions atol = 1e-7
+            @test g_rt(model, p, T, r) ≈ g_rt(model, p, T, r_def) atol = 1e-9
+        end
+    end
+end

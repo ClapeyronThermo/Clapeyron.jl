@@ -20,16 +20,22 @@ own flash), after Michelsen [1, 2] and Michelsen & Mollerup [3, ch. 9-10]:
    split depending on the phase of that point.
 3. SS, accelerated every `nacc` iterations with the dominant eigenvalue method [5] (an acceleration is kept only if it
    lowers the Gibbs energy).
-4. If SS has not converged after `ss_iters` iterations: Newton's method on the Gibbs energy in the vapour mole numbers,
-   with a modified Cholesky factorization of the hessian [7], the bounds 0 < nᵥ < z and a backtracking (Armijo) line
-   search [6], so that each Newton step lowers the Gibbs energy. The Newton system is scaled before the factorization
-   with sᵢ = sqrt(zᵢ) (feed amounts): the ideal-mixture diagonal of the hessian, zᵢ/(lᵢvᵢ) with lᵢ, vᵢ the liquid and
-   vapour amounts (the ideal term of [3, ch. 10, eqs. (14), (38)]), becomes zᵢ²/(lᵢvᵢ) = zᵢ²/(xᵢyᵢβ(1-β)), so that the
-   large term of a trace component (about 1/zᵢ unscaled) no longer sets the pivot tolerance of the factorization for all
-   components; the scale does not depend on the iterate, so a start at β ≈ 0 or 1 is not distorted. Where the
-   decrease of a step is below the evaluation noise of the Gibbs energy (near a critical point, or for PC-SAFT, whose
-   noise is about 1e-12), the line search stops early; up to three further Newton steps are then taken, each accepted
-   only if it lowers max |Δln f| and does not raise the Gibbs energy beyond that noise.
+4. If SS has not converged after `ss_iters` iterations: Newton's method on the Gibbs energy in the mole numbers of
+   both phases [2, pp. 29-30, eqs. (14)-(18)], [3, ch. 11, eqs. (27)-(32), pp. 289-290]. The amount of each component
+   in the phase that holds most of it follows from the material balance [2, eqs. (15), (18)], [3, eq. (31)],
+   [8, eq. (31)], so the amount of a component in the phase where it is a trace (a hydrocarbon at 1e-30 in water) is a
+   variable itself, not the difference of two nearly equal amounts. The Newton step uses a modified Cholesky
+   factorization of the hessian [7] (made positive definite where it is not, so that the step is a descent direction),
+   stays inside the bounds nᵢₖ ≥ 0, and a backtracking (Armijo) line search [6] accepts it only if it lowers the Gibbs
+   energy. The Newton system is scaled before the factorization with sqrt(zᵢ) on the mole numbers (feed amounts), and
+   the scaled ideal-solution diagonal is capped at 1e8: without the scale, the rows of a trace component of the feed
+   fall below the pivot tolerance of the factorization; without the cap, a trace in a phase raises that tolerance
+   above the pivots of the major components. Where the decrease of a step is below the evaluation noise of the Gibbs
+   energy (near a critical point, or for PC-SAFT, whose noise is about 1e-12), the line search stops early; up to three
+   further Newton steps are then taken, each accepted only if it lowers max |Δln f| and does not raise the Gibbs energy
+   beyond that noise. With `noncondensables` or `nonvolatiles` (a component kept out of a phase), the Newton stage
+   works in the vapour mole numbers instead, with the same safeguards and the scale sqrt(zᵢ) without a cap. With
+   `second_order = false`, the stage is a BFGS minimisation [6] in the vapour mole numbers.
 5. A split that collapses to one phase in steps 3-4 (also when SS stops unconverged on a phase boundary, β = 0 or 1,
    and step 4 is then not run; for a split from a stationary point, also when it breaks down with β = NaN) is
    restarted once from the stability test if it started from the Wilson K-values. If it started from a stationary
@@ -196,6 +202,7 @@ This value is still useful, but some care is needed while handling this result. 
 5. Crowe, A.M., & Nishio, M. (1975). Convergence promotion in the simulation of chemical processes - the general dominant eigenvalue method. AIChE Journal, 21(3), 528-533. [doi:10.1002/aic.690210314](https://doi.org/10.1002/aic.690210314)
 6. Nocedal, J., & Wright, S.J. (2006). Numerical Optimization, 2nd ed. Springer, New York. [doi:10.1007/978-0-387-40065-5](https://doi.org/10.1007/978-0-387-40065-5)
 7. Holy, T. PositiveFactorizations.jl: positive definite factorization of a symmetric matrix by modifying the diagonal of its LDLᵀ factorization (modified Cholesky). <https://github.com/timholy/PositiveFactorizations.jl>
+8. Hammer, M. (2025, January 03). Thermodynamic equilibrium algorithms - Reimplemented in a new framework. Thermotools memo, Trondheim. <https://github.com/thermotools/thermopack/blob/main/docs/memo/flash/flash.pdf>. Section 2.5, eq. (31), p. 5.
 """
 struct MichelsenTPFlash{T} <: TPFlashMethod
     equilibrium::Symbol
@@ -1191,65 +1198,77 @@ function tp_flash_michelsen(model_full::EoSModel, p, T, z_full, method = Michels
             x,y = update_rr!(x,y,RR,β_result)
         end
 
-        nx = similar(K)
-        ny = similar(K)
-        ny_var0 = y[in_equilibria] * β
-        update_nxy!(nx,ny,ny_var0,z,non_inx,non_iny)
-        in_eq = (in_equilibria,non_inx,non_iny)
-        caches = (nx,ny,vcache,dlnϕ_cache,in_eq,phases)
-        flash_obj = michelsen_optimization_obj(model,p,T,z,caches)
-        ub = similar(ny_var0)
-        ub .= @view z[in_equilibria]
-        lb = similar(ny_var0)
-        lb .= 0
-        if second_order && michelsen_eos(model)
+        if second_order && michelsen_eos(model) && all(in_equilibria)
             #=
-            equation-of-state models: Newton's method in the vapour mole numbers with a modified Cholesky step
-            (PositiveFactorizations: a hessian that is not positive definite is made so, so the step is a descent
-            direction), within the bounds 0 < nᵥ < z (BoundedLineSearch shortens the step to 0.99 of the distance to a
-            bound) and with Armijo backtracking, so every accepted step lowers G. If the line search fails, the
-            optimizer stops at the last accepted point. The gradient is ln fᵢ(y) - ln fᵢ(x) at the volumes of that
-            point: convergence on max|Δln f| <= g_abstol. A stop above g_abstol is the noise floor of G: the line
-            search cannot see a decrease of about |g|²/(2λ) below the evaluation noise of G, which is about 1e-15 for
-            cubics (|g| ~ 1e-9 to 1e-8 near a critical point) but about 1e-12 for PC-SAFT, where G from the value
-            evaluations of the line search and from the hessian evaluation differ at that level (the Newton stage
-            stops at 5.6e-6 on a PC-SAFT vapour-liquid split). michelsen_newton_polish! continues on the
-            gradient below 1e-4: above the PC-SAFT floor with a margin of about 20. What bounds a polish started that
-            far out is its G guard (no step may raise G by more than 1e-12·(1 + |G|), the noise level), not the gate.
-            lnf_err and polish_steps are diagnostics of this branch only; the convergence check of the result is
-            michelsen_converged (tp_flash_michelsen_result).
-            Each Newton system is scaled before its factorization (michelsen_scaled_linsolve!), with a scale fixed by
-            the feed (michelsen_newton_scaling).
+            equation-of-state models, every component in both phases: Newton's method on the Gibbs energy in the mole
+            numbers of both phases, with the dependent phase of each component in the phase holding most of it
+            (michelsen_newton_stage!). It overwrites x and y; the volumes of its last iterate go to vcache. The
+            convergence check of the result is michelsen_converged (tp_flash_michelsen_result).
             =#
-            opt_options = OptimizationOptions(g_abstol = 1e-10,f_abstol = 0.0,f_reltol = 0.0,maxiter = 100)
-            s = michelsen_newton_scaling(ub)
-            linsolve = (d,H,b) -> michelsen_scaled_linsolve!(d,H,b,s)
-            sol = Solvers.optimize(flash_obj, ny_var0, LineSearch(Newton(;linsolve),Solvers.BoundedLineSearch(lb,ub)),opt_options)
-            ny_var = Solvers.x_sol(sol)
-            lnf_err = norm(sol.info.∇fz,Inf) #max|Δln f| at ny_var
-            polish_steps = 0
-            if opt_options.g_abstol < lnf_err < 1e-4
-                ny_var,lnf_err,polish_steps = michelsen_newton_polish!(flash_obj,copy(ny_var),lb,ub,opt_options.g_abstol,linsolve)
-            end
-            verbose && @info "second-order stage: $(sol.info.iter) Newton iterations, $polish_steps polish steps, max|Δln f| = $lnf_err"
+            vcache[] = michelsen_newton_stage!(model,p,T,z,x,y,β,(volx,voly),phases,verbose)
         else
-            opt_options = OptimizationOptions(f_abstol = 0.0,f_reltol = 0.0,g_reltol = K_tol,g_abstol = 1e-8,maxiter = 100)
-            if second_order
-                sol = Solvers.optimize(flash_obj, ny_var0, LineSearch(Newton2(ny_var0),Solvers.BoundedLineSearch(lb,ub)),opt_options)
+            nx = similar(K)
+            ny = similar(K)
+            ny_var0 = y[in_equilibria] * β
+            update_nxy!(nx,ny,ny_var0,z,non_inx,non_iny)
+            in_eq = (in_equilibria,non_inx,non_iny)
+            caches = (nx,ny,vcache,dlnϕ_cache,in_eq,phases)
+            flash_obj = michelsen_optimization_obj(model,p,T,z,caches)
+            ub = similar(ny_var0)
+            ub .= @view z[in_equilibria]
+            lb = similar(ny_var0)
+            lb .= 0
+            if second_order && michelsen_eos(model)
+                #=
+                equation-of-state models with a component kept out of a phase (noncondensables, nonvolatiles) or absent
+                from the feed (zᵢ = 0 in a flash without index reduction), which michelsen_newton_stage! does not take:
+                Newton's method in the vapour mole numbers with a modified Cholesky step
+                (PositiveFactorizations: a hessian that is not positive definite is made so, so the step is a descent
+                direction), within the bounds 0 < nᵥ < z (BoundedLineSearch shortens the step to 0.99 of the distance to a
+                bound) and with Armijo backtracking, so every accepted step lowers G. If the line search fails, the
+                optimizer stops at the last accepted point. The gradient is ln fᵢ(y) - ln fᵢ(x) at the volumes of that
+                point: convergence on max|Δln f| <= g_abstol. A stop above g_abstol is the noise floor of G: the line
+                search cannot see a decrease of about |g|²/(2λ) below the evaluation noise of G, which is about 1e-15 for
+                cubics (|g| ~ 1e-9 to 1e-8 near a critical point) but about 1e-12 for PC-SAFT, where G from the value
+                evaluations of the line search and from the hessian evaluation differ at that level (the Newton stage
+                stops at 5.6e-6 on a PC-SAFT vapour-liquid split). michelsen_newton_polish! continues on the
+                gradient below 1e-4: above the PC-SAFT floor with a margin of about 20. What bounds a polish started that
+                far out is its G guard (no step may raise G by more than 1e-12·(1 + |G|), the noise level), not the gate.
+                lnf_err and polish_steps are diagnostics of this branch only; the convergence check of the result is
+                michelsen_converged (tp_flash_michelsen_result).
+                Each Newton system is scaled before its factorization (michelsen_scaled_linsolve!), with a scale fixed by
+                the feed (michelsen_newton_scaling).
+                =#
+                opt_options = OptimizationOptions(g_abstol = 1e-10,f_abstol = 0.0,f_reltol = 0.0,maxiter = 100)
+                s = michelsen_newton_scaling(ub)
+                linsolve = (d,H,b) -> michelsen_scaled_linsolve!(d,H,b,s)
+                sol = Solvers.optimize(flash_obj, ny_var0, LineSearch(Newton(;linsolve),Solvers.BoundedLineSearch(lb,ub)),opt_options)
+                ny_var = Solvers.x_sol(sol)
+                lnf_err = norm(sol.info.∇fz,Inf) #max|Δln f| at ny_var
+                polish_steps = 0
+                if opt_options.g_abstol < lnf_err < 1e-4
+                    ny_var,lnf_err,polish_steps = michelsen_newton_polish!(flash_obj,copy(ny_var),lb,ub,opt_options.g_abstol,linsolve)
+                end
+                verbose && @info "second-order stage: $(sol.info.iter) Newton iterations, $polish_steps polish steps, max|Δln f| = $lnf_err"
             else
-                sol = Solvers.optimize(flash_obj, ny_var0, LineSearch(Solvers.BFGS(),Solvers.BoundedLineSearch(lb,ub,0.75,Static(1.0))),opt_options)
+                opt_options = OptimizationOptions(f_abstol = 0.0,f_reltol = 0.0,g_reltol = K_tol,g_abstol = 1e-8,maxiter = 100)
+                if second_order
+                    sol = Solvers.optimize(flash_obj, ny_var0, LineSearch(Newton2(ny_var0),Solvers.BoundedLineSearch(lb,ub)),opt_options)
+                else
+                    sol = Solvers.optimize(flash_obj, ny_var0, LineSearch(Solvers.BFGS(),Solvers.BoundedLineSearch(lb,ub,0.75,Static(1.0))),opt_options)
+                end
+                ny_var = Solvers.x_sol(sol)
             end
-            ny_var = Solvers.x_sol(sol)
+            #= TODO: do something with the values of the optimization procedure
+            if abs(sol.info.fx) <= 4*eps(eltype(K))
+
+            elseif sol.info.fx > sol.info.f0 + 4*eps(eltype(K))
+
+            end =#
+            update_nxy!(nx,ny,ny_var,z,non_inx,non_iny)
+            x .= nx ./ sum(nx)
+            y .= ny ./ sum(ny)
         end
-        #= TODO: do something with the values of the optimization procedure
-        if abs(sol.info.fx) <= 4*eps(eltype(K))
-
-        elseif sol.info.fx > sol.info.f0 + 4*eps(eltype(K))
-
-        end =#
-        update_nxy!(nx,ny,ny_var,z,non_inx,non_iny)
-        x .= nx ./ sum(nx)
-        y .= ny ./ sum(ny)
         K .= y ./ x
         β_result = rachfordrice(RR; verbose, K_tol)
         β = β_result.V
@@ -1450,7 +1469,37 @@ function michelsen_split_converged(model,p,T,z,split,lnf_tol)
 end
 
 #=
-Gradient-merit polish of the safeguarded Newton stage of tp_flash_michelsen (equation-of-state models). Near the
+Second-order stage of tp_flash_michelsen for equation-of-state models when every component is in both phases (no
+noncondensables or nonvolatiles, every zᵢ > 0): Newton's method on the Gibbs energy in the mole numbers of the two
+phases, with the dependent phase of each component in the phase holding most of it (multiphase_newton! with x and y,
+merge = false; Michelsen 1982b, pp. 29-30, eqs. (14)-(18); Michelsen & Mollerup 2007, ch. 11, eqs. (27)-(32),
+pp. 289-290; Hammer 2025, eq. (31)). The amount of a component in the phase where it is a trace is then a variable
+itself. In the vapour mole numbers (the stage of a split with noncondensables or nonvolatiles), a liquid trace is zᵢ
+minus its vapour amount, lost to rounding below about 1e-15, and the ideal curvature of a trace with the fixed scale
+sqrt(zᵢ) sets the pivot tolerance of the modified Cholesky factorization above the pivots of the major components
+(the scale of multiphase_newton_scaling! is capped).
+Start: the amounts (1 - β)·Σz·xᵢ and β·Σz·yᵢ (the dependent amounts from the material balance), the volumes `vols` of
+x and y (NaN: none), and the phase labels `phases` of the flash, the roots on which successive substitution solved
+the volumes and on which the convergence check solves them again (for a cubic whose volume is solved from the cached
+T-data of the ∂lnϕ_cache, the label selects the root). Tolerance max|Δln f| ≤ 1e-10 and at most 100 iterations, as
+before. x and y are overwritten with the compositions of the last accepted iterate (unchanged after an invalid
+start); returns its volumes. The caller takes K = y/x and β from Rachford-Rice; the convergence check of the result
+decides (michelsen_converged).
+=#
+function michelsen_newton_stage!(model,p,T,z,x,y,β,vols,phases,verbose)
+    S = sum(z)
+    comps = [x,y] #written in place by multiphase_newton!
+    βk = [(1 - β)*S,β*S]
+    vk = promote_type(typeof(vols[1]),typeof(vols[2]),eltype(x))[vols[1],vols[2]]
+    labels = [phases[1],phases[2]]
+    out = multiphase_newton!(model,p,T,z,comps,βk,vk,labels;g_abstol = 1e-10,maxiter = 100,second_order = true,merge = false)
+    verbose && @info "second-order stage: $(out.iters) Newton iterations, $(out.converged ? "converged" : "not converged"), max|Δln f| = $(out.lnf_err)"
+    return vk[1],vk[2]
+end
+
+#=
+Gradient-merit polish of the safeguarded Newton stage of tp_flash_michelsen in the vapour mole numbers (equation-of-state
+models with noncondensables or nonvolatiles; multiphase_newton! has the same polish). Near the
 solution G is flat to its evaluation noise: the decrease of a Newton step, about |g|²/(2λ) (λ a hessian eigenvalue),
 falls below the noise of G once max|Δln f| ≈ sqrt(noise·λ): 1e-9 to 1e-8 close to a critical point for cubics (noise
 ~1e-15, small λ), about 5e-6 for PC-SAFT (noise ~1e-12). The Armijo test then rejects every step on noise. G cannot
@@ -1489,7 +1538,8 @@ function michelsen_newton_polish!(obj,x,lb,ub,g_abstol,linsolve = NLSolvers.posi
 end
 
 #=
-Scaling of the Newton systems of the second-order stage (equation-of-state models): sᵢ = sqrt(zᵢ), `z` the feed
+Scaling of the Newton systems of the second-order stage in the vapour mole numbers (equation-of-state models with
+noncondensables or nonvolatiles; the base of the capped scale of multiphase_newton_scaling!): sᵢ = sqrt(zᵢ), `z` the feed
 amounts of the components in equilibrium (sᵢ = 1 where sqrt(zᵢ) is not a positive finite number). The ideal-mixture
 part of the hessian of G in the vapour amounts v is zᵢ/(lᵢvᵢ)δᵢⱼ - 1/L - 1/V (lᵢ = zᵢ - vᵢ), built on the ideal term
 of the approximate Jacobian of Michelsen & Mollerup (2007) [3, ch. 10, eqs. (14) and (38)]. Scaled, its diagonal is

@@ -426,14 +426,17 @@
                 @test Clapeyron.Solvers.derivative(vs,1.0) ≈ (vs(1.0 + 1e-4) - vs(1.0 - 1e-4))/2e-4 rtol = 1e-5
             end
         end
-        #a zero-fraction phase with a NaN volume (PC-SAFT water/hexane at 300 K, 1 bar, one liquid from these K-values
-        #under :vle: no vapour root at the incipient composition) keeps it, and g is that of the active phase
+        #a zero-fraction phase with a NaN volume (no root of its phase at its composition) keeps it, and g is that of the
+        #active phase. PC-SAFT water/hexane at 300 K, 1 bar is one liquid from these K-values under :vle; its incipient
+        #phase is given a NaN volume here (the flash finds a vapour root for it)
         wh = PCSAFT(["water","hexane"])
         mwh = MichelsenTPFlash(equilibrium = :vle,K0 = [0.1995806400774344,0.4619434025460447],ss_iters = 0,nacc = 0)
         fwh(T) = Clapeyron.tp_flash2(wh,1e5,T,[0.5,0.5],mwh)
         r = fwh(300.0)
-        rd = fwh(FD.Dual{typeof(FD.Tag(fwh,Float64))}(300.0,1.0))
-        @test r.fractions == [1.0,0.0] && isnan(r.volumes[2]) && isfinite(r.data.g)
+        @test r.fractions == [1.0,0.0] && isfinite(r.data.g)
+        r_nan = Clapeyron.FlashResult(r.compositions,r.fractions,[r.volumes[1],NaN],r.data)
+        Td = FD.Dual{typeof(FD.Tag(fwh,Float64))}(300.0,1.0)
+        rd = Clapeyron.xy_flash_ad(r_nan,(wh,1e5,Td,[0.5,0.5]),(wh,1e5,300.0,[0.5,0.5]),Clapeyron.pressure,Clapeyron.temperature)
         @test isnan(FD.value(rd.volumes[2])) && FD.value.(rd.compositions[2]) == r.compositions[2]
         @test FD.value(rd.data.g) ≈ r.data.g rtol = 1e-12
         gs(T) = fwh(T).data.g
