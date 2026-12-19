@@ -617,6 +617,14 @@ end
     f(T) = tp_flash2(mp_pr4, 20e5, T, [0.30, 0.10, 0.20, 0.40], MichelsenMultiPhaseTPFlash()).fractions[2]
     @test CL.numphases(tp_flash2(mp_pr4, 20e5, 300.0, [0.30, 0.10, 0.20, 0.40], MichelsenMultiPhaseTPFlash())) == 3
     @test CL.ForwardDiff.derivative(f, 300.0) ≈ (f(300.0001) - f(299.9999)) / 2e-4 rtol = 1e-4
+    # a result that fails the output gate is NaN-filled, and so are its derivatives (implicit AD of tp_flash2)
+    z = [0.30, 0.10, 0.20, 0.40]
+    s = CL.michelsen_multiphase_state(mp_pr4, 300.0, tp_flash2(mp_pr4, 20e5, 300.0, z, MichelsenTPFlash()))
+    s.comps[2] .+= [1e-3, -1e-3, 0, 0]                          # vapour: stays positive, breaks the balance
+    rf = CL.michelsen_multiphase_result(mp_pr4, 20e5, 300.0, z, s, MichelsenMultiPhaseTPFlash())
+    @test all(isnan, rf.fractions)
+    fad(T) = CL.xy_flash_ad(rf, (mp_pr4, 20e5, T, z), (mp_pr4, 20e5, 300.0, z), CL.pressure, CL.temperature).fractions[1]
+    @test isnan(CL.ForwardDiff.derivative(fad, 300.0))
 end
 
 # BigFloat temperature, pressure and feed: a two-phase state (PR CO2/H2O/CH4, 320 K, 40 bar, vapour-liquid) and a

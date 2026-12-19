@@ -475,10 +475,11 @@
 
     @testset "Implicit AD keeps the vapour index of the result" begin
         FD = Clapeyron.ForwardDiff
-        #PR methane/CO2/butane/water. Two phases: ethane/propane at 200 K, 1 bar, and this mixture at 20 bar, 300 K;
-        #three phases: this mixture at 10 bar, 300 K, which MultiPhaseTPFlash gives (the other methods give two). The
-        #vapour phase of the primal result of MultiPhaseTPFlash at 200 K, 1 bar is the first one: the phases of the
-        #result under ForwardDiff are in order of volume, and the vapour index follows
+        #PR methane/CO2/butane/water. Two phases: ethane/propane at 200 K, 1 bar, and this mixture at 20 bar, 300 K
+        #(three with MichelsenMultiPhaseTPFlash); three phases: this mixture at 10 bar, 300 K, which MultiPhaseTPFlash and
+        #MichelsenMultiPhaseTPFlash give (the other methods give two). The vapour phase of the primal result of
+        #MultiPhaseTPFlash at 200 K, 1 bar is the first one: the phases of the result under ForwardDiff are in order of
+        #volume, and the vapour index follows
         symk(n,pairs) = (k = zeros(n,n); for ((i,j),v) in pairs; k[i,j] = v; k[j,i] = v; end; k)
         m4 = PR(["methane","carbon dioxide","butane","water"])
         Clapeyron.set_k!(m4,symk(4,[(1,2)=>0.10,(1,3)=>0.022,(1,4)=>0.50,(2,3)=>0.12,(2,4)=>0.19,(3,4)=>0.48]))
@@ -486,7 +487,7 @@
         m2 = PR(["ethane","propane"])
         states = ((m2,1e5,200.0,[0.5,0.5]),(m4,20e5,300.0,z4),(m4,10e5,300.0,z4))
         nphases = Int[]
-        for method in (MichelsenTPFlash(),MultiPhaseTPFlash(),RRTPFlash()), (model,p,T,z) in states
+        for method in (MichelsenTPFlash(),MultiPhaseTPFlash(),RRTPFlash(),MichelsenMultiPhaseTPFlash()), (model,p,T,z) in states
             r = Clapeyron.tp_flash2(model,p,T,z,method)
             push!(nphases,length(r.fractions))
             fT(T) = Clapeyron.tp_flash2(model,p,T,z,method)
@@ -503,7 +504,7 @@
         m2 = PR(["ethane","propane"])
         z2 = [0.5,0.5]
         #a NaN temperature or pressure gives a NaN result, and NaN derivatives (not 0)
-        for method in (MichelsenTPFlash(),MultiPhaseTPFlash(),RRTPFlash())
+        for method in (MichelsenTPFlash(),MultiPhaseTPFlash(),RRTPFlash(),MichelsenMultiPhaseTPFlash())
             @test all(isnan,Clapeyron.tp_flash2(m2,1e5,NaN,z2,method).fractions)
             @test isnan(Clapeyron.Solvers.derivative(T -> Clapeyron.tp_flash2(m2,1e5,T,z2,method).fractions[1],NaN))
             @test isnan(Clapeyron.Solvers.derivative(p -> Clapeyron.tp_flash2(m2,p,200.0,z2,method).fractions[1],NaN))
