@@ -6,7 +6,7 @@ include(joinpath(@__DIR__, "tp_flash_benchmark.jl"))
 function _argval(key::String; default = nothing)
     prefix = "--$key="
     for a in ARGS
-        startswith(a, prefix) && return a[length(prefix) + 1:end]
+        startswith(a, prefix) && return a[(length(prefix) + 1):end]
     end
     return default
 end

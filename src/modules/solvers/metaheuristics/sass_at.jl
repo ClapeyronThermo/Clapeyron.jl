@@ -28,51 +28,51 @@ mutable struct Arch
 end
 
 struct SASSConfig
-    max_npop         :: Int
-    min_npop         :: Int
-    max_nfes         :: Int
-    stagnation_evals :: Int
-    stagnation_tol   :: Float64
-    pbestratio       :: Float64
-    Ar               :: Float64
-    Ms               :: Int
-    dim              :: Int
-    lb               :: Vector{Float64}
-    ub               :: Vector{Float64}
-    seed             :: Int
+    max_npop::Int
+    min_npop::Int
+    max_nfes::Int
+    stagnation_evals::Int
+    stagnation_tol::Float64
+    pbestratio::Float64
+    Ar::Float64
+    Ms::Int
+    dim::Int
+    lb::Vector{Float64}
+    ub::Vector{Float64}
+    seed::Int
 end
 
 mutable struct SASSState
-    gen              :: Int
-    npop             :: Int
-    nfes             :: Int
-    stagnation_count :: Int
-    rng              :: MersenneTwister
+    gen::Int
+    npop::Int
+    nfes::Int
+    stagnation_count::Int
+    rng::MersenneTwister
 
     # populations
-    x        :: Matrix{Float64}
-    x_new    :: Matrix{Float64}
-    x_shadow :: Matrix{Float64}
-    y        :: Vector{Float64}         # previous generation fitness (baseline)
-    curr_y2  :: Vector{Float64}         # current generation collected fitness
+    x::Matrix{Float64}
+    x_new::Matrix{Float64}
+    x_shadow::Matrix{Float64}
+    y::Vector{Float64}         # previous generation fitness (baseline)
+    curr_y2::Vector{Float64}         # current generation collected fitness
 
     # memory and archive
-    arch   :: Arch
-    ci     :: Vector{Float64}
-    rd     :: Vector{Float64}
-    mem_c̄  :: Vector{Float64}
-    mem_rd :: Vector{Float64}
+    arch::Arch
+    ci::Vector{Float64}
+    rd::Vector{Float64}
+    mem_c̄::Vector{Float64}
+    mem_rd::Vector{Float64}
 
     # best tracking
-    best_x       :: Vector{Float64}
-    best_y       :: Float64
-    best_y_trace :: Vector{Float64}
+    best_x::Vector{Float64}
+    best_y::Float64
+    best_y_trace::Vector{Float64}
 
     # ask–tell bookkeeping
-    is_pending  :: Bool
-    pending_col :: Int
-    pending_x   :: Vector{Float64}
-    eval_col    :: Int                    # next column to evaluate (1..npop)
+    is_pending::Bool
+    pending_col::Int
+    pending_x::Vector{Float64}
+    eval_col::Int                    # next column to evaluate (1..npop)
 end
 
 mutable struct SASSWorkspace
@@ -80,9 +80,9 @@ mutable struct SASSWorkspace
 end
 
 mutable struct SASS
-    config  :: SASSConfig
-    state   :: SASSState
-    buffers :: SASSWorkspace
+    config::SASSConfig
+    state::SASSState
+    buffers::SASSWorkspace
 end
 
 function SASS(
@@ -176,15 +176,17 @@ end
     return r1, r2, r3
 end
 
-"Orthogonal matrix approx"
+"""
+Orthogonal matrix approx
+"""
 function rand_orth_mat(rng::AbstractRNG, n::Integer, t::Real)
     R = Matrix{Float64}(I, n, n)
     l = randperm(rng, n)
-    for i = 1:2:n-1
+    for i = 1:2:(n - 1)
         R[l[i], l[i]] = sin(t)
-        R[l[i+1], l[i+1]] = sin(t)
-        R[l[i], l[i+1]] = cos(t)
-        R[l[i+1], l[i]] = -cos(t)
+        R[l[i + 1], l[i + 1]] = sin(t)
+        R[l[i], l[i + 1]] = cos(t)
+        R[l[i + 1], l[i]] = -cos(t)
     end
     return R
 end
@@ -193,7 +195,7 @@ function upd_arch!(rng::AbstractRNG, arch::Arch, x::AbstractMatrix, funvalue::Ab
     arch.max_npop == 0 && return
     size(x, 2) == length(funvalue) || throw(DimensionMismatch("size(x, 2) != length(funvalue)"))
     pop_all = [arch.x x]
-    pop_all = unique(pop_all, dims=2)
+    pop_all = unique(pop_all, dims = 2)
     actualPop = size(pop_all, 2)
     if actualPop <= arch.max_npop
         arch.x = pop_all
@@ -267,7 +269,7 @@ function _finalize_generation!(sa::SASS)
         plan_popSize = max(plan_popSize, c.min_npop)
         if npop > plan_popSize
             sorted_indices = sortperm!(b.perm_buf, s.y)
-            to_remove = sort!(view(sorted_indices, plan_popSize+1:npop))
+            to_remove = sort!(view(sorted_indices, (plan_popSize + 1):npop))
             deleteat!(s.y, to_remove)
             resize!(b.perm_buf, plan_popSize)
             survivors = sort!(b.perm_buf)
@@ -289,7 +291,7 @@ function _finalize_generation!(sa::SASS)
     MUci = s.mem_c̄[mem_rand_index]
     MUrd = s.mem_rd[mem_rand_index]
     s.rd = 0.1randn(rng) .+ MUrd
-    s.rd[MUrd.==-1] .= 0
+    s.rd[MUrd .== -1] .= 0
     clamp!(s.rd, 0, 1)
     r_ci = rand(rng, s.npop)
     s.ci = @. MUci + 0.1 * tan(π * (r_ci - 0.5))

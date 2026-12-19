@@ -69,15 +69,15 @@ include("base/eosshow.jl")
 include("database/ClapeyronParam.jl")
 
 #check models/CompositeModel/CompositeModel.jl
-struct CompositeModel{𝔽,𝕊} <: EoSModel
+struct CompositeModel{𝔽, 𝕊} <: EoSModel
     components::Vector{String}
     fluid::𝔽
     solid::𝕊
-    mapping::Union{Vector{Pair{Vector{Tuple{String,Int64}},Tuple{String,Int64}}},Nothing}
+    mapping::Union{Vector{Pair{Vector{Tuple{String, Int64}}, Tuple{String, Int64}}}, Nothing}
     solid_reference_state::ReferenceState
 end
 
-struct PTFlashWrapper{T,T2,R,S} <: EoSModel
+struct PTFlashWrapper{T, T2, R, S} <: EoSModel
     components::Vector{String}
     model::T
     pures::T2
@@ -93,7 +93,7 @@ include("utils/recombine.jl")
 include("database/combiningrules.jl")
 
 #general DB files
-using Tables,CSV
+using Tables, CSV
 
 #used for reading multiparameter json files
 using JSON
@@ -104,8 +104,6 @@ include("database/ParamOptions.jl")
 include("database/database.jl")
 #transform Tables.jl tables to Clapeyron csv files
 include("database/UserReader.jl")
-
-
 
 #macros, used for defining models
 include("utils/macros.jl")
@@ -125,7 +123,6 @@ include("utils/acceleration_ss.jl")
 #Clapeyron methods (AD, property solvers, etc)
 include("methods/methods.jl")
 
-
 #=
 the dependency chain is the following:
 base --> database(params)  -|-> split_model --> methods -|-> models
@@ -133,7 +130,6 @@ base --> database(params)  -|-> split_model --> methods -|-> models
 =#
 
 #Clapeyron EoS collection
-
 
 include("models/ideal/ideal.jl")
 include("models/ideal/BasicIdeal.jl")
@@ -323,8 +319,6 @@ include("models/SAFT/CPA/variants/eCPA.jl")
 include("models/AnalyticalSLV/AnalyticalSLV.jl")
 
 include("estimation/estimation.jl")
-
-
 
 #precompile workload. should be loaded at the end
 #include("precompile.jl")
