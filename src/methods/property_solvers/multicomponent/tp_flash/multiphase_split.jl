@@ -310,10 +310,11 @@ composition, fraction, volume and volume root (`:liquid`, `:vapour`) of phase `k
   equation-of-state model (the fugacity of `i` in phase `k` is 0, in the other phases it is not);
 - max over the phases `k ≥ 2` and the components present in phases 1 and `k` of `|ln fᵢ(k) − ln fᵢ(1)|` ≤ `lnf_tol`, at
   those volumes;
-- with `distinct = true`, no two phases coincide: for every pair `a < b`, `multiphase_coincide` at its defaults
+- with `distinct = true`, no two phases with a positive fraction coincide: for every pair `a < b` with `βₐ > 0` and `β_b > 0`,
+  `multiphase_coincide` at its defaults
   (max |xᵢₐ − xᵢᵦ| ≤ 1e-6 and |vₐ/v_b − 1| ≤ 1e-6, at the solved volumes) is false. The first coinciding pair fails with
   "phases a and b coincide". Two identical phases satisfy every other check, so the output gates of the flashes
-  ask for this one; with `distinct = false` (the default) it is not made.
+  ask for this one (a phase with a zero fraction, the incipient phase of a one-phase result, holds no amount and may equal another); with `distinct = false` (the default) it is not made.
 
 `failure` is `nothing` if every check passed, otherwise the failed criterion as a message ("component i absent from
 phase k" for an absent component). `lnf_only` is `true` exactly when every check passed except the fugacity checks (an
@@ -349,7 +350,7 @@ function multiphase_convergence(model,p,T,z,comps,β,vols,phases;lnf_tol = MICHE
     lnf_err <= lnf_tol || return "max |Δln f| = $lnf_err",true,vols_new
     if distinct
         for a in 1:F, b in (a + 1):F
-            multiphase_coincide(comps[a],comps[b],vols_new[a],vols_new[b]) && return "phases $a and $b coincide",false,vols_new
+            β[a] > 0 && β[b] > 0 && multiphase_coincide(comps[a],comps[b],vols_new[a],vols_new[b]) && return "phases $a and $b coincide",false,vols_new
         end
     end
     return nothing,false,vols_new

@@ -996,3 +996,20 @@ end
         @test ret(s2, G2, b, MichelsenMultiPhaseTPFlash(strict = true), nothing).compositions == CL.michelsen_multiphase_result(mp_pr4, p, T, z, s2, MichelsenMultiPhaseTPFlash(strict = true)).compositions
     end
 end
+
+@testset "output gate: a phase with a zero fraction is not a coinciding phase (PR CO2/H2O/CH4, 320 K, 40 bar)" begin
+    # a single phase with an incipient copy of itself (β = 0), as MultiPhaseTPFlash returns a one-phase result
+    p, T = 40e5, 320.0
+    r2 = tp_flash2(mp_pr3, p, T, [0.60, 0.35, 0.05], MichelsenTPFlash())
+    s2 = CL.michelsen_multiphase_state(mp_pr3, T, r2)
+    il = findfirst(==(:liquid), s2.phases)
+    x, v = s2.comps[il], s2.vols[il]
+    comps, β, vols, phases = [copy(x), copy(x)], [1.0, 0.0], [v, v], [:liquid, :liquid]
+    @test CL.multiphase_convergence(mp_pr3, p, T, x, comps, β, vols, phases; distinct = true)[1] === nothing
+    res = CL.FlashResult([copy(x), copy(x)], [1.0, 0.0], [v, v], CL.FlashData(p, T, 0.0, -1))
+    rg = CL.multiphase_gated_result(mp_pr3, p, T, x, res, MultiPhaseTPFlash(strict = true))
+    @test !any(isnan, rg.fractions) && rg.fractions == [1.0, 0.0]
+    # with an amount in both, the same pair fails
+    β2 = [0.5, 0.5]
+    @test CL.multiphase_convergence(mp_pr3, p, T, x, comps, β2, vols, phases; distinct = true)[1] == "phases 1 and 2 coincide"
+end

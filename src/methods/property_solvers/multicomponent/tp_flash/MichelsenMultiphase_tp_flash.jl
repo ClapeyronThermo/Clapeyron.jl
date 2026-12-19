@@ -117,7 +117,7 @@ compositions are finite and the phase fractions are not negative; the material b
 solved again at the returned compositions on the root identified at the phase's volume, are finite; every component of
 the feed is present in every phase; and max |ln fᵢ(k) - ln fᵢ(1)| ≤ 1e-8 over the phases k ≥ 2 and the components
 present in phases 1 and k, at those volumes (`K_tol` instead of 1e-8 when it is set above its default); and no two
-phases coincide (max |xᵢₐ - xᵢᵦ| ≤ 1e-6 and |vₐ/vᵦ - 1| ≤ 1e-6, at the solved volumes: two identical phases satisfy
+phases with a positive fraction coincide (max |xᵢₐ - xᵢᵦ| ≤ 1e-6 and |vₐ/vᵦ - 1| ≤ 1e-6, at the solved volumes: two identical phases satisfy
 every other check, and are not merged but fail). A result that
 fails is NaN-filled: NaN phase fractions, compositions, volumes and Gibbs energy, with the phase count of the failed
 result. So is a failed two-phase start (step 1). With `strict = true`, an error is thrown instead.
