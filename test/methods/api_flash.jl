@@ -403,6 +403,31 @@
         end
     end
 
+    @testset "Implicit AD keeps the vapour index of the result" begin
+        FD = Clapeyron.ForwardDiff
+        #PR methane/CO2/butane/water. Two phases: ethane/propane at 200 K, 1 bar, and this mixture at 20 bar, 300 K;
+        #three phases: this mixture at 10 bar, 300 K, which MultiPhaseTPFlash gives (the other methods give two). The
+        #vapour phase of the primal result of MultiPhaseTPFlash at 200 K, 1 bar is the first one: the phases of the
+        #result under ForwardDiff are in order of volume, and the vapour index follows
+        symk(n,pairs) = (k = zeros(n,n); for ((i,j),v) in pairs; k[i,j] = v; k[j,i] = v; end; k)
+        m4 = PR(["methane","carbon dioxide","butane","water"])
+        Clapeyron.set_k!(m4,symk(4,[(1,2)=>0.10,(1,3)=>0.022,(1,4)=>0.50,(2,3)=>0.12,(2,4)=>0.19,(3,4)=>0.48]))
+        z4 = [0.3,0.1,0.2,0.4]
+        m2 = PR(["ethane","propane"])
+        states = ((m2,1e5,200.0,[0.5,0.5]),(m4,20e5,300.0,z4),(m4,10e5,300.0,z4))
+        nphases = Int[]
+        for method in (MichelsenTPFlash(),MultiPhaseTPFlash(),RRTPFlash()), (model,p,T,z) in states
+            r = Clapeyron.tp_flash2(model,p,T,z,method)
+            push!(nphases,length(r.fractions))
+            fT(T) = Clapeyron.tp_flash2(model,p,T,z,method)
+            fp(p) = Clapeyron.tp_flash2(model,p,T,z,method)
+            @test r.data.vapour_idx > 0
+            @test fT(FD.Dual{typeof(FD.Tag(fT,Float64))}(T,1.0)).data.vapour_idx == r.data.vapour_idx
+            @test fp(FD.Dual{typeof(FD.Tag(fp,Float64))}(p,1.0)).data.vapour_idx == r.data.vapour_idx
+        end
+        @test 2 in nphases && 3 in nphases
+    end
+
     @testset "Implicit AD of a single-phase result: zero-fraction phases" begin
         #PR methane/propane at 300 K, 10 bar is one vapour. With a dual pressure or temperature, the zero-fraction phase
         #keeps the composition and volume of the Float64 result (before: the feed and the volume of the active phase),

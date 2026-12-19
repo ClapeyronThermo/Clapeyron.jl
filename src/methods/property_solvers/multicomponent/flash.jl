@@ -754,10 +754,15 @@ function xy_flash_ad(result,tup,tup_primal,spec1,spec2)
             ∂p = pressure(model,∂volumes[end],∂T,∂comps[end])
         end
 
+        #the phase identification of the primal result is kept: xy_input_to_result returns the phases in order of
+        #increasing volume, which can differ from the order of the primal result
+        perm = sortperm(xy_input_to_flash_vars(∂x,np,nc)[3])
+        vapour_phase_index = result.data.vapour_idx > 0 ? findfirst(==(result.data.vapour_idx),perm) : result.data.vapour_idx
+        solid_phase_index = result.data.solid_idx
         if result.data.g isa Number && !isnan(result.data.g)
-            return FlashResult(model,∂p,∂T,∂comps,∂β,∂volumes,sort = false)
+            return FlashResult(model,∂p,∂T,∂comps,∂β,∂volumes;sort = false,vapour_phase_index,solid_phase_index)
         end
-        return FlashResult(∂comps,∂β,∂volumes,FlashData(∂p,∂T))
+        return FlashResult(∂comps,∂β,∂volumes,FlashData(∂p,∂T,zero(∂p),vapour_phase_index,solid_phase_index))
     end
     return result
 end
@@ -832,11 +837,12 @@ function xy_flash_ad1(result,tup,tup_primal,spec1,spec2)
         ∂p = pressure(model,∂v,∂T,∂comp1)
     end
 
-    ∂result = FlashResult(∂comps,∂β,∂volumes,FlashData(∂p,∂T))
+    vapour_phase_index,solid_phase_index = result.data.vapour_idx,result.data.solid_idx
+    ∂result = FlashResult(∂comps,∂β,∂volumes,FlashData(∂p,∂T,zero(∂p),vapour_phase_index,solid_phase_index))
     if result.data.g isa Number && !isnan(result.data.g)
         #g of the active phase: a zero-fraction phase adds nothing, also when its volume is NaN (no root of its phase)
         ∂g = gibbs_energy(model,∂result,i)/(sum(∂β)*Rgas(model)*∂T)
-        return FlashResult(model,∂p,∂T,∂comps,∂β,∂volumes,∂g,sort = false)
+        return FlashResult(model,∂p,∂T,∂comps,∂β,∂volumes,∂g;sort = false,vapour_phase_index,solid_phase_index)
     end
 
     return ∂result
