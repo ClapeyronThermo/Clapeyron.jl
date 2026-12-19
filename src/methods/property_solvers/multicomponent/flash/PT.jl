@@ -34,6 +34,7 @@ end
 #default
 include("../tp_flash/DifferentialEvolutiontp_flash.jl")
 include("../tp_flash/michelsen_base.jl")
+include("../tp_flash/gibbs_newton.jl")
 include("../tp_flash/Michelsentp_flash.jl")
 include("../tp_flash/RachfordRicetp_flash.jl")
 include("../tp_flash/MCFlashJL.jl")
