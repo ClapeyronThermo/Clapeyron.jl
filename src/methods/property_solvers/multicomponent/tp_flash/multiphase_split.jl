@@ -294,6 +294,12 @@ function multiphase_rr_ΔQ(α, ΣΔβ, r, z, β, Δβ, active, kzero, e, Ẽ)
     return ΔQ
 end
 
+#relative tolerance of the material balance of the F-phase solve and of its output gate (material_balance_rr_converged):
+#sqrt(eps(Float64)) for every number type, as the fugacity tolerance MICHELSEN_LNF_TOL is. The default of
+#material_balance_rr_converged, sqrt(eps) of the number type, is the same for Float64; for BigFloat (4e-39) it is out of
+#reach of the successive substitution, which normalises its compositions to the tolerance of its Rachford-Rice
+const MULTIPHASE_BALANCE_TOL = sqrt(eps(Float64))
+
 """
     multiphase_convergence(model, p, T, z, comps, β, vols, phases; lnf_tol = MICHELSEN_LNF_TOL, distinct = false)
         -> (failure::Union{Nothing,String}, lnf_only::Bool, vols_new::Vector)
@@ -302,7 +308,8 @@ Output gate of an F-phase flash result (`F = length(β)`): `comps[k]`, `β[k]`, 
 composition, fraction, volume and volume root (`:liquid`, `:vapour`) of phase `k`, `z` the feed. The checks, in order:
 - all phase fractions and compositions finite;
 - `βₖ ≥ 0`;
-- the material balance closes (`material_balance_rr_converged` with the vector of `β`);
+- the material balance closes (`material_balance_rr_converged` with the vector of `β`, to the relative tolerance
+  `MULTIPHASE_BALANCE_TOL`);
 - every phase has a finite volume, solved at its composition starting from `vols[k]`, on the root of the phase identified
   at `vols[k]` (`michelsen_root_phase`; `phases[k]` where that fails, or if `vols[k]` is not finite): a cubic equation of
   state chooses its root by the phase, not by the starting volume;
@@ -329,7 +336,7 @@ function multiphase_convergence(model,p,T,z,comps,β,vols,phases;lnf_tol = MICHE
     for k in 1:F
         β[k] >= 0 || return "negative phase fraction (β[$k] = $(β[k]))",false,vols_new
     end
-    material_balance_rr_converged(comps,z,β) || return "material balance not closed",false,vols_new
+    material_balance_rr_converged(comps,z,β,sum(z),MULTIPHASE_BALANCE_TOL) || return "material balance not closed",false,vols_new
     lnf = Vector{Vector{TT}}(undef,F)
     for k in 1:F
         phase = multiphase_label(model,T,comps[k],vols[k],phases[k])

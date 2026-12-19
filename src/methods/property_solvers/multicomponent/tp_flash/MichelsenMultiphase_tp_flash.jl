@@ -405,7 +405,7 @@ function michelsen_multiphase_round!(state,model,p,T,zn,method,itss,cache)
     #3. a valid state, and the output gate after a converged SS
     act = findall(>(0),β)
     valid = all(isfinite,β) && all(>=(0),β) && all(c -> all(isfinite,c),comps) && !isempty(act) &&
-            material_balance_rr_converged(comps[act],zn,β[act])
+            material_balance_rr_converged(comps[act],zn,β[act],sum(zn),MULTIPHASE_BALANCE_TOL)
     if !valid
         verbose && @info "michelsen_multiphase_solve!: no valid state after SS (non-finite values, a negative fraction or an open material balance)"
         return :failed

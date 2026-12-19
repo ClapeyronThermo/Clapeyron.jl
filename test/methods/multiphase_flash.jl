@@ -619,6 +619,22 @@ end
     @test CL.ForwardDiff.derivative(f, 300.0) ≈ (f(300.0001) - f(299.9999)) / 2e-4 rtol = 1e-4
 end
 
+# BigFloat temperature, pressure and feed: a two-phase state (PR CO2/H2O/CH4, 320 K, 40 bar, vapour-liquid) and a
+# three-phase state (PR CH4/CO2/nC4/H2O, 300 K, 20 bar, vapour-liquid-liquid). The results are BigFloat, pass the output
+# gate (its material balance tolerance does not depend on the number type) and agree with the Float64 results
+@testset "MichelsenMultiPhaseTPFlash: BigFloat inputs" begin
+    for (model, p, T, z, np) in ((mp_pr3, 40e5, 320.0, [0.60, 0.35, 0.05], 2), (mp_pr4, 20e5, 300.0, [0.30, 0.10, 0.20, 0.40], 3))
+        pb, Tb, zb = big(p), big(T), big.(z)
+        r = tp_flash2(model, pb, Tb, zb, MichelsenMultiPhaseTPFlash(strict = true))
+        r64 = tp_flash2(model, p, T, z, MichelsenMultiPhaseTPFlash())
+        @test eltype(r.fractions) == BigFloat && CL.numphases(r) == np == CL.numphases(r64)
+        phases = [CL.VT_identify_phase(model, r.volumes[k], Tb, r.compositions[k]) for k in eachindex(r.fractions)]
+        @test CL.multiphase_convergence(model, pb, Tb, zb, r.compositions, r.fractions, r.volumes, phases; distinct = true)[1] === nothing
+        @test mp_lnf_spread(model, Tb, r) <= 1e-8 && mp_balance(r, zb) < 1e-10
+        @test sort(Float64.(r.fractions)) ≈ sort(r64.fractions) atol = 1e-12
+    end
+end
+
 @testset "MichelsenMultiPhaseTPFlash: a removal step merges coinciding phases and deletes inactive ones" begin
     p, T, z = 40e5, 320.0, [0.60, 0.35, 0.05]
     r = tp_flash2(mp_pr3, p, T, z, MichelsenTPFlash())                # stable vapour-liquid split
