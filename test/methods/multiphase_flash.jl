@@ -683,6 +683,56 @@ end
     end
 end
 
+# The stability test of step 2 checks the volume root of every phase, as the verification of MichelsenTPFlash does
+# (PR water/hexane, kᵢⱼ = 0.48, 300 K, 1 bar). The split of MichelsenTPFlash before its verification is a metastable
+# vapour-liquid split: its hexane-rich phase is on its vapour root, 1.31 RT per mole above its liquid root. With hexane
+# exactly absent from the water-rich liquid (the test from it runs on water alone and has no trial phase), only the root
+# check shows the instability; its trial phase is the hexane-rich phase on its liquid root. The hexane-rich feed
+# z = [1e-4, 1 - 1e-4] (one liquid) as a single phase on its vapour root, 1.47 RT per mole above its liquid root: the
+# root check of the single phase. From these starts the method never returns a stable result with a phase on a volume
+# root that is not its lowest-Gibbs root
+@testset "MichelsenMultiPhaseTPFlash: the stability test checks the volume root of every phase" begin
+    wc6 = PR(["water", "hexane"]); CL.set_k!(wc6, mp_symk(2, [(1,2)=>0.48]))
+    p, T = 1e5, 300.0
+    root_of(r, k) = CL.VT_identify_phase(wc6, r.volumes[k], T, r.compositions[k])
+    on_lowest_root(r) = all(k -> iszero(r.fractions[k]) ||
+                            CL.multiphase_root_trial(wc6, p, T, [r.compositions[k]], [r.volumes[k]], [root_of(r, k)]) === nothing, eachindex(r.fractions))
+    # a split with a phase on its vapour root
+    z = [0.5, 0.5]
+    r_split, _, _ = CL.tp_flash_michelsen_result(wc6, p, T, z, MichelsenTPFlash())     # before the verification
+    (x, y), (vx, vy) = r_split.compositions, r_split.volumes
+    gyl, vyl = CL.modified_gibbs(wc6, p, T, y, :liquid)
+    gyv, _ = CL.modified_gibbs(wc6, p, T, y, :vapour, vy)
+    @test r_split.data.vapour_idx == 2 && gyl < gyv - 1
+    st = CL.multiphase_split_tpd(wc6, p, T, [[1.0, 0.0], copy(y)], [vx, vy], [:liquid, :vapour])
+    @test st !== nothing && isapprox(st.tm, gyl - gyv, rtol = 1e-10) && st.w == y && st.phase == :liquid && isapprox(st.v, vyl, rtol = 1e-10)
+    r0 = CL.FlashResult([[1.0, 0.0], copy(y)], copy(r_split.fractions), [vx, vy], CL.FlashData(p, T, r_split.data.g, 2))
+    rlle = tp_flash2(wc6, p, T, z, MichelsenTPFlash(equilibrium = :lle))
+    for start in (r_split, r0), m in (MichelsenMultiPhaseTPFlash(), MichelsenMultiPhaseTPFlash(strict = true))
+        r = CL.michelsen_multiphase_from_start(wc6, p, T, z, start, m)
+        @test CL.numphases(r, true) == 2 && r.data.vapour_idx == -1 && on_lowest_root(r)
+        @test r.data.g ≈ rlle.data.g rtol = 1e-10
+    end
+    # a single phase on its vapour root
+    zh = [1e-4, 1 - 1e-4]
+    vl, vv = volume(wc6, p, T, zh, phase = :liquid), volume(wc6, p, T, zh, phase = :vapour)
+    gl, gv = first(CL.modified_gibbs(wc6, p, T, zh, :liquid, vl)), first(CL.modified_gibbs(wc6, p, T, zh, :vapour, vv))
+    start = CL.FlashResult([copy(zh), copy(zh)], [0.0, 1.0], [vl, vv], CL.FlashData(p, T, 0.0, 2))
+    s = CL.michelsen_multiphase_single_state(wc6, T, zh, start)
+    @test s.phases == [:vapour] && s.vols == [vv]
+    rt = CL.multiphase_root_trial(wc6, p, T, s.comps, s.vols, s.phases)
+    @test rt !== nothing && isapprox(rt.tm, gl - gv, rtol = 1e-10) && rt.tm < -1 && rt.w == zh && rt.phase == :liquid && isapprox(rt.v, vl, rtol = 1e-10)
+    st1 = CL.multiphase_split_tpd(wc6, p, T, s.comps, s.vols, s.phases; β = s.β)
+    @test st1 !== nothing && st1.tm <= rt.tm                                              # the lowest tm of all trial phases
+    rref = tp_flash2(wc6, p, T, zh, MichelsenTPFlash())                                # the single liquid
+    for m in (MichelsenMultiPhaseTPFlash(), MichelsenMultiPhaseTPFlash(strict = true))
+        r = CL.michelsen_multiphase_from_start(wc6, p, T, zh, start, m)
+        i = findfirst(>(0), r.fractions)
+        @test CL.numphases(r, true) == 1 && on_lowest_root(r) && root_of(r, i) == :liquid
+        @test isapprox(r.volumes[i], vl, rtol = 1e-8) && r.compositions[i] ≈ zh && isapprox(r.data.g, rref.data.g, rtol = 1e-10)
+    end
+end
+
 # The start's split can hold a component of the feed as exactly 0 (PR water/hexane, kᵢⱼ 0.48, 300 K, 1 bar, ss_iters = 4:
 # hexane 0.0 in the water-rich liquid of the metastable vapour-liquid split). Step 2 gives it the composition of equal
 # fugacity and finds the hexane-rich liquid: the liquid-liquid split, G/RT -2.51740

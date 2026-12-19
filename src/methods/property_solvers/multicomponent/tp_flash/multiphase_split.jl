@@ -458,6 +458,12 @@ reference phase and K-value starts on the other phases; same solver, same trivia
 liquid), else the phase with the largest `β` (without `β`: phase 1); the phases are identified at their own volumes,
 `phases[k]` where that fails.
 
+Every phase is also checked on its other volume root at its own composition (`multiphase_root_trial`, with
+`michelsen_root_check` of `MichelsenTPFlash`; a single phase too): a phase on a root that is not its lowest-Gibbs root
+makes the state unstable, and its trial phase, the phase on its other root, has tm = g(other root) − g(its root) per
+mole. The test above does not report that trial phase: it has the composition of a phase of the state, a trivial
+solution of the test. These trial phases join the others: the lowest tm over all of them is the result.
+
 Every component present in x (xᵢ > 0) stays in the test (`tpd2` with `reduced = true`), also one far below the amount
 at which `tpd2` otherwise leaves a component out (`index_reduction`, 4·eps·Σx): a phase can hold all of a component as
 such a trace (an alkane in a water-rich liquid, 7e-21), and the trial phase rich in it is then the one that shows the
@@ -465,7 +471,8 @@ instability. A component absent from x (xᵢ = 0, no ln xᵢ) is left out of the
 
 Returns `nothing` if no trial phase has tm < `MICHELSEN_TM_UNSTABLE`. Otherwise the trial phase with the lowest tm: `tm`,
 its composition `w` over all components of `model` (a component left out of the test at 1e-300, so that K-values from
-`w` are finite), its molar volume `v` and its `phase` at that volume (`michelsen_test_point`).
+`w` are finite), its molar volume `v` and its `phase` at that volume (`michelsen_test_point`; for a root-check trial,
+the composition of the phase, its volume on the other root and the phase identified there).
 """
 function multiphase_split_tpd(model,p,T,comps,vols,phases;β = nothing)
     F = length(comps)
@@ -476,7 +483,6 @@ function multiphase_split_tpd(model,p,T,comps,vols,phases;β = nothing)
     di = log.(x) .+ lnϕx
     idx = x .> 0
     others = [k for k in 1:F if k != ref]
-    #TODO(rebase): michelsen_root_check per phase
     if all(idx)
         model_x,x_r,d_r = model,x,di
         trivial = isempty(others) ? nothing : [comps[k] for k in others]
@@ -490,7 +496,7 @@ function multiphase_split_tpd(model,p,T,comps,vols,phases;β = nothing)
     test = tpd2(model_x,p,T,x_r,cache;di = d_r,trivial,reduced = true,tol_trivial)
     #the trials beyond the plan of tpd2, added to its result as it adds its own (the same solver, the same trivial solutions)
     #`liquid` comes from is_liquid(labels[ref]); it agrees with the identification of tpd2, except for a reference on a
-    #metastable root, which the per-phase root check (TODO(rebase) above) catches
+    #metastable root, which the root check of the phases below catches
     extra = multiphase_extra_trials(model_x,p,T,x_r,trivial === nothing ? typeof(x_r)[] : trivial,is_liquid(labels[ref]);tol_trivial)
     if !isempty(extra)
         model_c = __tpflash_cache_model(model_x,p,T,x_r,:vle)
@@ -499,12 +505,41 @@ function multiphase_split_tpd(model,p,T,comps,vols,phases;β = nothing)
             add_to_tpd!(test,(model_c,p,T,x_r),proposed,labels[ref],t.phase,tol_trivial,trivial)
         end
     end
-    isempty(test.tpd) && return nothing
-    tm,i = findmin(test.tpd)
-    tm < MICHELSEN_TM_UNSTABLE || return nothing
-    w,phase_w = michelsen_test_point(model_x,T,x_r,test,i)
-    all(idx) || (w = max.(index_expansion(w,idx),1e-300))
-    return (tm = tm,w = w,v = test.volumes[i],phase = phase_w)
+    #the root check of every phase: its trial phase (the phase on its other root) has the composition of a phase of the
+    #state, which the test above filters out as a trivial solution
+    root = multiphase_root_trial(model,p,T,comps,vols,labels)
+    if !isempty(test.tpd)
+        tm,i = findmin(test.tpd)
+        if tm < MICHELSEN_TM_UNSTABLE && (root === nothing || tm <= root.tm)
+            w,phase_w = michelsen_test_point(model_x,T,x_r,test,i)
+            all(idx) || (w = max.(index_expansion(w,idx),1e-300))
+            return (tm = tm,w = w,v = test.volumes[i],phase = phase_w)
+        end
+    end
+    return root
+end
+
+#=
+Root check of the phases of an F-phase state (multiphase_split_tpd), with michelsen_root_check, the check of the
+verification of MichelsenTPFlash: phase k at its volume vols[k], on the root labels[k] identified there, against its
+other volume root at its own composition (one volume solve per phase). tm = g(other root) − g(vols[k]) per mole is the tm
+of the trial phase "phase k on its other root" at the tangent plane of a converged state. Returns the trial phase with
+the lowest tm < MICHELSEN_TM_UNSTABLE as (tm, w, v, phase): w a copy of comps[k], v its volume on the other root and phase
+the phase identified there; `nothing` if every phase is on its lowest-Gibbs root (a phase with a volume or composition
+that is not finite is skipped).
+=#
+function multiphase_root_trial(model,p,T,comps,vols,labels)
+    trial = nothing
+    for k in eachindex(comps)
+        (isfinite(vols[k]) && all(isfinite,comps[k])) || continue
+        root = michelsen_root_check(model,p,T,comps[k],vols[k],labels[k])
+        root === nothing && continue
+        tm,w,phase_w = root
+        (tm < MICHELSEN_TM_UNSTABLE && (trial === nothing || tm < trial.tm)) || continue
+        other = is_liquid(labels[k]) ? :vapour : :liquid
+        trial = (tm = tm,w = copy(w),v = volume(model,p,T,w;phase = other),phase = phase_w)
+    end
+    return trial
 end
 
 #reference phase of multiphase_split_tpd: the liquid with the largest β, else the phase with the largest β (the lowest

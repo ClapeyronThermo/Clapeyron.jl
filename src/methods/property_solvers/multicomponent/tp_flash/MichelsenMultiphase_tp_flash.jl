@@ -17,9 +17,13 @@ phase is missing; a missing phase is added and the phases are solved again, and 
    The trials of `tpd` (ideal gas, Wilson K-values K and 1/K, pure components) are followed by more
    (`Clapeyron.multiphase_extra_trials`): from a vapour reference K and 1/K at the vapour root (`tpd` runs them at
    the liquid root only), the cube roots K^(1/3) and K^(-1/3) of the Wilson K-values on the composition of the reference phase, and K, 1/K,
-   K^(1/3) and K^(-1/3) on the composition of each other phase, each at both roots. The trial phase with the lowest tm
-   over all of them is used. The cube-root starts and the starts from the other phases are an addition of this
-   implementation, not taken from [1-3].
+   K^(1/3) and K^(-1/3) on the composition of each other phase, each at both roots. Each phase of the state, a single
+   phase too, is also checked on its other volume root at its own composition, as in the verification of
+   [`MichelsenTPFlash`](@ref) (`Clapeyron.multiphase_root_trial`): if its Gibbs energy is lower there, by more than 1e-8
+   per mole, the phase on its other root is a trial phase with that tm (`tpd` does not report it: it has the composition
+   of a phase of the state, a trivial solution of the test). The trial phase with the lowest tm over all of them is
+   used. The cube-root starts and the starts from the other phases are an addition of this implementation, not taken
+   from [1-3].
    A component of the feed that a phase of the two-phase start holds as exactly 0 first gets the composition of equal
    fugacity (`Clapeyron.multiphase_fill_absent!`), so that it stays in the test. A single phase of the start is the
    feed on its volume root. At an equilibrium all phases share the tangent plane [3, eq. (33), p. 291], so one test is
@@ -790,6 +794,11 @@ function michelsen_multiphase_reduced(model,p,T,z,method)
         return result
     end
     length(z) == 1 && return result
+    return michelsen_multiphase_from_start(model,p,T,z,result,method)
+end
+
+#steps 2-6 of michelsen_multiphase_reduced from the converged result of the two-phase start (every zᵢ > 0)
+function michelsen_multiphase_from_start(model,p,T,z,result,method)
     #step 2: stability test of the converged state
     if any(iszero,result.fractions)
         #a single phase of the start: tested as the feed on its own root, and the loop from it if it is unstable
