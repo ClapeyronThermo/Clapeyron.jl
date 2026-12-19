@@ -29,6 +29,7 @@ In the following table:
 | `RRTPFlash` | P-T | 2 (VLE,LLE)| First order | No (cubic EoS) | Yes | Rachford-Rice (RR) Flash |
 | `MichelsenTPFlash` | P-T | 2 (VLE,LLE) | Second order¹ | Yes  | No | RR + Gibbs optimization |
 | `MultiPhaseTPFlash` | P-T | any (automatic phase detection, incl. solids³) | Second order | Yes  | No  | RR + Gibbs optimization + phase search |
+| `MichelsenMultiPhaseTPFlash` | P-T | any (automatic phase detection, up to the number of components) | Second order | No | No | Two-phase `MichelsenTPFlash` + stability test + phase addition/swap, with checked output |
 | `DETPFlash` | P-T | any (via `numphases`)  | Zeroth Order | Yes  | No | Global Gibbs optimization over fixed phases |
 | `CEMFlash` | P-T | any (automatic phase detection, incl. solids³) | Zeroth Order (polished: same as `polish`) | Yes  | No | Convex envelope of the discretized Gibbs energy (+ local refinement) |
 | `GeneralizedXYFlash` | X-Y  | 2² (VLE/LLE) | Second Order | No | No | Equilibria conditions as constrained non-linear system |
@@ -94,6 +95,7 @@ Clapeyron.DETPFlash
 Clapeyron.RRTPFlash
 Clapeyron.MichelsenTPFlash
 Clapeyron.MultiPhaseTPFlash
+Clapeyron.MichelsenMultiPhaseTPFlash
 Clapeyron.CEMFlash
 Clapeyron.MCFlashJL
 Clapeyron.GeneralizedXYFlash
