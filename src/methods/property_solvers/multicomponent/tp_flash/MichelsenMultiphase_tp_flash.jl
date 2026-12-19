@@ -59,7 +59,10 @@ phase is missing; a missing phase is added and the phases are solved again, and 
      the state with the lowest Gibbs energy found is returned (see Unstable results).
 
    The Gibbs energy compared is Σₖ βₖ Σᵢ xᵢₖ ln(xᵢₖ φᵢₖ), at the phase volumes. A state replaces the current or the best
-   one only if its Gibbs energy is lower by more than 1e-9·(1 + |G|), the tie margin of the two-phase flash.
+   one only if its Gibbs energy is lower by more than 1e-9·(1 + |G|), the tie margin of the two-phase flash. The state
+   that is returned is compared with the best one in the same way: where the loop would return a state (the solve with
+   one more phase failed, or a stable verdict), a converged state with a lower Gibbs energy found earlier is returned
+   instead, as an unstable result (see Unstable results).
 6. **Output gate** of every result that is not `MichelsenTPFlash`'s (see Failed results).
 
 ## Keyword Arguments:
@@ -122,8 +125,9 @@ result. So is a failed two-phase start (step 1). With `strict = true`, an error 
 ### Unstable results
 A result that passes the output gate, but whose stability test still finds a trial phase with tm < -1e-8, is returned
 and not NaN-filled: its instability is a missing phase, not a failed solve. This happens at `max_phases` phases when no
-swap removes the instability, when the solve with one more phase fails (step 4), and at the bound of step 5. The tm is
-that of the stability test of the returned state. With `verbose = true` a message gives the tm and the reason; with
+swap removes the instability, when the solve with one more phase fails (step 4), at the bound of step 5, and when a
+state with a lower Gibbs energy was found earlier than the one that failed or tested stable. The tm is that of the
+stability test of the returned state. With `verbose = true` a message gives the tm and the reason; with
 `strict = true` an error is thrown instead.
 
 ## References
@@ -694,6 +698,17 @@ function michelsen_multiphase_swap(model,p,T,z,state,st,method,nsolves)
     return best,Gbest,n
 end
 
+#the return of the loop from `state`, whose Gibbs energy is G, with `unstable` as michelsen_multiphase_result takes it
+#(nothing for a stable verdict). If the best converged state so far has a lower Gibbs energy (michelsen_multiphase_lower),
+#that one is returned instead, flagged unstable with its own tm: a state that is worse than one already found is not an answer
+function michelsen_multiphase_return(model,p,T,z,state,G,best,method,unstable)
+    if michelsen_multiphase_lower(best.G,G)
+        method.verbose && @info "MichelsenMultiPhaseTPFlash: a converged state with lower Gibbs energy was found earlier (G = $(best.G) against $G): returning it"
+        return michelsen_multiphase_result(model,p,T,z,best.state,method;unstable = (best.tm,"a converged state with lower Gibbs energy was found earlier"))
+    end
+    return michelsen_multiphase_result(model,p,T,z,state,method;unstable)
+end
+
 #steps 3-5 of MichelsenMultiPhaseTPFlash from the converged state of the two-phase start, whose stability test gave the
 #trial phase st (tm < MICHELSEN_TM_UNSTABLE); in the components with zᵢ > 0. `maxcycles`, the bound on additions and swaps
 #(2nc), is a keyword for the tests only (no public keyword). Every state the loop keeps is converged (it
@@ -723,7 +738,8 @@ function michelsen_multiphase_loop(model,p,T,z,state,st,method;maxcycles = 2leng
             ok = ok && michelsen_multiphase_settle!(trial,model,p,T,z,method)
             if !ok
                 verbose && @info "MichelsenMultiPhaseTPFlash: the solve with $(F + 1) phases did not converge, or its new phase vanished: returning the $F-phase state"
-                return michelsen_multiphase_result(model,p,T,z,state,method;unstable = (st.tm,"the solve with one more phase did not converge or its new phase vanished"))
+                return michelsen_multiphase_return(model,p,T,z,state,michelsen_multiphase_state_gibbs(model,p,T,state),best,method,
+                                                   (st.tm,"the solve with one more phase did not converge or its new phase vanished"))
             end
             state = trial
             length(state.β) == 1 && (state = michelsen_multiphase_lone_phase(model,p,T,zn,state))
@@ -735,7 +751,7 @@ function michelsen_multiphase_loop(model,p,T,z,state,st,method;maxcycles = 2leng
             if cand !== nothing && michelsen_multiphase_lower(Gc,michelsen_multiphase_state_gibbs(model,p,T,state))
                 state = cand
                 st = multiphase_split_tpd(model,p,T,state.comps,state.vols,state.phases;β = state.β)
-                st === nothing && return michelsen_multiphase_result(model,p,T,z,state,method)
+                st === nothing && return michelsen_multiphase_return(model,p,T,z,state,Gc,best,method,nothing)
                 verbose && @info "MichelsenMultiPhaseTPFlash: stability test after the swap: tm = $(st.tm), trial phase $(st.phase) at w = $(st.w)"
                 michelsen_multiphase_lower(Gc,best.G) && (best = (state = deepcopy(state),G = Gc,tm = st.tm))
             end
@@ -744,9 +760,9 @@ function michelsen_multiphase_loop(model,p,T,z,state,st,method;maxcycles = 2leng
         end
         #step 2 on the new state
         st = multiphase_split_tpd(model,p,T,state.comps,state.vols,state.phases;β = state.β)
-        st === nothing && return michelsen_multiphase_result(model,p,T,z,state,method)
-        verbose && @info "MichelsenMultiPhaseTPFlash: stability test of the $(length(state.β))-phase state: tm = $(st.tm), trial phase $(st.phase) at w = $(st.w)"
         G = michelsen_multiphase_state_gibbs(model,p,T,state)
+        st === nothing && return michelsen_multiphase_return(model,p,T,z,state,G,best,method,nothing)
+        verbose && @info "MichelsenMultiPhaseTPFlash: stability test of the $(length(state.β))-phase state: tm = $(st.tm), trial phase $(st.phase) at w = $(st.w)"
         michelsen_multiphase_lower(G,best.G) && (best = (state = deepcopy(state),G = G,tm = st.tm))
     end
 end

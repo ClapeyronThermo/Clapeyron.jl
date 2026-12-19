@@ -959,3 +959,37 @@ end
     @test CL.numphases(rg) == 3 && all(isnan, rg.fractions) && all(isnan, rg.volumes) && isnan(rg.data.g)
     @test_throws pair CL.multiphase_gated_result(mp_pr3, p, T, z, res, MultiPhaseTPFlash(strict = true))
 end
+
+@testset "MichelsenMultiPhaseTPFlash: the loop does not return a state worse than the best one found (PR CH4/CO2/C4/H2O, 300 K, 20 bar)" begin
+    p, T, z = 20e5, 300.0, [0.30, 0.10, 0.20, 0.40]
+    r3 = tp_flash2(mp_pr4, p, T, z, MichelsenMultiPhaseTPFlash(strict = true))
+    @test CL.numphases(r3) == 3
+    s3 = CL.michelsen_multiphase_state(mp_pr4, T, r3)
+    s2 = CL.michelsen_multiphase_state(mp_pr4, T, tp_flash2(mp_pr4, p, T, z, MichelsenTPFlash()))
+    @test length(s3.β) == 3 && length(s2.β) == 2
+    s3.β ./= sum(s3.β); s2.β ./= sum(s2.β)
+    G3, G2 = CL.michelsen_multiphase_state_gibbs(mp_pr4, p, T, s3), CL.michelsen_multiphase_state_gibbs(mp_pr4, p, T, s2)
+    @test CL.michelsen_multiphase_lower(G3, G2)
+    reason = "a converged state with lower Gibbs energy was found earlier"
+    unstable = (-1e-3, "the solve with one more phase did not converge or its new phase vanished")
+    ret(state, G, best, m, u) = CL.michelsen_multiphase_return(mp_pr4, p, T, z, state, G, best, m, u)
+    # (i) the best state has the lower Gibbs energy: it is returned, flagged unstable with its own tm and the reason
+    best = (state = s3, G = G3, tm = -0.05)
+    r = ret(s2, G2, best, MichelsenMultiPhaseTPFlash(), unstable)
+    @test CL.numphases(r) == 3
+    @test r.fractions ≈ r3.fractions atol = 1e-8
+    @test r.compositions ≈ r3.compositions atol = 1e-8
+    @test_throws "(tm = -0.05): $reason" ret(s2, G2, best, MichelsenMultiPhaseTPFlash(strict = true), unstable)
+    @test_throws "(tm = -0.05): $reason" ret(s2, G2, best, MichelsenMultiPhaseTPFlash(strict = true), nothing)    # a stable verdict too
+    @test_logs (:info, r"converged state with lower Gibbs energy was found earlier") match_mode = :any ret(s2, G2, best, MichelsenMultiPhaseTPFlash(verbose = true), nothing)
+    # (ii) not lower within the tie margin (or higher): the result is that of the state, with its own flag
+    tie = G2 - 0.5e-9 * (1 + abs(G2))
+    for bestG in (tie, G2, G2 + 1.0)
+        b = (state = s3, G = bestG, tm = -0.05)
+        r2 = ret(s2, G2, b, MichelsenMultiPhaseTPFlash(), unstable)
+        @test CL.numphases(r2) == 2
+        @test r2.fractions == CL.michelsen_multiphase_result(mp_pr4, p, T, z, s2, MichelsenMultiPhaseTPFlash(); unstable).fractions
+        @test_throws "(tm = -0.001): the solve with one more phase" ret(s2, G2, b, MichelsenMultiPhaseTPFlash(strict = true), unstable)
+        @test ret(s2, G2, b, MichelsenMultiPhaseTPFlash(strict = true), nothing).compositions == CL.michelsen_multiphase_result(mp_pr4, p, T, z, s2, MichelsenMultiPhaseTPFlash(strict = true)).compositions
+    end
+end
