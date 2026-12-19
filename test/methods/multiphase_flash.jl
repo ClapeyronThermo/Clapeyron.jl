@@ -915,12 +915,15 @@ end
     @test t[5].w ≈ (y .* K) ./ sum(y .* K) && t[5].phase == :liquid && t[6].phase == :vapour
     @test distinct(t, x, [y])
     @test t == CL.multiphase_extra_trials(mp_st94, p, T, x, [y], true)                           # deterministic
-    # vapour reference: pure components and K, 1/K at the vapour root, which tpd2 does not run from a vapour
+    # vapour reference: K, 1/K at the vapour root, which tpd2 does not run from a vapour; no pure components (tpd2 runs
+    # them at the liquid root, and they were found never to give a start that the others do not)
     t = CL.multiphase_extra_trials(mp_st94, p, T, y, [x], false)
+    K_y = CL.tp_flash_K0(mp_st94, p, T, y)
     groups = [s.group for s in t]
-    @test groups == sort(groups, by = g -> findfirst(==(g), [:pure, :K, :phase_K]))               # fixed order of the groups
-    @test count(==(:pure), groups) == 3 && all(s.phase == :vapour for s in t if s.group == :pure)
-    @test [s.phase for s in t if s.group == :pure] == fill(:vapour, 3)
+    @test groups == sort(groups, by = g -> findfirst(==(g), [:K, :phase_K]))                      # fixed order of the groups
+    @test !any(s -> s.group == :pure, t)                                                          # no pure component at the vapour root
+    @test !any(s -> count(!iszero, s.w) == 1, t)                                                  # nor any one-component start
+    @test t[1].group == :K && t[1].phase == :vapour && t[1].w ≈ (y .* K_y) ./ sum(y .* K_y)       # K at the vapour root first
     @test 4 <= count(==(:K), groups) <= 6 && count(==(:phase_K), groups) <= 8                    # 1/K at the vapour root of y is x itself
     @test distinct(t, y, [x])
 end

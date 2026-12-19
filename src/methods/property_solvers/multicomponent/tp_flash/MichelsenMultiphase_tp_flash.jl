@@ -15,8 +15,8 @@ phase is missing; a missing phase is added and the phases are solved again, and 
    [`Clapeyron.tpd`](@ref) from the liquid with the largest phase fraction (else the largest phase), with dᵢ = ln fᵢ of
    that phase at its volume, in every component present in it, and the other phases as trivial solutions of the test.
    The trials of `tpd` (ideal gas, Wilson K-values K and 1/K, pure components) are followed by more
-   (`Clapeyron.multiphase_extra_trials`): the pure components at the vapour root (from a vapour reference), the
-   cube roots K^(1/3) and K^(-1/3) of the Wilson K-values on the composition of the reference phase, and K, 1/K,
+   (`Clapeyron.multiphase_extra_trials`): from a vapour reference K and 1/K at the vapour root (`tpd` runs them at
+   the liquid root only), the cube roots K^(1/3) and K^(-1/3) of the Wilson K-values on the composition of the reference phase, and K, 1/K,
    K^(1/3) and K^(-1/3) on the composition of each other phase, each at both roots. The trial phase with the lowest tm
    over all of them is used. The cube-root starts and the starts from the other phases are an addition of this
    implementation, not taken from [1-3].
