@@ -519,8 +519,16 @@ VT_chemical_potential_res(model::EoSModel, V, T, z=SA[1.]) = VT_molar_gradient(m
 VT_chemical_potential_res!(r, model::EoSModel, V, T, z=SA[1.]) = VT_molar_gradient!(r,model,V,T,z,eos_res)
 VT_chemical_potential!(result,model,V,T,z) = VT_molar_gradient!(result,model,V,T,z,eos)
 
-function VT_fugacity_coefficient(model::EoSModel,V,T,z=SA[1.])
-    return _VT_fugacity_coefficient(model,V,T,z)
+VT_use_p(::typeof(VT_fugacity_coefficient)) = true
+
+function VT_fugacity_coefficient_impl end
+
+function VT_fugacity_coefficient(model::EoSModel,V,T,z=SA[1.],p = nothing)
+    return VT_fugacity_coefficient_impl(model,V,T,z,nothing,p)
+end
+
+function VT_fugacity_coefficient!(cache,model::EoSModel,V,T,z=SA[1.],p = nothing)
+    return VT_fugacity_coefficient_impl(model,V,T,z,cache,p)
 end
 
 function _VT_fugacity_coefficient end
@@ -601,10 +609,11 @@ function VT_∑zlogϕ(model,V,T,z,p = nothing)
     return ∑zlogϕi
 end
 
-function _VT_fugacity_coefficient(model::EoSModel,V,T,z::SingleComp)
+function VT_fugacity_coefficient_impl(model::EoSModel,V,T,z::SingleComp,cache::Nothing,p::Nothing)
     nlnϕ = VT_∑zlogϕ(model,V,T,z)
     return SVector(exp(nlnϕ/sum(z)))
 end
+
 
 export pressure
 export second_virial_coefficient,cross_second_virial,equivol_cross_second_virial

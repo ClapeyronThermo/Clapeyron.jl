@@ -156,18 +156,10 @@ function ∑zlogϕ(model::EoSModel, p, T, z=SA[1.],cache = nothing;
     return VT_∑zlogϕ(model,vol,T,z,p),vol
 end
 
-function _VT_fugacity_coefficient(model::EoSModel,V,T,z)
-    rhovec = z ./ V
-    μ_res_RT,p_res_RT = __μpr(model, T, rhovec, nothing)
-    Z = (p_res_RT + 1)
-    return exp.(μ_res_RT) ./ Z
-end 
-
-function VT_fugacity_coefficient!(cache,model::EoSModel,V,T,z=SA[1.],p = nothing)
-    
+function VT_fugacity_coefficient_impl(model::EoSModel,V,T,z,cache,p = nothing)
     if p === nothing
         rhovec = z ./ V
-        μ_res_RT,p_res_RT = __μpr(model, T, rhovec, φ)
+        μ_res_RT,p_res_RT = __μpr(model, T, rhovec, cache)
         Z = p_res_RT + 1
 
         if ismutable(μ_res_RT)
