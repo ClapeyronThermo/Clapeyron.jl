@@ -386,28 +386,32 @@ end
     @test_throws ErrorException CL.michelsen_multiphase_result(mp_pr4, p, T, z, s, MichelsenMultiPhaseTPFlash(strict = true))
 end
 
-# PR water/hexane (kᵢⱼ = 0.48) at 300 K, 1 bar, z = [0.5, 0.5]: two liquids. MichelsenTPFlash returns a metastable
-# vapour-liquid split here (a supersaturated hexane-rich "vapour"), in whose water-rich liquid hexane is a trace,
-# 7.4e-21, below the amount at which tpd2 otherwise leaves a component out (index_reduction, 4·eps). The stability test
-# of the split must keep it and find the hexane-rich liquid (tm about -1.44). A binary is at its phase cap with two
-# phases (max_phases = 2): the hexane-rich liquid takes the place of the vapour, and the new method returns the
-# liquid-liquid split, G/RT -2.5174 (Σₖ βₖ Σᵢ xᵢₖ ln(xᵢₖ φᵢₖ)), as MichelsenTPFlash(equilibrium = :lle) finds it
+# PR water/hexane (kᵢⱼ = 0.48) at 300 K, 1 bar, z = [0.5, 0.5]: two liquids. Before its verification, MichelsenTPFlash
+# has a metastable vapour-liquid split here (a supersaturated hexane-rich "vapour"), in whose water-rich liquid hexane is
+# a trace, 7.4e-21, below the amount at which tpd2 otherwise leaves a component out (index_reduction, 4·eps). The
+# stability test of the split must keep it and find the hexane-rich liquid (tm about -1.44, below the -1.31 of the root
+# check of the vapour). A binary is at its phase cap with two phases (max_phases = 2): from that split, the hexane-rich
+# liquid takes the place of the vapour, and the new method returns the liquid-liquid split, G/RT -2.5174
+# (Σₖ βₖ Σᵢ xᵢₖ ln(xᵢₖ φᵢₖ)), as MichelsenTPFlash(equilibrium = :lle) finds it
 @testset "MichelsenMultiPhaseTPFlash: the stability test of a split keeps trace components of the reference phase" begin
     wc6 = PR(["water", "hexane"]); CL.set_k!(wc6, mp_symk(2, [(1,2)=>0.48]))
     p, T, z = 1e5, 300.0, [0.5, 0.5]
-    r = tp_flash2(wc6, p, T, z, MichelsenTPFlash())
+    r, _, _ = CL.tp_flash_michelsen_result(wc6, p, T, z, MichelsenTPFlash())          # the split before the verification
     @test r.data.vapour_idx == 2 && 0 < r.compositions[1][2] < 4eps()                 # the metastable vapour-liquid split
     st = CL.multiphase_split_tpd(wc6, p, T, r.compositions, r.volumes, [:liquid, :vapour])
-    @test st !== nothing && st.tm < -1 && st.w[2] > 0.99 && st.phase == :liquid      # the hexane-rich liquid
-    rn = tp_flash2(wc6, p, T, z, MichelsenMultiPhaseTPFlash(strict = true))          # stable: strict does not throw
+    @test st !== nothing && st.tm < -1.4 && st.w[2] > 0.99 && st.phase == :liquid    # the hexane-rich liquid of the test
     rlle = tp_flash2(wc6, p, T, z, MichelsenTPFlash(equilibrium = :lle))
-    @test CL.numphases(rn) == 2 && rn.data.vapour_idx == -1
-    @test mp_lnf_spread(wc6, T, rn) <= 1e-8 && mp_balance(rn, z) < 1e-10 && mp_min_tm(wc6, p, T, rn) >= -1e-8
-    @test sort(rn.fractions) ≈ sort(rlle.fractions) atol = 1e-6
-    @test rn.data.g ≈ rlle.data.g rtol = 1e-10
     gred(r) = sum(r.fractions[k] * sum(r.compositions[k] .* log.(r.compositions[k] .* CL.VT_fugacity_coefficient(wc6, r.volumes[k], T, r.compositions[k])))
                   for k in eachindex(r.fractions))
-    @test gred(rn) ≈ -2.51740 atol = 1e-5
+    # from that split (steps 2-6), and the whole method; stable: strict does not throw
+    for rn in (CL.michelsen_multiphase_from_start(wc6, p, T, z, r, MichelsenMultiPhaseTPFlash(strict = true)),
+               tp_flash2(wc6, p, T, z, MichelsenMultiPhaseTPFlash(strict = true)))
+        @test CL.numphases(rn) == 2 && rn.data.vapour_idx == -1
+        @test mp_lnf_spread(wc6, T, rn) <= 1e-8 && mp_balance(rn, z) < 1e-10 && mp_min_tm(wc6, p, T, rn) >= -1e-8
+        @test sort(rn.fractions) ≈ sort(rlle.fractions) atol = 1e-6
+        @test rn.data.g ≈ rlle.data.g rtol = 1e-10
+        @test gred(rn) ≈ -2.51740 atol = 1e-5
+    end
 end
 
 @testset "F-phase solve: PR CH4/CO2/nC4/H2O, 300 K, 20 bar, from the two-phase split and the stationary point" begin
@@ -443,13 +447,14 @@ end
 end
 
 # PR water/hexane (kᵢⱼ = 0.48) at 300 K, 1 bar, z = [0.5, 0.5]: the metastable vapour-liquid split of MichelsenTPFlash
-# (G/RT -1.7953) and the hexane-rich liquid of its stability test (tm about -1.44), added as a third phase. In a binary at
-# most two phases coexist: the solve takes the vapour out (β = 0) and converges the two liquids, G/RT -2.5174 (the
-# liquid-liquid split, as MichelsenTPFlash(equilibrium = :lle) finds it)
+# before its verification (G/RT -1.7953) and the hexane-rich liquid of its stability test (tm about -1.44), added as a
+# third phase. In a binary at most two phases coexist: the solve takes the vapour out (β = 0) and converges the two
+# liquids, G/RT -2.5174 (the liquid-liquid split, as MichelsenTPFlash(equilibrium = :lle) finds it)
 @testset "F-phase solve: water/hexane, the second liquid replaces a metastable vapour" begin
     wc6 = PR(["water", "hexane"]); CL.set_k!(wc6, mp_symk(2, [(1,2)=>0.48]))
     p, T, z = 1e5, 300.0, [0.5, 0.5]
-    r = tp_flash2(wc6, p, T, z, MichelsenTPFlash())
+    r, _, _ = CL.tp_flash_michelsen_result(wc6, p, T, z, MichelsenTPFlash())          # the split before the verification
+    @test r.data.vapour_idx == 2
     st = CL.multiphase_split_tpd(wc6, p, T, r.compositions, r.volumes, [:liquid, :vapour])
     s = CL.michelsen_multiphase_add_phase!(CL.michelsen_multiphase_state(wc6, T, r), wc6, p, T, st)
     @test length(s.β) == 3 && s.phases == [:liquid, :vapour, :liquid] && s.β[3] == 1e-3
@@ -733,19 +738,27 @@ end
     end
 end
 
-# The start's split can hold a component of the feed as exactly 0 (PR water/hexane, kᵢⱼ 0.48, 300 K, 1 bar, ss_iters = 4:
-# hexane 0.0 in the water-rich liquid of the metastable vapour-liquid split). Step 2 gives it the composition of equal
-# fugacity and finds the hexane-rich liquid: the liquid-liquid split, G/RT -2.51740
+# The start's split can hold a component of the feed as exactly 0 (PR water/hexane, kᵢⱼ 0.48, 300 K, 1 bar: hexane 0.0 in
+# the water-rich liquid of the metastable vapour-liquid split, as a start that stops early can return it). Step 2 gives
+# it the composition of equal fugacity and finds the hexane-rich liquid (tm about -1.44; the root check of the vapour
+# alone gives -1.31): the liquid-liquid split, G/RT -2.51740
 @testset "MichelsenMultiPhaseTPFlash: a component that the start holds as exactly 0 stays in the stability test" begin
     wc6 = PR(["water", "hexane"]); CL.set_k!(wc6, mp_symk(2, [(1,2)=>0.48]))
     p, T, z = 1e5, 300.0, [0.5, 0.5]
-    r2 = tp_flash2(wc6, p, T, z, MichelsenTPFlash(ss_iters = 4))
-    @test r2.data.vapour_idx == 2 && iszero(r2.compositions[1][2])                    # the exact zero
+    r_split, _, _ = CL.tp_flash_michelsen_result(wc6, p, T, z, MichelsenTPFlash())     # the split before the verification
+    @test r_split.data.vapour_idx == 2
+    r2 = CL.FlashResult([[1.0, 0.0], copy(r_split.compositions[2])], copy(r_split.fractions), copy(r_split.volumes),
+                        CL.FlashData(p, T, r_split.data.g, 2))                             # the exact zero
+    s = CL.michelsen_multiphase_state(wc6, T, r2)
+    CL.multiphase_fill_absent!(s.comps, wc6, p, T, z, s.β, s.vols, s.phases)
+    @test s.comps[1][2] > 0
+    st = CL.multiphase_split_tpd(wc6, p, T, s.comps, s.vols, s.phases; β = s.β)
+    @test st !== nothing && st.tm < -1.4 && st.w[2] > 0.99 && st.phase == :liquid    # the hexane-rich liquid of the test
     rlle = tp_flash2(wc6, p, T, z, MichelsenTPFlash(equilibrium = :lle))
     gred(r) = sum(r.fractions[k] * sum(r.compositions[k] .* log.(r.compositions[k] .* CL.VT_fugacity_coefficient(wc6, r.volumes[k], T, r.compositions[k])))
                   for k in eachindex(r.fractions))
     for kw in ((; ss_iters = 4), (; ss_iters = 3, K_tol = 1e-4), (; max_phases = 2, ss_iters = 3, nacc = 0, K_tol = 1e-6))
-        r = tp_flash2(wc6, p, T, z, MichelsenMultiPhaseTPFlash(; strict = true, kw...))
+        r = CL.michelsen_multiphase_from_start(wc6, p, T, z, r2, MichelsenMultiPhaseTPFlash(; strict = true, kw...))
         @test CL.numphases(r) == 2 && r.data.vapour_idx == -1
         @test sort(r.fractions) ≈ sort(rlle.fractions) atol = 1e-6
         @test mp_balance(r, z) < 1e-10 && mp_lnf_spread(wc6, T, r) <= max(1e-8, get(kw, :K_tol, 0.0))
