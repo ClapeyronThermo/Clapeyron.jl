@@ -317,16 +317,17 @@ composition, fraction, volume and volume root (`:liquid`, `:vapour`) of phase `k
   equation-of-state model (the fugacity of `i` in phase `k` is 0, in the other phases it is not);
 - max over the phases `k ≥ 2` and the components present in phases 1 and `k` of `|ln fᵢ(k) − ln fᵢ(1)|` ≤ `lnf_tol`, at
   those volumes;
-- with `distinct = true`, no two phases with a positive fraction coincide: for every pair `a < b` with `βₐ > 0` and `β_b > 0`,
-  `multiphase_coincide` at its defaults
-  (max |xᵢₐ − xᵢᵦ| ≤ 1e-6 and |vₐ/v_b − 1| ≤ 1e-6, at the solved volumes) is false. The first coinciding pair fails with
-  "phases a and b coincide". Two identical phases satisfy every other check, so the output gates of the flashes
-  ask for this one (a phase with a zero fraction, the incipient phase of a one-phase result, holds no amount and may equal another); with `distinct = false` (the default) it is not made.
+- with `distinct = true`, no two phases with a positive fraction coincide: for every pair `a < b` with `βₐ > 0` and
+  `β_b > 0`, `multiphase_coincide` at its defaults (max |xᵢₐ − xᵢᵦ| ≤ 1e-6 and |vₐ/v_b − 1| ≤ 1e-6, at the solved
+  volumes) is false. The first coinciding pair fails with "phases a and b coincide". Two identical phases satisfy every
+  other check, so the output gates of the flashes ask for this one (a phase with a zero fraction, the incipient phase of
+  a one-phase result, holds no amount and may equal another); with `distinct = false` (the default) it is not made.
 
 `failure` is `nothing` if every check passed, otherwise the failed criterion as a message ("component i absent from
 phase k" for an absent component). `lnf_only` is `true` exactly when every check passed except the fugacity checks (an
-absent component or max |Δln f|): the failure a polish can repair; a coinciding pair is not. `vols_new` are the solved volumes (NaN if the check stopped
-before). Stability is not tested. `modified_lnϕ`: the fugacity coefficients of the flash itself.
+absent component or max |Δln f|): the failure a polish can repair; a coinciding pair is not. `vols_new` are the solved
+volumes (NaN if the check stopped before). Stability is not tested. `modified_lnϕ`: the fugacity coefficients of the
+flash itself.
 """
 function multiphase_convergence(model,p,T,z,comps,β,vols,phases;lnf_tol = MICHELSEN_LNF_TOL,distinct = false)
     F = length(β)
@@ -460,10 +461,11 @@ Stability test of an F-phase state, the F-phase form of the verification of a tw
 (`:liquid`, `:vapour`) of phase `k`; `β`, if given, the phase fractions. At a converged state all phases share the
 tangent plane, so one test is enough: `tpd2` from a reference phase x, with dᵢ = ln xᵢ + ln φᵢ(x) at its volume (on the
 root identified at that volume, `multiphase_label`), and the other phases as trivial solutions of the test, so that
-they are not reported as new phases, followed by the trials of `multiphase_extra_trials` (the cube roots of the K-values on the
-reference phase and K-value starts on the other phases; same solver, same trivial solutions); the lowest tm over all of them is the result. The reference phase is the liquid with the largest `β` (without `β`: the first
-liquid), else the phase with the largest `β` (without `β`: phase 1); the phases are identified at their own volumes,
-`phases[k]` where that fails.
+they are not reported as new phases, followed by the trials of `multiphase_extra_trials` (from a vapour reference, the
+K-values K and 1/K on x at the vapour root; the cube roots K^(1/3) and K^(-1/3) on x; K, 1/K, K^(1/3) and K^(-1/3) on
+each other phase; same solver, same trivial solutions); the lowest tm over all of them is the result. The reference
+phase is the liquid with the largest `β` (without `β`: the first liquid), else the phase with the largest `β` (without
+`β`: phase 1); the phases are identified at their own volumes, `phases[k]` where that fails.
 
 Every phase is also checked on its other volume root at its own composition (`multiphase_root_trial`, with
 `michelsen_root_check` of `MichelsenTPFlash`; a single phase too): a phase on a root that is not its lowest-Gibbs root

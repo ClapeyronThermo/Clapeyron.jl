@@ -1031,11 +1031,12 @@ end
     f, lnf_only, _ = CL.multiphase_convergence(mp_pr3, p, T, z, comps, β, vols, phases; distinct = true)
     @test f == "phases $il and 3 coincide" && !lnf_only
     @test CL.multiphase_convergence(mp_pr3, p, T, z, [copy(c) for c in s2.comps], copy(s2.β), copy(s2.vols), copy(s2.phases); distinct = true)[1] === nothing
-    # a phase that differs by more than the tolerances is distinct
-    comps2 = [copy(c) for c in comps]
-    comps2[3] .*= 1 .+ [1e-4, -1e-4, 0.0]; comps2[3] ./= sum(comps2[3])
-    @test CL.multiphase_convergence(mp_pr3, p, T, z, comps2, β, vols, phases; distinct = true)[1] !== nothing   # not at equal fugacity, but not "coincide"
-    @test !occursin("coincide", CL.multiphase_convergence(mp_pr3, p, T, z, comps2, β, vols, phases; distinct = true)[1])
+    # the tolerances of the check (multiphase_coincide at its defaults: 1e-6 on the compositions and on the relative
+    # volume): a pair 5e-7 apart in one of them coincides, a pair 2e-6 apart does not
+    xa, va = comps[il], vols[il]
+    for (dx, dv, same) in ((5e-7, 0.0, true), (2e-6, 0.0, false), (0.0, 5e-7, true), (0.0, 2e-6, false))
+        @test CL.multiphase_coincide(xa, xa .+ dx .* [1.0, -1.0, 0.0], va, va * (1 + dv)) == same
+    end
     # MichelsenMultiPhaseTPFlash's result function
     r = CL.michelsen_multiphase_result(mp_pr3, p, T, z, s3, MichelsenMultiPhaseTPFlash())
     @test CL.numphases(r) == 3 && all(isnan, r.fractions) && all(isnan, r.volumes) && isnan(r.data.g)

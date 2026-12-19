@@ -16,14 +16,14 @@ phase is missing; a missing phase is added and the phases are solved again, and 
    that phase at its volume, in every component present in it, and the other phases as trivial solutions of the test.
    The trials of `tpd` (ideal gas, Wilson K-values K and 1/K, pure components) are followed by more
    (`Clapeyron.multiphase_extra_trials`): from a vapour reference K and 1/K at the vapour root (`tpd` runs them at
-   the liquid root only), the cube roots K^(1/3) and K^(-1/3) of the Wilson K-values on the composition of the reference phase, and K, 1/K,
-   K^(1/3) and K^(-1/3) on the composition of each other phase, each at both roots. Each phase of the state, a single
-   phase too, is also checked on its other volume root at its own composition, as in the verification of
-   [`MichelsenTPFlash`](@ref) (`Clapeyron.multiphase_root_trial`): if its Gibbs energy is lower there, by more than 1e-8
-   per mole, the phase on its other root is a trial phase with that tm (`tpd` does not report it: it has the composition
-   of a phase of the state, a trivial solution of the test). The trial phase with the lowest tm over all of them is
-   used. The cube-root starts and the starts from the other phases are an addition of this implementation, not taken
-   from [1-3].
+   the liquid root only), the cube roots K^(1/3) and K^(-1/3) of the Wilson K-values on the composition of the
+   reference phase, and K, 1/K, K^(1/3) and K^(-1/3) on the composition of each other phase, each at both roots. Each
+   phase of the state, a single phase too, is also checked on its other volume root at its own composition, as in the
+   verification of [`MichelsenTPFlash`](@ref) (`Clapeyron.multiphase_root_trial`): if its Gibbs energy is lower there,
+   by more than 1e-8 per mole, the phase on its other root is a trial phase with that tm (`tpd` does not report it: it
+   has the composition of a phase of the state, a trivial solution of the test). The trial phase with the lowest tm
+   over all of them is used. The cube-root starts and the starts from the other phases are an addition of this
+   implementation, not taken from [1-3].
    A component of the feed that a phase of the two-phase start holds as exactly 0 first gets the composition of equal
    fugacity (`Clapeyron.multiphase_fill_absent!`), so that it stays in the test. A single phase of the start is the
    feed on its volume root. At an equilibrium all phases share the tangent plane [3, eq. (33), p. 291], so one test is
@@ -105,15 +105,15 @@ A stable single phase or two-phase result of the two-phase start (step 1) is `Mi
 entries: a single phase has an incipient phase with a phase fraction of zero (see "Result values" of `MichelsenTPFlash`).
 Any other result has one entry per phase with a phase fraction above zero. So a single phase has two entries where it is
 a stable single phase of the start, and one entry where the loop of step 5 reduced a state to the feed, or where an
-unstable single phase of the start could not be resolved (see Unstable results); `Clapeyron.numphases(result, true)`, the
-number of active phases, is 1 for both. The two-entry shape is that of `MichelsenTPFlash` and is kept for its result, not padded for the others. For a result with one
-entry per phase, the volumes are solved at the returned compositions, the Gibbs energy is that of the returned state, and
-`vapour_idx` is the phase identified as vapour at its own volume (the one with the largest volume if several are), -1 if
-none is.
+unstable single phase of the start could not be resolved (see Unstable results); `Clapeyron.numphases(result, true)`,
+the number of active phases, is 1 for both. The two-entry shape is that of `MichelsenTPFlash` and is kept for its
+result, not padded for the others. For a result with one entry per phase, the volumes are solved at the returned
+compositions, the Gibbs energy is that of the returned state, and `vapour_idx` is the phase identified as vapour at its
+own volume (the one with the largest volume if several are), -1 if none is.
 
-**Consistency with `MichelsenTPFlash`.** Where the stability test of step 2 finds the result of the start stable, a single phase
-too, the result is `MichelsenTPFlash`'s: bit-identical phase fractions, compositions and volumes (for `K_tol` below
-1e-13: those of `MichelsenTPFlash(K_tol = 1e-13)`).
+**Consistency with `MichelsenTPFlash`.** Where the stability test of step 2 finds the result of the start stable, a
+single phase too, the result is `MichelsenTPFlash`'s: bit-identical phase fractions, compositions and volumes (for
+`K_tol` below 1e-13: those of `MichelsenTPFlash(K_tol = 1e-13)`).
 
 ### Failed results
 A result that is not `MichelsenTPFlash`'s is checked before it is returned (output gate): all phase fractions and
@@ -121,10 +121,10 @@ compositions are finite and the phase fractions are not negative; the material b
 solved again at the returned compositions on the root identified at the phase's volume, are finite; every component of
 the feed is present in every phase; and max |ln fᵢ(k) - ln fᵢ(1)| ≤ 1e-8 over the phases k ≥ 2 and the components
 present in phases 1 and k, at those volumes (`K_tol` instead of 1e-8 when it is set above its default); and no two
-phases with a positive fraction coincide (max |xᵢₐ - xᵢᵦ| ≤ 1e-6 and |vₐ/vᵦ - 1| ≤ 1e-6, at the solved volumes: two identical phases satisfy
-every other check, and are not merged but fail). A result that
-fails is NaN-filled: NaN phase fractions, compositions, volumes and Gibbs energy, with the phase count of the failed
-result. So is a failed two-phase start (step 1). With `strict = true`, an error is thrown instead.
+phases with a positive fraction coincide (max |xᵢₐ - xᵢᵦ| ≤ 1e-6 and |vₐ/vᵦ - 1| ≤ 1e-6, at the solved volumes: two
+identical phases satisfy every other check, and are not merged but fail). A result that fails is NaN-filled: NaN phase
+fractions, compositions, volumes and Gibbs energy, with the phase count of the failed result. So is a failed two-phase
+start (step 1). With `strict = true`, an error is thrown instead.
 
 ### Unstable results
 A result that passes the output gate, but whose stability test still finds a trial phase with tm < -1e-8, is returned
@@ -263,11 +263,11 @@ The result of `MichelsenMultiPhaseTPFlash` from the F-phase `state` (`comps`, `�
 `michelsen_multiphase_state`; `β` on the scale Σβ = 1), with the output gate and the failure contract (see "Failed
 results" in the method's docstring). The compositions are normalised to mole fractions on a copy, with the phase
 fractions scaled so that the amounts in each phase are unchanged (`multiphase_normalize!`), and checked with
-`multiphase_convergence` at `michelsen_lnf_tol(method)` with `distinct = true` (two coinciding phases fail). A passing state is returned with the volumes solved at its
-compositions, its Gibbs energy (`modified_gibbs`, per phase at the returned volumes) and the vapour index of
-`multiphase_vapour_index`. A failing one is NaN-filled (`multiphase_nan_result`), or an error is thrown with
-`method.strict`. `unstable = (tm, reason)` marks a passing state whose stability test found a trial phase with this
-tm: with `method.verbose` a message, with `method.strict` an error.
+`multiphase_convergence` at `michelsen_lnf_tol(method)` with `distinct = true` (two coinciding phases fail). A passing
+state is returned with the volumes solved at its compositions, its Gibbs energy (`modified_gibbs`, per phase at the
+returned volumes) and the vapour index of `multiphase_vapour_index`. A failing one is NaN-filled
+(`multiphase_nan_result`), or an error is thrown with `method.strict`. `unstable = (tm, reason)` marks a passing state
+whose stability test found a trial phase with this tm: with `method.verbose` a message, with `method.strict` an error.
 """
 function michelsen_multiphase_result(model,p,T,z,state,method::MichelsenMultiPhaseTPFlash;unstable = nothing)
     F = length(state.β)

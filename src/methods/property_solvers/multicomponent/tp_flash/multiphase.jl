@@ -226,8 +226,9 @@ Output gate and failure contract of `MultiPhaseTPFlash` for equation-of-state mo
 docstring). The compositions of `result` are normalised to mole fractions on a copy, with the phase fractions scaled so
 that the amounts of the components in each phase are unchanged (`multiphase_normalize!`). The phases are labelled at
 their own volumes (`michelsen_root_phase`, the vapour index of `result` where that fails) and checked with
-`multiphase_convergence` with `distinct = true` (two coinciding phases fail, and are not polished). A result that fails only on the fugacities (an absent component or max |Δln f|) is polished
-on a copy (`multiphase_polish!`) and checked again. A passing result is returned with the re-solved volumes, its Gibbs
+`multiphase_convergence` with `distinct = true` (two coinciding phases fail, and are not polished). A result that fails
+only on the fugacities (an absent component or max |Δln f|) is polished on a copy (`multiphase_polish!`) and checked
+again. A passing result is returned with the re-solved volumes, its Gibbs
 energy evaluated at the returned state, and the vapour index of the phase identified as vapour at its own volume (the
 one with the largest volume if several, -1 if none). A failing one is NaN-filled (`multiphase_nan_result`), or an error
 is thrown with `method.strict`. `capped`: the trial phase that the phase cap kept out of the result, as recorded by the
