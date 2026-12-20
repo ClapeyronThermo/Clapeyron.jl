@@ -215,6 +215,11 @@ function  Δ(model::pharmaPCSAFTModel, V, T, z,_data=@f(data))
     return Δout
 end
 
+function set_k!(model::pharmaPCSAFT,k,kT)
+    model.params.k.values .= k
+    model.params.kT.values .= kT
+end
+
 function SuperAncillaries.data(model::pharmaPCSAFT,::typeof(crit_pure))
     superanc_data = PCSAFT_superanc_Tc,PCSAFT_superanc_rhoc
     m = model.params.segment.values[1]

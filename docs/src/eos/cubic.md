@@ -133,7 +133,7 @@ Clapeyron.KU
 3. **Model-Specific Alphas**: `KUAlpha`, `YFRAlpha`, and `PTHAlpha` are tightly coupled to their respective EoS (`KU`, `YFR`, `PatelTejaHeyen`) with unique functional forms and/or parameter correlations. They are not designed or documented for use with PR, RK, or other cubic families.
 
 ```@docs
-Clapeyron.α_function_i
+Clapeyron.alpha_function_i
 Clapeyron.α_function
 Clapeyron.NoAlpha
 Clapeyron.ClausiusAlpha
