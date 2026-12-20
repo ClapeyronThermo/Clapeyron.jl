@@ -387,7 +387,7 @@ function activity_old_unifacfv(model::Clapeyron.UNIFACFVModel, p, T, z)
     return exp.(lnγ_comb .+ lnγ_res .+ lnγ_FV)
 end
 
-function testutils_fd_derivative(f,i)
+function testutils_fd_derivative(f,i,h)
     h = sqrt(eps(i))
     return (1*f(i-2h)-8*f(i-1h)+0*f(i)+8*f(i+1h)-1*f(i+2h))/(12*h)
 end

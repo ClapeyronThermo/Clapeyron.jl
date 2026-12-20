@@ -747,31 +747,47 @@ function xy_flash_ad(result,tup,tup_primal,spec1,spec2)
         ∂comps,∂β,∂volumes,∂T = xy_input_to_result(∂spec,∂x,np,nc,z)
 
         if spec1 == pressure
-            ∂p = oftype(∂T,val1)
+            ∂p,∂T = promote(val1,∂T)
         elseif spec2 == pressure
-            ∂p = oftype(∂T,val2)
+            ∂p,∂T = promote(val2,∂T)
         else
             ∂p = pressure(model,∂volumes[end],∂T,∂comps[end])
         end
 
+        #the phase identification of the primal result is kept: xy_input_to_result returns the phases in order of
+        #increasing volume, which can differ from the order of the primal result
+        perm = sortperm(xy_input_to_flash_vars(∂x,np,nc)[3])
+        vapour_phase_index = result.data.vapour_idx > 0 ? findfirst(==(result.data.vapour_idx),perm) : result.data.vapour_idx
+        solid_phase_index = result.data.solid_idx
         if result.data.g isa Number && !isnan(result.data.g)
-            return FlashResult(model,∂p,∂T,∂comps,∂β,∂volumes,sort = false)
+            return FlashResult(model,∂p,∂T,∂comps,∂β,∂volumes;sort = false,vapour_phase_index,solid_phase_index)
         end
-        return FlashResult(∂comps,∂β,∂volumes,FlashData(∂p,∂T))
+        return FlashResult(∂comps,∂β,∂volumes,FlashData(∂p,∂T,zero(∂p),vapour_phase_index,solid_phase_index))
     end
     return result
 end
 
-function __xy_flash_ad1_fill1(orig::SVector{N,T},val::V) where {N,T,V}
-    v = ntuple(Returns(val),Val{N}())
+#=
+Phase values (compositions or volumes) of a result with one active phase, under implicit differentiation
+(xy_flash_ad1): `val` for the active phase `ix`; the other phases, with zero fraction, keep their values in `orig`,
+converted to the type of `val` with zero partials.
+=#
+function __xy_flash_ad1_phases(orig::SVector{N,T},val::V,ix) where {N,T,V}
+    v = ntuple(i -> i == ix ? val : __xy_flash_ad1_primal(V,orig[i]),Val{N}())
     return SVector{N,V}(v)
 end
 
-function __xy_flash_ad1_fill1(orig::AbstractVector{T},val::V) where {T,V}
+function __xy_flash_ad1_phases(orig::AbstractVector{T},val::V,ix) where {T,V}
     dest = similar(orig,V)
-    fill!(dest,val)
+    for i in eachindex(dest)
+        dest[i] = i == ix ? val : __xy_flash_ad1_primal(V,orig[i])
+    end
     return dest
 end
+
+#a value of a zero-fraction phase (a volume or a composition) as the type V, with zero partials
+__xy_flash_ad1_primal(::Type{V},x::Number) where V = convert(V,x)
+__xy_flash_ad1_primal(::Type{V},x::AbstractVector) where V = convert(V,map(xi -> convert(eltype(V),xi),x))
 
 function __xy_flash_ad1_fillβ(orig::SVector{N,T},β::B,ix) where {N,T,B}
     v = ntuple(i -> i == ix ? β : zero(β),Val{N}())
@@ -785,6 +801,11 @@ function __xy_flash_ad1_fillβ(orig::AbstractVector{T},β::B,ix) where {T,B}
     return dest
 end
 
+#=
+Implicit derivatives of a result with one active phase (one non-zero phase fraction): the volume and temperature of
+the active phase follow from the two specifications at the feed composition. The phases with zero fraction (incipient
+phases) keep the compositions and volumes of `result`, with zero partials: their derivatives are not propagated.
+=#
 function xy_flash_ad1(result,tup,tup_primal,spec1,spec2)
 
     function f(input,tups)
@@ -805,21 +826,26 @@ function xy_flash_ad1(result,tup,tup_primal,spec1,spec2)
     ∂β1 = sum(z)
     ∂comp1 = z ./ ∂β1
     ∂β = __xy_flash_ad1_fillβ(result.fractions,∂β1,i)
-    ∂comps = __xy_flash_ad1_fill1(result.compositions,∂comp1)
-    ∂volumes = __xy_flash_ad1_fill1(result.volumes,∂v / ∂β1)
+    #the zero-fraction phases keep their primal values (zero partials)
+    ∂comps = __xy_flash_ad1_phases(result.compositions,∂comp1,i)
+    ∂volumes = __xy_flash_ad1_phases(result.volumes,∂v / ∂β1,i)
     if spec1 == pressure
-        ∂p = oftype(∂T,val1)
+        ∂p,∂T = promote(val1,∂T)
     elseif spec2 == pressure
-        ∂p = oftype(∂T,val2)
+        ∂p,∂T = promote(val2,∂T)
     else
         ∂p = pressure(model,∂v,∂T,∂comp1)
     end
+    vapour_phase_index,solid_phase_index = result.data.vapour_idx,result.data.solid_idx
+    ∂result = FlashResult(∂comps,∂β,∂volumes,FlashData(∂p,∂T,zero(∂p),vapour_phase_index,solid_phase_index))
 
     if result.data.g isa Number && !isnan(result.data.g)
-        return FlashResult(model,∂p,∂T,∂comps,∂β,∂volumes,sort = false)
+        #g of the active phase: a zero-fraction phase adds nothing, also when its volume is NaN (no root of its phase)
+        ∂g = gibbs_energy(model,∂result,i)/(sum(∂β)*Rgas(model)*∂T)
+        return FlashResult(model,∂p,∂T,∂comps,∂β,∂volumes,∂g;sort = false,vapour_phase_index,solid_phase_index)
     end
 
-    return FlashResult(∂comps,∂β,∂volumes,FlashData(∂p,∂T))
+    return result
 end
 
 include("flash/PT.jl")

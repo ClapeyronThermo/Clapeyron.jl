@@ -216,7 +216,7 @@ function __μpr_hess(model, T, rhovec, cache)
     else
         aux = cache.aux
         rhovec_aux = @view aux[1:nc]
-        rhovec_aux .= rhovec
+        rhovec_aux === rhovec || (rhovec_aux .= rhovec) #callers pass this view of aux itself: no unaliasing copy
         _result = ForwardDiff.hessian!(cache.result, Ψ, aux, cache.hconfig, Val{false}())
     end
 
@@ -244,7 +244,7 @@ function __μprT_hess(model, T, rhovec, cache)
     else
         aux = cache.aux
         rhovec_aux = @view aux[1:nc]
-        rhovec_aux .= rhovec
+        rhovec_aux === rhovec || (rhovec_aux .= rhovec) #callers pass this view of aux itself: no unaliasing copy
         aux[nc+1] = T
         _result = ForwardDiff.hessian!(cache.result, Ψ, aux, cache.hconfig, Val{false}())
     end
