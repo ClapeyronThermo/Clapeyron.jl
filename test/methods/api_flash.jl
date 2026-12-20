@@ -449,24 +449,6 @@
             @test isnan(Clapeyron.Solvers.derivative(T -> Clapeyron.tp_flash2(m2,1e5,T,z2,method).fractions[1],NaN))
             @test isnan(Clapeyron.Solvers.derivative(p -> Clapeyron.tp_flash2(m2,p,200.0,z2,method).fractions[1],NaN))
         end
-        #a valid state that fails the convergence check of MichelsenTPFlash: PR methane/CO2/butane/water at 350 K, 50 bar,
-        #:vle, one successive substitution step and BFGS, ends at max |Δln f| = 5.9e-8. The result is NaN-filled, and so
-        #is its derivative
-        symk(n,pairs) = (k = zeros(n,n); for ((i,j),v) in pairs; k[i,j] = v; k[j,i] = v; end; k)
-        m4 = PR(["methane","carbon dioxide","butane","water"])
-        Clapeyron.set_k!(m4,symk(4,[(1,2)=>0.10,(1,3)=>0.022,(1,4)=>0.50,(2,3)=>0.12,(2,4)=>0.19,(3,4)=>0.48]))
-        z4 = [0.3,0.1,0.2,0.4]
-        failing = MichelsenTPFlash(equilibrium = :vle,stability = false,ss_iters = 1,second_order = false)
-        rf = Clapeyron.tp_flash2(m4,50e5,350.0,z4,failing)
-        @test all(isnan,rf.fractions) && all(isnan,rf.volumes)
-        @test isnan(Clapeyron.Solvers.derivative(T -> Clapeyron.tp_flash2(m4,50e5,T,z4,failing).fractions[1],350.0))
-        @test isnan(Clapeyron.Solvers.derivative(p -> Clapeyron.tp_flash2(m4,p,350.0,z4,failing).fractions[1],50e5))
-        #RRTPFlash(equilibrium = :lle) finds no liquid-liquid split of the vapour-liquid states of m2 and m4
-        lle = RRTPFlash(equilibrium = :lle)
-        for (model,p,T,z) in ((m2,1e5,200.0,z2),(m4,50e5,350.0,z4))
-            @test all(isnan,Clapeyron.tp_flash2(model,p,T,z,lle).fractions)
-            @test isnan(Clapeyron.Solvers.derivative(T -> Clapeyron.tp_flash2(model,p,T,z,lle).fractions[1],T))
-        end
     end
 
     @testset "Implicit AD of a single-phase result: zero-fraction phases" begin

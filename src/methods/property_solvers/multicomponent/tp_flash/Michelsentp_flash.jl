@@ -175,8 +175,6 @@ function MichelsenTPFlash(;equilibrium = :unknown,
     return MichelsenTPFlash{TT}(equilibrium,K0,x0,y0,_v0,K_tol,ss_iters,nacc,second_order,noncondensables,nonvolatiles,verbose)
 end
 
-#hook to precalculate things with the activity model.
-__tpflash_cache_model(model::EoSModel,p,T,z,equilibrium) = model
 
 tp_flash_impl(model::EoSModel,p,T,z,method::MichelsenTPFlash) = tp_flash_impl_michelsen(model,p,T,z,method)
 

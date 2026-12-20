@@ -624,6 +624,20 @@ function ∂lnϕ_cache(model::EoSModel, p, T, z, ::Val{B}) where B
     return ∂lnϕCache(result,aux,lnϕ,∂lnϕ∂n,∂lnϕ∂P,scratch,∂lnϕ∂T,hconfig,jcache,dlnγdT_cache)
 end
 
+"""
+    PT_cache_model(model,pressure_cached::Val{P},temperature_cached::Val{T},p,T,z,equilibrium::Symbol) where {P,T}
+
+given a model, determines if an adequate caching model is available.
+a caching model holds the model plus any precalculated properties at a specified pressure and/or temperature.
+Some models (like activity models), are cached into intermediate structures irrespective if a temperature or pressure is hold constant.
+"""
+function PT_cache_model(model,::Val{P},::Val{T},p,T,z,equilibrium::Symbol) where {P,T}
+    return model
+end
+
+function __tpflash_cache_model(model,p,T,z,equilibrium)
+    PT_cache_model(model,Val(true),Val(true),p,T,z,equilibrium)
+end
 
 #unit handling
 include("XY_methods/units.jl")
