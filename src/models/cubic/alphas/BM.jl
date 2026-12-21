@@ -57,28 +57,10 @@ BMAlpha
 default_locations(::Type{BMAlpha}) = critical_data()
 default_ignore_missing_singleparams(::Type{BMAlpha}) = ["Vc"]
 
-function α_function(model::DeltaCubicModel,V,T,z,alpha_model::BMAlphaModel)
-    Tc = model.params.Tc.values
-    ω  = alpha_model.params.acentricfactor.values
-    α = zeros(typeof(1.0*T),length(Tc))
-    for i in @comps
-        ωi = ω[i]
-        poly = α_m_BM(model,alpha_model,i)
-        m = evalpoly(ωi,poly)
-        Tr = T/Tc[i]
-        if Tr > 1
-            α[i] = (exp((1-2/(2+m))*(1-Tr^(1+m/2))))^2
-        else
-            α[i] = (1+m*(1-sqrt(Tr)))^2
-        end
-    end
-    return α
-end
-
-function α_function(model::DeltaCubicModel,V,T,z::SingleComp,alpha_model::BMAlphaModel)
-    Tc = model.params.Tc.values[1]
-    ωi  = alpha_model.params.acentricfactor.values[1]
-    poly = α_m_BM(model,alpha_model,1)
+@inline function alpha_function_i(model::DeltaCubicModel,V,T,z,alpha_model::BMAlphaModel,i)
+    Tc = model.params.Tc.values[i]
+    ωi  = alpha_model.params.acentricfactor.values[i]
+    poly = α_m_BM(model,alpha_model,i)
     m = evalpoly(ωi,poly)
     Tr = T/Tc
     if Tr > 1

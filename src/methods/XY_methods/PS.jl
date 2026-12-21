@@ -59,4 +59,9 @@ end
 function flash(model,p,s,z = Clapeyron.SA[1.0],args...;kwargs...)
     return Clapeyron.ps_flash(model,p,s,z,args...;kwargs...)
 end
+
+function properties(model,p,s,z = Clapeyron.SA[1.0],args...;kwargs...)
+    return Clapeyron.ps_flash(model,p,s,z,args...;kwargs...) |> Clapeyron.properties
+end
+
 end #module

@@ -140,19 +140,22 @@ function excess_g_wilson(model::WilsonModel,p,T,z,V = wilson_volume(model,T))
     _0 = zero(T+first(z))
     n = sum(z)
     invn = 1/n
-    invRT = 1/(R̄*T)
+    #1/RT for normal wilson, 1/T for tcPRWilsonRes
+    f = wilson_inv_scale(model,T)
     res = _0
     for i ∈ @comps
         ∑xΛ = _0
         xi = z[i]*invn
         for j ∈ @comps
-            Λij = exp(-g[i,j]*invRT)*V[j]/V[i]
+            Λij = exp(-g[i,j]*f)*V[j]/V[i]
             ∑xΛ += Λij*z[j]*invn
         end
         res += xi*log(∑xΛ)
     end
     return -n*res*R̄*T
 end
+
+wilson_inv_scale(model::WilsonModel,T) = 1/(Rgas(model)*T)
 
 function wilson_volume(model::Wilson,T)
     #a^b^c is too slow to be done on a quadratic loop

@@ -154,6 +154,17 @@
         system4 = EOS_CG(["carbon dioxide","water"])
         res4 = Clapeyron.tp_flash2(system4, 1e6, 293.15, [0.5,0.5], MultiPhaseTPFlash())
         @test res4.fractions ≈ [0.5025679516689612, 0.4974320483310388] rtol = 1e-6
+
+        system5 = PR(["carbon dioxide", "methane", "n-hexadecane", "water"];
+        userlocations = (; Tc = [304.21, 190.56, 717.00, 647.14], Pc = [7.383e6, 4.599e6, 1.419e6, 22.064e6],
+            acentricfactor = [0.224, 0.011, 0.742, 0.344], Mw = [44.01, 16.04, 226.44, 18.02],
+            k = [0.0 0.105 0.15 0.19; 0.105 0.0 0.05 0.50; 0.15 0.05 0.0 0.50; 0.19 0.50 0.50 0.0]),
+        verbose = false)
+
+        #issue #664
+        res5 = Clapeyron.tp_flash2(system5, 5.0e6, 255.0, [0.45, 0.20, 0.20, 0.15], MultiPhaseTPFlash(full_tpd = true))
+        @test Clapeyron.numphases(res5) == 4
+        @test sort(res5.fractions) ≈ [0.14990685987798616, 0.17376650632566737, 0.21974739915846742, 0.4565792346378791] rtol = 1e-6
     end
 
     @testset "MultiPhaseTPFlash: results do not depend on scratch buffers, repeated calls identical" begin

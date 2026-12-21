@@ -519,45 +519,22 @@ VT_chemical_potential_res(model::EoSModel, V, T, z=SA[1.]) = VT_molar_gradient(m
 VT_chemical_potential_res!(r, model::EoSModel, V, T, z=SA[1.]) = VT_molar_gradient!(r,model,V,T,z,eos_res)
 VT_chemical_potential!(result,model,V,T,z) = VT_molar_gradient!(result,model,V,T,z,eos)
 
-function VT_fugacity_coefficient(model::EoSModel,V,T,z=SA[1.])
-    return _VT_fugacity_coefficient(model,V,T,z)
+
+function VT_fugacity_coefficient_impl end
+
+function VT_fugacity_coefficient(model::EoSModel,V,T,z=SA[1.],p = nothing)
+    return VT_fugacity_coefficient_impl(model,V,T,z,nothing,p)
+end
+
+VT_use_p(::typeof(VT_fugacity_coefficient)) = true
+
+function VT_fugacity_coefficient!(cache,model::EoSModel,V,T,z=SA[1.],p = nothing)
+    return VT_fugacity_coefficient_impl(model,V,T,z,cache,p)
 end
 
 #i saw some code that calls only(fugacity_coefficient(model,p,T)).
 #this is specialization for the case of a single component.
-function _VT_fugacity_coefficient(model::EoSModel,V,T,z)
-    p = pressure(model,V,T,z)
-    μ_res = VT_chemical_potential_res(model,V,T,z)
-    R̄ = Rgas(model)
-    Z = p*V/R̄/T/sum(z)
-    return exp.(μ_res ./ R̄ ./ T) ./ Z
-end
-
-function _VT_fugacity_coefficient(model::EoSModel,V,T,z::SingleComp)
-    A,dAdV = f∂fdV_res(model,V,T,z)
-    R̄ = Rgas(model)
-    ∑z= sum(z)
-    p_ideal = ∑z*R̄*T/V
-    p = -dAdV + p_ideal
-    μ_res = muladd(-V,dAdV,A)
-    Z = p*V/R̄/T/sum(z)
-    ϕ = exp(μ_res/R̄/T)/Z
-    return SVector(ϕ)
-end
-
-function VT_fugacity_coefficient!(φ,model::EoSModel,V,T,z=SA[1.],p = pressure(model,V,T,z))
-    if isnan(V)
-        φ .= NaN
-        return φ
-    end
-    φ = VT_chemical_potential_res!(φ,model,V,T,z)
-    R̄ = Rgas(model)
-    Z = p*V/R̄/T/sum(z)
-    φ ./= (R̄*T)
-    φ .= exp.(φ)
-    φ ./= Z
-    return φ
-end
+#methods moved to property_solvers/fugacity_coefficient.jl
 
 function VT_thermodynamic_factor(model::EoSModel, V, T, z)
     N = length(model)
@@ -605,6 +582,12 @@ function VT_∑zlogϕ(model,V,T,z,p = nothing)
     ∑zlogϕi = g_res/RT - n*logZ
     return ∑zlogϕi
 end
+
+function VT_fugacity_coefficient_impl(model::EoSModel,V,T,z::SingleComp,cache::Nothing,p::Nothing)
+    nlnϕ = VT_∑zlogϕ(model,V,T,z)
+    return SVector(exp(nlnϕ/sum(z)))
+end
+
 
 export pressure
 export second_virial_coefficient,cross_second_virial,equivol_cross_second_virial

@@ -162,6 +162,30 @@ function ∑zlogϕ(model::EoSModel, p, T, z=SA[1.],cache = nothing;
     return VT_∑zlogϕ(model,vol,T,z,p),vol
 end
 
+function VT_fugacity_coefficient_impl(model::EoSModel,V,T,z,cache,p = nothing)
+    if p === nothing
+        rhovec = z ./ V
+        μ_res_RT,p_res_RT = __μpr(model, T, rhovec, cache)
+        Z = p_res_RT + 1
+
+        if ismutable(μ_res_RT)
+            μ_res_RT .= exp.(μ_res_RT) ./ Z
+            return μ_res_RT
+        else
+            return exp.(μ_res_RT) ./ Z
+        end
+    end
+
+    lnϕi,_ = lnϕ(model,p,T,z,cache,vol = V)
+
+    if ismutable(lnϕi)
+        lnϕi .= exp.(lnϕi)
+        return lnϕi
+    else
+        return exp.(lnϕi)
+    end
+end
+
 #ideal models: ψ_res = 0, so μ_res, p_res, H and ∂(p_res/RT)/∂T are zero. nH is the size of H.
 function __μpr_hess_ideal(nc, T, rhovec, cache, nH)
     TT = Base.promote_eltype(model, T, rhovec)

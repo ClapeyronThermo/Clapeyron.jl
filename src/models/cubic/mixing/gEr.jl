@@ -71,7 +71,7 @@ default_references(::Type{gErRule}) = ["10.1016/0378-3812(90)85053-D"]
 export gErRule
 function gErRule(components; activity = NRTL, userlocations = String[],activity_userlocations = String[], verbose::Bool=false)
     _components = format_components(components)
-    _activity = init_model(activity,_components,activity_userlocations,verbose)
+    _activity = init_mixing_act(activity,_components,activity_userlocations,verbose)
     model = gErRule(_components, _activity,default_references(gErRule))
     return model
 end
@@ -114,13 +114,13 @@ function cubic_get_k(model::CubicModel,mixing::gErRuleModel,params)
 end
 
 
-__excess_g_res(model,p,T,z,b) = excess_g_res(model,p,T,z)
+__excess_g_res(model,p,T,z,b,c) = excess_g_res(model,p,T,z)
 function __excess_g_res(model::WilsonModel,p,T,z,b,c)
     V = diagvalues(b) .- c
     return excess_g_res_wilson(model,p,T,z,V)
 end
 
-function mixing_rule(model::PRModel,V,T,z,mixing_model::gErRuleModel,α,a,b)
+function mixing_rule(model::DeltaCubicModel,V,T,z,mixing_model::gErRuleModel,α,a,b)
     n = sum(z)
     #x = z./n
     invn = (one(n)/n)
@@ -143,7 +143,7 @@ function mixing_rule(model::PRModel,V,T,z,mixing_model::gErRuleModel,α,a,b)
     end
     b̄ = b̄*invn2
     Λmix = infinite_pressure_gibbs_correction(model,T,z)
-    ā = (res + gᴱᵣ)*b̄*invn/Λmix
+    ā = (res - gᴱᵣ)*b̄*invn/Λmix
     c̄ = dot(c,z)*invn
     return ā,b̄,c̄
 end

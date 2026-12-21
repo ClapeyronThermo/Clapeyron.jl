@@ -115,22 +115,35 @@ function cubic_ab(model::CubicModel,V,T,z=SA[1.0])
     a = model.params.a.values
     b = model.params.b.values
     T = T * float(one(T))
-    return cubic_mixing_ab(model, V, T, z, model.alpha, model.mixing, model.translation, a, b)
-end
 
-function cubic_mixing_ab(model, V, T, z, alpha_model, mixing_model, translation_model, a, b)
-    α = @f(α_function, alpha_model)
-    return cubic_mix_alpha(model, V, T, z, mixing_model, α, a, b)
-end
+    nc = length(model)
 
-@inline function cubic_mix_alpha(model, V, T, z, mixing_model, α, a, b)
-    if length(z) > 1
-        return @f(mixing_rule, mixing_model, α, a, b)
-    else
-        return @f(mixing_rule1, mixing_model, α, a, b)
+    #we have dispatchs for single component models (no mixing)
+    #and small models (static alpha)
+
+    if nc == 1
+        α1 = alpha_function_i(model,V,T,z,model.alpha,1)
+        return @f(mixing_rule1, model.mixing, α1, a, b)
     end
-end
 
+    if nc == 2
+        α2 = α_function_static(Val(2),model,V,T,z,model.alpha)
+        return @f(mixing_rule, model.mixing, α2, a, b)
+    end
+
+    if nc == 3
+        α3 = α_function_static(Val(3),model,V,T,z,model.alpha)
+        return @f(mixing_rule, model.mixing, α3, a, b)
+    end
+    
+    if nc == 4
+        α4 = α_function_static(Val(4),model,V,T,z,model.alpha)
+        return @f(mixing_rule, model.mixing, α4, a, b)
+    end
+
+    α = @f(α_function, model.alpha)
+    return @f(mixing_rule, model.mixing, α, a, b)
+end
 
 function mixing_rule(model,V,T,z,mixing_model,α,a,b,c)
     c̄ = dot(z,c)/sum(z)
@@ -207,13 +220,15 @@ function a_res(model::DeltaCubicModel, V, T, z,_data = data(model,V,T,z))
     end
 end
 
-function cubic_p(model::DeltaCubicModel, V, T, z,_data = @f(data),Δ = cubic_ΔT(model,T,z))
-    Δ1,Δ2 = Δ
+function cubic_p(model::DeltaCubicModel, V, T, z, _data = @f(data),uw = cubic_uwT(model,T,z))
+    u,w = uw
     n,a,b,c = _data
-    v = V/n+c
-    p = Rgas(model)*T/(v-b) - real(a/((v-Δ1*b)*(v-Δ2*b)))
-    return p
+    v = V/n + c
+    return cubic_p_impl(Rgas(model)*T,v,a,b,u,w)
 end
+
+cubic_p_impl(RT, v, a, b, u, w) = RT/(v-b) - a/(v*v + u*b*v + w*b*b)
+
 
 function cubic_pure_zc(model::DeltaCubicModel)
     Tc = model.params.Tc[1]
@@ -431,15 +446,14 @@ function cubic_poly_solver(a,b,p,R,T,u,w,phase)
     εp = 1e-6*abs(max(p,one(p)))
 
     good_solve_1 = true
-
-    p1 = RT/(v1-b) - a/(v1*v1 + u*b*v1 + w*b*b)
+    p1 = cubic_p_impl(RT,v1,a,b,u,w)
     abs(p - p1) > εp && (good_solve_1 = false)
     good_solve_1 && nr == 1 && (return 1,v1,v1) #no other root,both liquid an vapour roots converge to the same phase
 
 
     good_solve_2 = true
     if nr > 1
-        p2 = RT/(v2-b) - a/(v2*v2 + u*b*v2 + w*b*b)
+        p2 = cubic_p_impl(RT,v2,a,b,u,w)
         abs(p - p2) > εp && (good_solve_2 = false)
     end
 

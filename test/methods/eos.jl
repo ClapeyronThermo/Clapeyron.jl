@@ -339,8 +339,14 @@ end
         cm2 = crit_mix(system3,[1.0,1.0])
         @test cm1[1] ≈ cm2[1]
         @test 2*cm1[3] ≈ cm2[3]
+
+        #reproducing the paper on tcPR + wilson
+        model_700 = tcPRW(["methanol","benzene"])
+        p700 = bubble_pressure(model_700,328.15,[0.6,0.4])[1]
+        @test p700 ≈ 90547.7544474705 rtol = 1e-6
     end
 end
+
 GC.gc()
 @testset "Activity methods, pure components" begin
     if hasfield(Wilson,:puremodel)
