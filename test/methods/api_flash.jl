@@ -501,7 +501,7 @@
             for k in findall(!iszero,rv.fractions)
                 for g in (r -> r.fractions[k]/sum(r.fractions),r -> r.compositions[k][1],r -> r.volumes[k])
                     fs(s) = g(fv(s))
-                    @test Clapeyron.Solvers.derivative(fs,0.5) ≈  rtol = 1e-5 atol = 1e-6*abs(g(rv))
+                    @test Clapeyron.Solvers.derivative(fs,0.5) ≈ testutils_fd_derivative(fs,0.5) rtol = 1e-5 atol = 1e-6*abs(g(rv))
                 end
                 @test Clapeyron.Solvers.derivative(s -> fv(s).compositions[k][1],0.5) ≈ 1 rtol = 1e-5 atol = 1e-6*abs(rv.compositions[k][1])
             end
