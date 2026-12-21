@@ -729,7 +729,7 @@ include("flash/RRXYFlash.jl")
 function xy_flash_ad(result,tup,tup_primal,spec1,spec2)
     if any(has_dual,tup)
         np = numphases(result)
-        if isone(np) || isone(np - count(iszero,result.fractions))
+        if isone(numphases(result,true))
             return xy_flash_ad1(result,tup,tup_primal,spec1,spec2)
         end
 
@@ -805,6 +805,8 @@ end
 Implicit derivatives of a result with one active phase (one non-zero phase fraction): the volume and temperature of
 the active phase follow from the two specifications at the feed composition. The phases with zero fraction (incipient
 phases) keep the compositions and volumes of `result`, with zero partials: their derivatives are not propagated.
+
+TODO: handle negative flashes, where the phase fraction is zero, but the composition is not the bulk composition.
 =#
 function xy_flash_ad1(result,tup,tup_primal,spec1,spec2)
 
@@ -839,13 +841,13 @@ function xy_flash_ad1(result,tup,tup_primal,spec1,spec2)
     vapour_phase_index,solid_phase_index = result.data.vapour_idx,result.data.solid_idx
     ∂result = FlashResult(∂comps,∂β,∂volumes,FlashData(∂p,∂T,zero(∂p),vapour_phase_index,solid_phase_index))
 
-    if result.data.g isa Number && !isnan(result.data.g)
+    if ∂result.data.g isa Number && !isnan(∂result.data.g)
         #g of the active phase: a zero-fraction phase adds nothing, also when its volume is NaN (no root of its phase)
         ∂g = gibbs_energy(model,∂result,i)/(sum(∂β)*Rgas(model)*∂T)
         return FlashResult(model,∂p,∂T,∂comps,∂β,∂volumes,∂g;sort = false,vapour_phase_index,solid_phase_index)
     end
 
-    return result
+    return ∂result
 end
 
 include("flash/PT.jl")
