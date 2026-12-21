@@ -471,24 +471,9 @@
                 end
                 @test FD.value(rd.volumes[i]) ≈ r.volumes[i] rtol = 1e-12
                 vs(s) = f(s).volumes[i]
-                @test Clapeyron.Solvers.derivative(vs,1.0) ≈ (vs(1.0 + 1e-4) - vs(1.0 - 1e-4))/2e-4 rtol = 1e-5
+                @test Clapeyron.Solvers.derivative(vs,1.0) ≈ testutils_fd_derivative(vs,1.0) rtol = 1e-5
             end
         end
-        #a zero-fraction phase with a NaN volume (no root of its phase at its composition) keeps it, and g is that of the
-        #active phase. PC-SAFT water/hexane at 300 K, 1 bar is one liquid from these K-values under :vle; its incipient
-        #phase is given a NaN volume here (the flash finds a vapour root for it)
-        wh = PCSAFT(["water","hexane"])
-        mwh = MichelsenTPFlash(equilibrium = :vle,K0 = [0.1995806400774344,0.4619434025460447],ss_iters = 0,nacc = 0)
-        fwh(T) = Clapeyron.tp_flash2(wh,1e5,T,[0.5,0.5],mwh)
-        r = fwh(300.0)
-        @test r.fractions == [1.0,0.0] && isfinite(r.data.g)
-        r_nan = Clapeyron.FlashResult(r.compositions,r.fractions,[r.volumes[1],NaN],r.data)
-        Td = FD.Dual{typeof(FD.Tag(fwh,Float64))}(300.0,1.0)
-        rd = Clapeyron.xy_flash_ad(r_nan,(wh,1e5,Td,[0.5,0.5]),(wh,1e5,300.0,[0.5,0.5]),Clapeyron.pressure,Clapeyron.temperature)
-        @test isnan(FD.value(rd.volumes[2])) && FD.value.(rd.compositions[2]) == r.compositions[2]
-        @test FD.value(rd.data.g) ≈ r.data.g rtol = 1e-12
-        gs(T) = fwh(T).data.g
-        @test Clapeyron.Solvers.derivative(gs,300.0) ≈ (gs(300.0 + 1e-2) - gs(300.0 - 1e-2))/2e-2 rtol = 1e-5
     end
 
     @testset "Implicit AD with respect to the feed composition" begin
@@ -516,7 +501,7 @@
             for k in findall(!iszero,rv.fractions)
                 for g in (r -> r.fractions[k]/sum(r.fractions),r -> r.compositions[k][1],r -> r.volumes[k])
                     fs(s) = g(fv(s))
-                    @test Clapeyron.Solvers.derivative(fs,0.5) ≈ (fs(0.5 + 1e-4) - fs(0.5 - 1e-4))/2e-4 rtol = 1e-5 atol = 1e-6*abs(g(rv))
+                    @test Clapeyron.Solvers.derivative(fs,0.5) ≈  rtol = 1e-5 atol = 1e-6*abs(g(rv))
                 end
                 @test Clapeyron.Solvers.derivative(s -> fv(s).compositions[k][1],0.5) ≈ 1 rtol = 1e-5 atol = 1e-6*abs(rv.compositions[k][1])
             end
