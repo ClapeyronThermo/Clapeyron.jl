@@ -126,7 +126,7 @@ end
 
 function xy_input_to_result(spec,input,np,nc,z)
     compsx,βx,volumes = xy_input_to_flash_vars(input,np,nc)
-    TT = eltype(input)
+    TT = Base.promote_eltype(input,z)
     comps = Vector{Vector{TT}}(undef,np)
     β = Vector{TT}(undef,np)
     for j in 1:np
