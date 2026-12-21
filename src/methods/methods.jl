@@ -514,7 +514,7 @@ end
 
 struct ∂lnϕTag end
 """
-    ∂lnϕCache{TAG,T,N}
+    ∂lnϕCache{TAG,T,N,D}
 
 Internal preallocated workspace for the functions that evaluate `lnϕ`/`lnγ` and their derivatives with ForwardDiff:
 `lnϕ`, `lnf`, `∂lnϕ∂P`, `∂lnϕ∂T`, `∂lnϕ∂n∂P`, `∂lnϕ∂n∂P∂T`, and, for activity models, `lnγ`, `∂lnγ∂n`, `∂lnγ∂T`, `∂lnγ∂n∂T`.
@@ -524,9 +524,14 @@ Built with `∂lnϕ_cache(model, p, T, z, Val(B))`, with `nc = length(model)`:
 - `Val(false)`: `aux` has length `nc`. Enough for everything except the one-pass `T` derivatives.
 - `Val(true)`: `aux` has length `nc + 1`, the last entry being `T`. Allows one-pass Hessians over `(ρ, T)` / `(n, T)`.
 
-`T` is `promote_eltype(model, p, T, z)`, and `TAG`/`N` are the ForwardDiff tag and chunk size of `hconfig`.
+`T` is `promote_eltype(model, p, T, z)`, `TAG`/`N` are the ForwardDiff tag and chunk size of `hconfig`, and `D` is the
+type of `tdata`.
 
 ## Contract
+
+**Build a new cache after changing the model's parameters** (`set_k!`, `set_l!`, alpha parameters, ...). `tdata` is only
+keyed by `T` and by the identity of the model's `a` matrix, so a cache reused after an in-place parameter change returns
+stale results. `tdata` also relies on the `α_function` contract that `α` depends on `T` only.
 
 Everything that a function returns when given a cache is a field of the cache (or a view of one), never a fresh allocation. Therefore:
 
@@ -551,6 +556,7 @@ The cache is internal and these rules are not enforced.
 | `hconfig` | | `ForwardDiff.HessianConfig`. Gradient and Jacobian configs are derived from it (`Solvers._GradientConfig`, `Solvers._JacobianConfig`) |
 | `jcache` | `nc+B` | `y` buffer for the Jacobian of `lnγ_impl!`. A distinct vector if `has_lnγ_impl(model)`, otherwise **aliases `aux`** |
 | `dlnγdT_cache` | `nc` or `0` | Dual buffer for `derivative!` of `lnγ_impl!` w.r.t. `T`. Empty if the model has no `lnγ_impl!` |
+| `tdata` | | T-only data of the model (`lnϕ_tdata`), recomputed when `T` or the identity of the model's `a` matrix changes, not when parameters change in place (see Contract). `nothing`, except for `PR` and `RK` models with the `vdW1fRule` mixing rule and `NoTranslation`: a `CubicTData` holding aᵢⱼ√(αᵢαⱼ). Of the functions above, only `lnϕ`, `lnϕ!`, `modified_∂lnϕ∂n` and `tpd_lnϕ_and_v!` use it for the volume solve (`volume_with_cache`; `∂lnϕ∂n∂P` still calls `volume`), and `lnϕ`, `lnf`, `∂lnϕ∂n∂P` and `modified_∂lnϕ∂n` evaluate μ_res and its composition derivatives in closed form instead of with ForwardDiff (Michelsen & Mollerup (2007), ch. 3; `models/cubic/vdW1f_fugacity.jl`) |
 
 ## Aliasing
 
@@ -562,10 +568,10 @@ In general, if you are using temperature derivatives, try to always allocate the
 
 ## Iteration and indexing
 
-The struct can be destructured (`result, aux, lnϕ, ... = cache`) and indexed with integers in field order (`cache[3] === cache.lnϕ`). Prefer field access in new code, and use destructuring only to keep legacy code working. 
-The field order is part of the interface.
+The struct can be destructured (`result, aux, lnϕ, ... = cache`) and indexed with integers in field order (`cache[3] === cache.lnϕ`). Prefer field access in new code, and use destructuring only to keep legacy code working.
+The field order is part of the interface. Destructuring covers the first 10 fields (not `tdata`).
 """
-struct ∂lnϕCache{TAG,T,N}
+struct ∂lnϕCache{TAG,T,N,D}
     result::DiffResults.MutableDiffResult{2, T, Tuple{Vector{T}, Matrix{T}}}
     aux::Vector{T}
     lnϕ::Vector{T}
@@ -576,6 +582,7 @@ struct ∂lnϕCache{TAG,T,N}
     hconfig::ForwardDiff.HessianConfig{TAG,T,N,Vector{ForwardDiff.Dual{TAG, ForwardDiff.Dual{TAG, T, N}, N}},NTuple{2,Vector{ForwardDiff.Dual{TAG, T, N}}}}
     jcache::Vector{T}
     dlnγdT_cache::Vector{ForwardDiff.Dual{TAG,T,1}}
+    tdata::D
 end
 
 function Base.show(io::IO,cache::∂lnϕCache)
@@ -598,6 +605,10 @@ Base.iterate(c::∂lnϕCache, state) = iterate(_cache_tuple(c), state)
 Base.indexed_iterate(c::∂lnϕCache, i::Int, state = 1) = Base.indexed_iterate(_cache_tuple(c), i, state)
 Base.getindex(c::∂lnϕCache,i::Int) = getfield(c,i)
 
+#T-only data of `model` kept in the `tdata` field of its ∂lnϕCache (number type TT): `nothing` by default.
+#Specialised for PR/RK models with the vdW1f mixing rule and no translation (models/cubic/vdW1f_fugacity.jl).
+lnϕ_tdata(model,TT) = nothing
+
 function ∂lnϕ_cache(model::EoSModel, p, T, z, ::Val{B}) where B
     TT = Base.promote_eltype(model,p,T,z)
     nc = length(model)
@@ -608,7 +619,7 @@ function ∂lnϕ_cache(model::EoSModel, p, T, z, ::Val{B}) where B
     ∂lnϕ∂P = similar(lnϕ)
     scratch = similar(lnϕ)
     hconfig = ForwardDiff.HessianConfig(∂lnϕTag(),result,aux)
-    ∂tag = ForwardDiff.tagtype(hconfig.jacobian_config.duals[1][1])
+    ∂tag = ForwardDiff.tagtype(eltype(hconfig.jacobian_config.duals[1]))
     if has_lnγ_impl(__γ_unwrap(model))
         jcache = similar(aux)
         dlnγdT_cache = Vector{ForwardDiff.Dual{∂tag,TT,1}}(undef,nc)
@@ -621,7 +632,8 @@ function ∂lnϕ_cache(model::EoSModel, p, T, z, ::Val{B}) where B
     else
         ∂lnϕ∂T = lnϕ
     end
-    return ∂lnϕCache(result,aux,lnϕ,∂lnϕ∂n,∂lnϕ∂P,scratch,∂lnϕ∂T,hconfig,jcache,dlnγdT_cache)
+    tdata = lnϕ_tdata(model,TT)
+    return ∂lnϕCache(result,aux,lnϕ,∂lnϕ∂n,∂lnϕ∂P,scratch,∂lnϕ∂T,hconfig,jcache,dlnγdT_cache,tdata)
 end
 
 

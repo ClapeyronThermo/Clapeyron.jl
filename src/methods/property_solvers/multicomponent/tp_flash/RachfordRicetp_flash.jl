@@ -112,5 +112,6 @@ tp_flash_pure(model,p,T,z,method::RRTPFlash) = tp_flash_pure_michelsen(model,p,T
 
 michelsen_itss(method::RRTPFlash) = method.max_iters
 michelsen_use_opt_solver(::RRTPFlash) = false
+michelsen_stability(::RRTPFlash,model) = false
 
 export RRTPFlash

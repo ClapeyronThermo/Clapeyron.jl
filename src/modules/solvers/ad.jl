@@ -325,7 +325,8 @@ end
 
 Base.size(x::PrimalValVector) = Base.size(x.vec)
 Base.length(x::PrimalValVector) = Base.length(x.vec)
-Base.@propagate_inbounds function Base.getindex(x::PrimalValVector{T},i) where T
+#scalar index only: other indices (a range, a Bool mask) go through Base, which builds a vector of primal values from it
+Base.@propagate_inbounds function Base.getindex(x::PrimalValVector{T},i::Int) where T
     return primalval(x.vec[i])::T
 end
 

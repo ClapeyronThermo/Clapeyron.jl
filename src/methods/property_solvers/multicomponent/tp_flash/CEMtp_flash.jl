@@ -12,7 +12,7 @@ If a `CEMDiagram` obtained with [`phase_diagram`](@ref) is passed via `diagram`,
 ## Keyword arguments
 - `δ`: number of divisions of the composition axes. By default, `256`, `128` and `64` for binary, ternary and quaternary mixtures (as in [1]), and `32` for more components (smaller for more than six components, at most ~5⋅10⁵ grid points). Ignored if `diagram` is given.
 - `equilibrium`: `:auto` considers liquid and vapour phases, `:lle` only liquid phases. Ignored if `diagram` is given.
-- `polish`: `TPFlashMethod` used to refine the CEM phases (initialized with the CEM result), or `nothing` to return the CEM result. The refined result is only accepted if its phases are in equilibrium and it has a lower Gibbs energy than the CEM result. If `MichelsenTPFlash` is given and the CEM finds more than two phases, a `MultiPhaseTPFlash` with the same tolerances is used. Results with solid phases are refined with a `MultiPhaseTPFlash` that includes the solid phases (with the tolerances of `polish` if it is a `MichelsenTPFlash` or `MultiPhaseTPFlash`), starting from the CEM solids.
+- `polish`: `TPFlashMethod` used to refine the CEM phases (initialized with the CEM result), or `nothing` to return the CEM result. An error thrown by `polish` (for example, by a `MichelsenTPFlash` with `strict = true`) is caught, and the CEM result is kept. The refined result is only accepted if its phases are in equilibrium and it has a lower Gibbs energy than the CEM result. If `MichelsenTPFlash` is given and the CEM finds more than two phases, a `MultiPhaseTPFlash` with the same tolerances is used. Results with solid phases are refined with a `MultiPhaseTPFlash` that includes the solid phases (with the tolerances of `polish` if it is a `MichelsenTPFlash` or `MultiPhaseTPFlash`), starting from the CEM solids.
 - `threaded`: evaluate the grid in parallel.
 - `diagram`: a precomputed `CEMDiagram`.
 - `λ_tol`: vertices of a facet with a smaller weight are not part of the phase split. Ignored if `diagram` is given.
@@ -99,7 +99,9 @@ function cem_polish_solid(model,fluid,p,T,z,result,method::TPFlashMethod,lnf_tol
 end
 
 cem_solid_polish_method(m::MultiPhaseTPFlash) = m
-cem_solid_polish_method(m::MichelsenTPFlash) = MultiPhaseTPFlash(;K_tol = m.K_tol,ss_iters = m.ss_iters,nacc = m.nacc,second_order = m.second_order,verbose = m.verbose)
+#no model here: an unset ss_iters / second_order of the MichelsenTPFlash keeps its non-EoS value (21, false), as before
+cem_solid_polish_method(m::MichelsenTPFlash) = MultiPhaseTPFlash(;K_tol = m.K_tol,ss_iters = michelsen_itss(m,nothing),nacc = m.nacc,
+    second_order = michelsen_second_order(m,nothing),verbose = m.verbose)
 cem_solid_polish_method(m::TPFlashMethod) = MultiPhaseTPFlash()
 
 function cem_polish(model,fluid,p,T,z,result,method::TPFlashMethod,lnf_tol)
@@ -107,7 +109,7 @@ function cem_polish(model,fluid,p,T,z,result,method::TPFlashMethod,lnf_tol)
     m = cem_polish_method(method,result)
     m === nothing && return result
     polished = try
-        tp_flash_impl(model,p,T,z,m)
+        cem_local_flash(model,p,T,z,m)
     catch
         return result
     end
@@ -142,16 +144,22 @@ end
 
 cem_polish_method(method::TPFlashMethod,result) = method
 
+#the local flash of the polish: MultiPhaseTPFlash without its output gate (cem_equilibrium_gibbs checks the result)
+cem_local_flash(model,p,T,z,method::TPFlashMethod) = tp_flash_impl(model,p,T,z,method)
+cem_local_flash(model,p,T,z,method::MultiPhaseTPFlash) = tp_flash_multi_impl(model,p,T,z,method)
+
 function cem_polish_method(m::MichelsenTPFlash,result)
     if numphases(result) > 2
-        return MultiPhaseTPFlash(;K_tol = m.K_tol,ss_iters = m.ss_iters,nacc = m.nacc,second_order = m.second_order,verbose = m.verbose,flash_result = result)
+        return MultiPhaseTPFlash(;K_tol = m.K_tol,ss_iters = michelsen_itss(m,nothing),nacc = m.nacc,second_order = michelsen_second_order(m,nothing),
+            verbose = m.verbose,flash_result = result)
     end
     equilibrium = m.equilibrium
     if is_unknown(equilibrium)
         equilibrium = result.data.vapour_idx > 0 ? :vle : :lle
     end
     return MichelsenTPFlash(;equilibrium,K_tol = m.K_tol,ss_iters = m.ss_iters,nacc = m.nacc,second_order = m.second_order,
-        noncondensables = m.noncondensables,nonvolatiles = m.nonvolatiles,verbose = m.verbose,flash_result = result)
+        noncondensables = m.noncondensables,nonvolatiles = m.nonvolatiles,verbose = m.verbose,flash_result = result,
+        stability = m.stability,strict = m.strict,check_stability = m.check_stability)
 end
 
 function cem_polish_method(m::MultiPhaseTPFlash,result)

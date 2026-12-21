@@ -290,12 +290,36 @@ _primalval(model::EoSModel,::T) where T = model
 
 Computes the gradients of `x` with respect to the relevant parameters in `tups` under the condition that `x` is implicitly defined through the root finding problem `f(x,tups) = 0`.
 The function uses the implicit function theorem to compute the gradients efficiently through the reconstruction of Duals. We use the IFTDuals.jl package for this purpose, which has some restrictions, currently mixed nested Duals (i.e. different tags) are not supported.
+
+If `x` contains a NaN there is no root to differentiate: `x` is returned as it is when `tups` has no Duals, and as Duals of the type of `tups` with the values of `x` and NaN partials otherwise.
 """
 function __gradients_for_root_finders(x::Union{AbstractArray{T},T},tups,tups_primal,f::Function;kwargs...) where T<:Real # tups not restructed to Tuple
-    if any(isnan,x) # guard against NaN in input, do not need Dual types here?
-        return x
+    if any(isnan,x) # guard against NaN in input: no root to differentiate
+        return __nan_gradients_for_root_finders(x,tups)
     end
     return ift(x,f,tups,tups_primal;kwargs...) # use IFTDuals package, returns primal if tups has no duals
+end
+
+#`x` is NaN, so there is no root and no derivative. Without duals in `tups` it is returned as it is; with duals it is
+#returned as duals of the type of `tups`, with the values of `x` and NaN partials (not the zero partials of a promotion).
+__nan_gradients_for_root_finders(x,tups) = x
+
+function __nan_gradients_for_root_finders(x::Union{AbstractArray{T},T},tups) where T<:Real
+    T <: ForwardDiff.Dual && return x
+    #`IFTDuals.has_dual` and `IFTDuals.get_common_dual_type` are not exported by IFTDuals (compat "0.3"): this relies on
+    #their behaviour in that series (`has_dual(tups)` is true when any entry is a dual; `get_common_dual_type(tups)` is the
+    #dual type the entries promote to), the same way `IFTDuals.promote_my_type` is used. Re-check them on a compat bump.
+    IFTDuals.has_dual(tups) || return x
+    DT = IFTDuals.get_common_dual_type(tups)
+    return __nan_dual_value(DT,x)
+end
+
+__nan_dual_value(::Type{DT},x::AbstractArray) where DT = map(xi -> __nan_dual_value(DT,xi),x)
+__nan_dual_value(::Type{V},x::Real) where V = convert(V,x)
+
+function __nan_dual_value(::Type{ForwardDiff.Dual{Tg,V,N}},x::Real) where {Tg,V,N}
+    partials = ForwardDiff.Partials{N,V}(ntuple(_ -> __nan_dual_value(V,NaN),Val{N}()))
+    return ForwardDiff.Dual{Tg,V,N}(__nan_dual_value(V,x),partials)
 end
 
 IFTDuals.promote_my_type(m::EoSModel) = eltype(m)

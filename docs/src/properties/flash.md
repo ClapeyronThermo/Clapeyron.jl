@@ -29,6 +29,7 @@ In the following table:
 | `RRTPFlash` | P-T | 2 (VLE,LLE)| First order | No (cubic EoS) | Yes | Rachford-Rice (RR) Flash |
 | `MichelsenTPFlash` | P-T | 2 (VLE,LLE) | Second order¹ | Yes  | No | RR + Gibbs optimization |
 | `MultiPhaseTPFlash` | P-T | any (automatic phase detection, incl. solids³) | Second order | Yes  | No  | RR + Gibbs optimization + phase search |
+| `MichelsenMultiPhaseTPFlash` | P-T | any (automatic phase detection, up to the number of components) | Second order | No | No | Two-phase `MichelsenTPFlash` + stability test + phase addition/swap, with checked output |
 | `DETPFlash` | P-T | any (via `numphases`)  | Zeroth Order | Yes  | No | Global Gibbs optimization over fixed phases |
 | `CEMFlash` | P-T | any (automatic phase detection, incl. solids³) | Zeroth Order (polished: same as `polish`) | Yes  | No | Convex envelope of the discretized Gibbs energy (+ local refinement) |
 | `GeneralizedXYFlash` | X-Y  | 2² (VLE/LLE) | Second Order | No | No | Equilibria conditions as constrained non-linear system |
@@ -38,11 +39,15 @@ In the following table:
 
 **Notes:**
 
-1. `MichelsenTPFlash` can switch how it can solve the gibbs optimization problem via the `second_order::Bool` keyword, from L-BFGS (first order method) to Newton (second order Newton)  By default, `MichelsenTPFlash` uses a first order gibbs optimization solver.
+1. `MichelsenTPFlash` solves the Gibbs energy minimisation with Newton's method (`second_order = true`, a modified Cholesky factorization of the hessian and a backtracking line search) or with BFGS (`second_order = false`). By default (`second_order = nothing`, resolved for the model) it uses Newton for equation-of-state models (including `MeanIonicApproach`), and a first order solver for other models and for `ESElectrolyteModel`.
+
+    For equation-of-state models the flash starts from a stability test, a two-phase result that fails its convergence check is NaN-filled (`strict = true` throws an error instead), and a two-phase split that started from the stability test is verified by a stability test of the split. With `check_stability = true` every converged two-phase result, and every single-phase result, is verified this way. A result that is still unstable is returned with a message (`verbose`), or an error is thrown (`strict = true`). The stability test uses a finite set of trial phases and can miss a phase, so a result that passes it is not proven to be the global minimum. See the `MichelsenTPFlash` docstring.
 
 1. `GeneralizedXYFlash` is a wrapper to the `xy_flash` method. While `xy_flash` can solve an arbitrary, multiphase, X-Y flash problem, `Clapeyron.jl is only capable at the moment of generating 2-phase initial points for some combinations of specifications.
 
 1. `MichelsenTPFlash` and `RRTPFlash` will always return a result with two phases, the phase with zero phase fraction carry information about the converged K value.
+
+    For equation-of-state models, the incipient phase of a single-phase `MichelsenTPFlash` result is the non-trivial stationary point of the stability test with the lowest tm, and not a converged K value. Under automatic differentiation, the phases with zero phase fraction have zero partials in their compositions and volumes.
 
 1. Solid phases are considered for a `CompositeModel` with a solid model. They are stored after the fluid phases, `result.data.solid_idx` is the index of the first solid phase and `Clapeyron.is_solid(result,i)` checks a phase. `MultiPhaseTPFlash` requires at least one fluid phase in equilibrium. See [Phase Diagrams with the Convex Envelope Method](@ref cem_tutorial).
 
@@ -90,6 +95,7 @@ Clapeyron.DETPFlash
 Clapeyron.RRTPFlash
 Clapeyron.MichelsenTPFlash
 Clapeyron.MultiPhaseTPFlash
+Clapeyron.MichelsenMultiPhaseTPFlash
 Clapeyron.CEMFlash
 Clapeyron.MCFlashJL
 Clapeyron.GeneralizedXYFlash

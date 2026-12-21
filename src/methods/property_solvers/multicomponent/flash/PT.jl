@@ -34,10 +34,13 @@ end
 #default
 include("../tp_flash/DifferentialEvolutiontp_flash.jl")
 include("../tp_flash/michelsen_base.jl")
+include("../tp_flash/gibbs_newton.jl")
 include("../tp_flash/Michelsentp_flash.jl")
 include("../tp_flash/RachfordRicetp_flash.jl")
 include("../tp_flash/MCFlashJL.jl")
+include("../tp_flash/multiphase_split.jl")
 include("../tp_flash/multiphase.jl")
+include("../tp_flash/MichelsenMultiphase_tp_flash.jl")
 include("../tp_flash/multiphase_solids.jl")
 include("../tp_flash/electrolyte_flash.jl")
 
@@ -81,6 +84,9 @@ function tp_flash2(model::EoSModel, _p, _T, _n, method::FlashMethod)
     check_arraysize(model,n)
 
     if n isa SingleComp || length(model) == 1
+        #a method with a restricted scope or state check answers before the short-circuit (`nothing`: no override)
+        override = tp_flash_override(model,p,T,n,method)
+        override === nothing || return override
         return FlashResult(model,p,T,SVector(n[1]))
     end
     
@@ -122,6 +128,11 @@ function tp_flash2(model::EoSModel, _p, _T, _n, method::FlashMethod)
 end
 
 tp_flash_pure(model,p,T,z,method) = FlashResult(model,p,T,z)
+
+#hook of tp_flash2 for the single-component short-circuit: a method with a restricted scope throws an ArgumentError for
+#a model outside it, and can return its result for an invalid state (MichelsenMultiPhaseTPFlash); `nothing` for the
+#other methods (the short-circuit result)
+tp_flash_override(model,p,T,n,method) = nothing
 
 function tp_flash2_to_tpflash(model,p,T,z,result)
     comps, β, volumes, data = result

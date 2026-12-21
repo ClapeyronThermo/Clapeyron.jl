@@ -99,10 +99,10 @@ function ∂lnϕ_cache(model::MeanIonicApproach, p, T, z, BB::Val{B}) where B
     return ∂lnϕ_cache(model.model, p, T, w, BB)
 end
 
-function tpd_lnϕ_and_v!(cache,wrapper::MeanIonicApproach,p,T,w,vol0,liquid_overpressure = false,phase = :liquid,_vol = nothing)
+function tpd_lnϕ_and_v!(cache,wrapper::MeanIonicApproach,p,T,w,vol0,first_iter = false,phase = :liquid,_vol = nothing)
     ww = ion_compositions(wrapper,w)
     ∑w = sum(ww)
-    lnϕw,v,overpressure = tpd_lnϕ_and_v!(cache,wrapper.model,p,T,ww,vol0,liquid_overpressure,phase,_vol)
+    lnϕw,v,overpressure = tpd_lnϕ_and_v!(cache,wrapper.model,p,T,ww,vol0,first_iter,phase,_vol)
     
     salt = wrapper.salt
     if iszero(length(salt.isalts))

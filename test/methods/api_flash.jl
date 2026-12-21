@@ -117,6 +117,18 @@
         @test maximum(abs.(sum(result_dup.fractions .* result_dup.compositions) .- z_dup)) < 1e-12
     end
 
+    @testset "MultiPhaseTPFlash: initial phases capped at the number of components" begin
+        m_cap = SRK(["methane", "hydrogen sulfide"]); Clapeyron.set_k!(m_cap, [0 0.08; 0.08 0])
+        p_cap, T_cap, z_cap = 4052000.0, 190.0, [0.5, 0.5]
+        r_cap = Clapeyron.tp_flash2(m_cap, p_cap, T_cap, z_cap, MultiPhaseTPFlash(full_tpd = true))
+        @test Clapeyron.numphases(r_cap) <= 2 && all(isfinite, r_cap.fractions)
+        @test maximum(abs.(sum(r_cap.fractions .* r_cap.compositions) .- z_cap)) < 1e-10
+        # liquid-liquid (stable; Michelsen & Mollerup 2007, p. 294) or a vapour-liquid split
+        @test isapprox(r_cap.fractions, [0.51771985, 0.48228015]; atol = 1e-6) || isapprox(r_cap.fractions, [0.55191475, 0.44808525]; atol = 1e-6)
+        r3_cap = Clapeyron.tp_flash2(m_cap, p_cap, T_cap, z_cap, MultiPhaseTPFlash(n0 = [[0.9, 0.1], [0.5, 0.5], [0.1, 0.9]]))
+        @test Clapeyron.numphases(r3_cap) <= 2 && all(isfinite, r3_cap.fractions)
+    end
+
     @testset "Multiphase algorithm" begin
         #standard 3-phase system
         res1 = Clapeyron.tp_flash2(system, p, T, z, MultiPhaseTPFlash())
@@ -128,13 +140,7 @@
         res2 = Clapeyron.tp_flash2(system2, 1e5, 284.4, [1,1,1,1]*0.25, MultiPhaseTPFlash())
         @test Clapeyron.numphases(res2) == 2
 
-        if !isapprox(res2.data.g,-6.618441125949686,rtol = 1e-6)
-            display(res2)
-            res2_retry = Clapeyron.tp_flash2(system2, 1e5, 284.4, [1,1,1,1]*0.25, MultiPhaseTPFlash(verbose = true))
-            display(res2_retry)
-            @test res2_retry.data.g ≈ -6.618441125949686 rtol = 1e-6
-        end
-        
+        @test res2.data.g ≈ -6.618441125949686 rtol = 1e-6
 
         #same standard 3-phase system, but with activities
         system3 = UNIFAC(["water","cyclohexane","propane"],puremodel = DIPPR101Sat)
@@ -159,6 +165,32 @@
         res5 = Clapeyron.tp_flash2(system5, 5.0e6, 255.0, [0.45, 0.20, 0.20, 0.15], MultiPhaseTPFlash(full_tpd = true))
         @test Clapeyron.numphases(res5) == 4
         @test sort(res5.fractions) ≈ [0.14990685987798616, 0.17376650632566737, 0.21974739915846742, 0.4565792346378791] rtol = 1e-6
+    end
+
+    @testset "MultiPhaseTPFlash: results do not depend on scratch buffers, repeated calls identical" begin
+        pr4_dem = PR(["methane", "carbon dioxide", "butane", "water"])
+        Clapeyron.set_k!(pr4_dem, [0 0.10 0.022 0.50; 0.10 0 0.12 0.19; 0.022 0.12 0 0.48; 0.50 0.19 0.48 0])
+        p_dem, T_dem, z_dem = 200e5, 445.0, [0.30, 0.10, 0.20, 0.40]
+        function ss_with_fill(v)
+            cache = Clapeyron.tp_flash_multi_cache(pr4_dem, p_dem, T_dem, z_dem)
+            r0 = Clapeyron.pt_flash_x0(pr4_dem, p_dem, T_dem, z_dem, MultiPhaseTPFlash())
+            res = Clapeyron.FlashResult([copy(r0.compositions[1]), copy(r0.compositions[2])], collect(r0.fractions), collect(r0.volumes), Clapeyron.FlashData(p_dem, T_dem))
+            idx = Ref(0); Clapeyron.set_idx_vapour!(idx, pr4_dem, r0)
+            Clapeyron.resize_cache!(cache, 2)
+            foreach(b -> fill!(b, v), cache[2][8])               # the DEM buffers
+            ok = Clapeyron.tp_flash_multi_ss!(pr4_dem, p_dem, T_dem, z_dem, (res, idx), cache[2], MultiPhaseTPFlash())
+            return ok, res
+        end
+        (oka, a), (okb, b) = ss_with_fill(NaN), ss_with_fill(0.0)
+        @test oka == okb
+        @test a.fractions == b.fractions && a.compositions == b.compositions && a.volumes == b.volumes
+        # PR N2/C1/C2/nC4/nC5 near-dew gas (CoolProp test suite constants, kij = 0): repeated calls bit-identical
+        cp5 = PR(["nitrogen", "methane", "ethane", "butane", "pentane"]; userlocations = (; Tc = [126.192, 190.564, 305.322, 425.125, 469.7000000000001],
+            Pc = [3395800.0, 4599200.0, 4872200.0, 3796000.0, 3370000.0], acentricfactor = [0.0372, 0.01142, 0.099, 0.200810094644, 0.251],
+            Mw = [28.01348, 16.0428, 30.06904, 58.1222, 72.14878], k = zeros(5, 5)), alpha_userlocations = (; acentricfactor = [0.0372, 0.01142, 0.099, 0.200810094644, 0.251]))
+        rs = [Clapeyron.tp_flash2(cp5, 3e5, 220.0, [0.3797, 0.3225, 0.278, 0.0014, 0.0184], MultiPhaseTPFlash()) for _ in 1:6]
+        @test all(r -> r.fractions == rs[1].fractions && r.compositions == rs[1].compositions && r.volumes == rs[1].volumes, rs)
+        @test rs[1].fractions ≈ [0.019211306, 0.98078869] atol = 1e-8
     end
 
     @testset "Issue 664: pressure-consistent multiphase acceptance" begin
@@ -194,6 +226,33 @@
         ref664 = lnf664(result664.compositions[1])
         @test maximum(maximum(abs.(lnf664(x) .- ref664)) for x in result664.compositions) < 1e-6
         @test sum(trial664 .* (lnf664(trial664) .- ref664)) > -1e-6
+    end
+
+    @testset "MultiPhaseTPFlash: a lone remaining phase is the feed" begin
+        m_lone = PR(["methane", "nonane", "water"])
+        p_lone, T_lone, z_lone = 240e5, 310.0, [0.4, 0.2, 0.4]
+        r_lone = Clapeyron.tp_flash2(m_lone, p_lone, T_lone, z_lone, MultiPhaseTPFlash())  # liquid-liquid
+        @test Clapeyron.numphases(r_lone) == 2
+        @test r_lone.fractions ≈ [0.39154956, 0.60845044] atol = 1e-6
+        @test maximum(abs.(sum(r_lone.fractions .* r_lone.compositions) .- z_lone)) < 1e-10
+        x1_lone, x2_lone = [0.0001714116, 7.094633e-18, 0.9998286], [0.6572974, 0.3287038, 0.01399876]
+        res_lone = Clapeyron.FlashResult(p_lone, T_lone, [copy(x1_lone), copy(x2_lone)], [1.0, 0.0], [2.149555e-5, 9.646284e-5]; sort = false)
+        Clapeyron._remove_phases!(m_lone, p_lone, T_lone, z_lone, (res_lone, Ref(0)), nothing, MultiPhaseTPFlash())
+        @test Clapeyron.numphases(res_lone) == 1
+        @test res_lone.compositions[1] ≈ z_lone
+        @test res_lone.fractions == [1.0]
+        #a vapour trial split from the lone feed phase must carry the vapour label into the two-phase iteration (full_tpd start)
+        m_lvl = SRK(["methane", "propane"])
+        p_lvl, T_lvl, z_lvl = 1e5, 150.0, [0.7, 0.3]
+        r_lvl = Clapeyron.tp_flash2(m_lvl, p_lvl, T_lvl, z_lvl, MultiPhaseTPFlash(full_tpd = true))
+        @test Clapeyron.numphases(r_lvl) == 2
+        if Clapeyron.numphases(r_lvl) == 2
+            phase_lvl(v) = v == maximum(r_lvl.volumes) ? :vapour : :liquid
+            lnf_lvl = [log.(r_lvl.compositions[k] .* fugacity_coefficient(m_lvl, p_lvl, T_lvl, r_lvl.compositions[k], phase = phase_lvl(r_lvl.volumes[k]))) for k in 1:2]
+            @test maximum(abs.(lnf_lvl[1] .- lnf_lvl[2])) < 1e-8
+            @test maximum(abs.(sum(r_lvl.fractions .* r_lvl.compositions) .- z_lvl)) < 1e-8
+            @test maximum(abs.(r_lvl.compositions[1] .- r_lvl.compositions[2])) > 0.1
+        end
     end
 
     GC.gc()
@@ -402,6 +461,153 @@
 
         @test Clapeyron.Solvers.derivative(dflash,1.0) ≈ testutils_fd_derivative(dflash,1.0) rtol = 1e-5
         @test Clapeyron.Solvers.derivative(dflash,1.5) ≈ testutils_fd_derivative(dflash,1.5) rtol = 1e-5
+
+        #pressure as the dual variable with a Float64 temperature (and the reverse), two phases at 200 K, 1 bar.
+        #Central differences with a relative step of 1e-4: their truncation error, estimated from the difference to the
+        #central difference at twice the step, is at most 1.4e-6 relative (vapour fraction in T).
+        flash_p(s) = Clapeyron.tp_flash2(admodel,1e5*s,200.0,[0.5,0.5],MichelsenTPFlash())
+        flash_T(s) = Clapeyron.tp_flash2(admodel,1e5,200.0*s,[0.5,0.5],MichelsenTPFlash())
+        for f in (flash_p,flash_T), g in (r -> r.fractions[2],r -> r.compositions[1][1],r -> r.volumes[2])
+            fs(s) = g(f(s))
+            @test Clapeyron.Solvers.derivative(fs,1.0) ≈ (fs(1.0 + 1e-4) - fs(1.0 - 1e-4))/2e-4 rtol = 1e-5
+        end
+    end
+
+    @testset "Implicit AD keeps the vapour index of the result" begin
+        FD = Clapeyron.ForwardDiff
+        #PR methane/CO2/butane/water. Two phases: ethane/propane at 200 K, 1 bar, and this mixture at 20 bar, 300 K
+        #(three with MichelsenMultiPhaseTPFlash); three phases: this mixture at 10 bar, 300 K, which MultiPhaseTPFlash and
+        #MichelsenMultiPhaseTPFlash give (the other methods give two). The vapour phase of the primal result of
+        #MultiPhaseTPFlash at 200 K, 1 bar is the first one: the phases of the result under ForwardDiff are in order of
+        #volume, and the vapour index follows
+        symk(n,pairs) = (k = zeros(n,n); for ((i,j),v) in pairs; k[i,j] = v; k[j,i] = v; end; k)
+        m4 = PR(["methane","carbon dioxide","butane","water"])
+        Clapeyron.set_k!(m4,symk(4,[(1,2)=>0.10,(1,3)=>0.022,(1,4)=>0.50,(2,3)=>0.12,(2,4)=>0.19,(3,4)=>0.48]))
+        z4 = [0.3,0.1,0.2,0.4]
+        m2 = PR(["ethane","propane"])
+        states = ((m2,1e5,200.0,[0.5,0.5]),(m4,20e5,300.0,z4),(m4,10e5,300.0,z4))
+        nphases = Int[]
+        for method in (MichelsenTPFlash(),MultiPhaseTPFlash(),RRTPFlash(),MichelsenMultiPhaseTPFlash()), (model,p,T,z) in states
+            r = Clapeyron.tp_flash2(model,p,T,z,method)
+            push!(nphases,length(r.fractions))
+            fT(T) = Clapeyron.tp_flash2(model,p,T,z,method)
+            fp(p) = Clapeyron.tp_flash2(model,p,T,z,method)
+            @test r.data.vapour_idx > 0
+            @test fT(FD.Dual{typeof(FD.Tag(fT,Float64))}(T,1.0)).data.vapour_idx == r.data.vapour_idx
+            @test fp(FD.Dual{typeof(FD.Tag(fp,Float64))}(p,1.0)).data.vapour_idx == r.data.vapour_idx
+        end
+        @test 2 in nphases && 3 in nphases
+    end
+
+    @testset "Implicit AD of a failed flash: NaN derivatives" begin
+        FD = Clapeyron.ForwardDiff
+        m2 = PR(["ethane","propane"])
+        z2 = [0.5,0.5]
+        #a NaN temperature or pressure gives a NaN result, and NaN derivatives (not 0)
+        for method in (MichelsenTPFlash(),MultiPhaseTPFlash(),RRTPFlash(),MichelsenMultiPhaseTPFlash())
+            @test all(isnan,Clapeyron.tp_flash2(m2,1e5,NaN,z2,method).fractions)
+            @test isnan(Clapeyron.Solvers.derivative(T -> Clapeyron.tp_flash2(m2,1e5,T,z2,method).fractions[1],NaN))
+            @test isnan(Clapeyron.Solvers.derivative(p -> Clapeyron.tp_flash2(m2,p,200.0,z2,method).fractions[1],NaN))
+        end
+        #a valid state that fails the convergence check of MichelsenTPFlash: PR methane/CO2/butane/water at 350 K, 50 bar,
+        #:vle, one successive substitution step and BFGS, ends at max |Δln f| = 5.9e-8. The result is NaN-filled, and so
+        #is its derivative
+        symk(n,pairs) = (k = zeros(n,n); for ((i,j),v) in pairs; k[i,j] = v; k[j,i] = v; end; k)
+        m4 = PR(["methane","carbon dioxide","butane","water"])
+        Clapeyron.set_k!(m4,symk(4,[(1,2)=>0.10,(1,3)=>0.022,(1,4)=>0.50,(2,3)=>0.12,(2,4)=>0.19,(3,4)=>0.48]))
+        z4 = [0.3,0.1,0.2,0.4]
+        failing = MichelsenTPFlash(equilibrium = :vle,stability = false,ss_iters = 1,second_order = false)
+        rf = Clapeyron.tp_flash2(m4,50e5,350.0,z4,failing)
+        @test all(isnan,rf.fractions) && all(isnan,rf.volumes)
+        @test isnan(Clapeyron.Solvers.derivative(T -> Clapeyron.tp_flash2(m4,50e5,T,z4,failing).fractions[1],350.0))
+        @test isnan(Clapeyron.Solvers.derivative(p -> Clapeyron.tp_flash2(m4,p,350.0,z4,failing).fractions[1],50e5))
+        #the Gibbs energy of a failed result is NaN too, with a NaN derivative
+        @test isnan(rf.data.g)
+        @test isnan(Clapeyron.Solvers.derivative(T -> Clapeyron.tp_flash2(m4,50e5,T,z4,failing).data.g,350.0))
+        @test isnan(Clapeyron.Solvers.derivative(p -> Clapeyron.tp_flash2(m4,p,350.0,z4,failing).data.g,50e5))
+        #RRTPFlash(equilibrium = :lle) finds no liquid-liquid split of the vapour-liquid states of m2 and m4
+        lle = RRTPFlash(equilibrium = :lle)
+        for (model,p,T,z) in ((m2,1e5,200.0,z2),(m4,50e5,350.0,z4))
+            @test all(isnan,Clapeyron.tp_flash2(model,p,T,z,lle).fractions)
+            @test isnan(Clapeyron.Solvers.derivative(T -> Clapeyron.tp_flash2(model,p,T,z,lle).fractions[1],T))
+        end
+    end
+
+    @testset "Implicit AD of a single-phase result: zero-fraction phases" begin
+        #PR methane/propane at 300 K, 10 bar is one vapour. With a dual pressure or temperature, the zero-fraction phase
+        #keeps the composition and volume of the Float64 result,
+        #with zero partials; the derivatives of the active phase agree with central differences. A result with one
+        #phase only (MultiPhaseTPFlash) is unchanged.
+        FD = Clapeyron.ForwardDiff
+        model = PR(["methane","propane"])
+        p,T,z = 10e5,300.0,[0.5,0.5]
+        for method in (MichelsenTPFlash(),RRTPFlash(),MultiPhaseTPFlash())
+            r = Clapeyron.tp_flash2(model,p,T,z,method)
+            i = findfirst(!iszero,r.fractions)
+            for f in (s -> Clapeyron.tp_flash2(model,p*s,T,z,method),s -> Clapeyron.tp_flash2(model,p,T*s,z,method))
+                rd = f(FD.Dual{typeof(FD.Tag(f,Float64))}(1.0,1.0))
+                for k in eachindex(r.fractions)
+                    k == i && continue
+                    @test FD.value.(rd.compositions[k]) == r.compositions[k] && FD.value(rd.volumes[k]) == r.volumes[k]
+                    @test all(iszero,FD.partials.(rd.compositions[k])) && iszero(FD.partials(rd.volumes[k]))
+                end
+                @test FD.value(rd.volumes[i]) ≈ r.volumes[i] rtol = 1e-12
+                vs(s) = f(s).volumes[i]
+                @test Clapeyron.Solvers.derivative(vs,1.0) ≈ (vs(1.0 + 1e-4) - vs(1.0 - 1e-4))/2e-4 rtol = 1e-5
+            end
+        end
+        #a zero-fraction phase with a NaN volume (no root of its phase at its composition) keeps it, and g is that of the
+        #active phase. The result is made by hand (it does not come from a flash): PC-SAFT water/hexane at 300 K, 1 bar,
+        #one liquid of the feed composition, plus an incipient phase of another composition with a NaN volume
+        wh = PCSAFT(["water","hexane"])
+        zwh = [0.5,0.5]
+        xinc = [0.2,0.8]
+        function handmade(T)
+            r1 = Clapeyron.FlashResult(wh,1e5,T,zwh;phase = :liquid)
+            return Clapeyron.FlashResult([zwh,xinc],[1.0,0.0],[r1.volumes[1],NaN],r1.data)
+        end
+        r = handmade(300.0)
+        @test r.fractions == [1.0,0.0] && isfinite(r.data.g)
+        gwh(T) = Clapeyron.FlashResult(wh,1e5,T,zwh;phase = :liquid).data.g
+        Td = FD.Dual{typeof(FD.Tag(gwh,Float64))}(300.0,1.0)
+        rd = Clapeyron.xy_flash_ad(r,(wh,1e5,Td,zwh),(wh,1e5,300.0,zwh),Clapeyron.pressure,Clapeyron.temperature)
+        @test isnan(FD.value(rd.volumes[2])) && FD.value.(rd.compositions[2]) == xinc
+        @test FD.value(rd.data.g) ≈ r.data.g rtol = 1e-12
+        @test FD.partials(rd.data.g)[1] ≈ (gwh(300.0 + 1e-2) - gwh(300.0 - 1e-2))/2e-2 rtol = 1e-5
+    end
+
+    @testset "Implicit AD with respect to the feed composition" begin
+        #PR methane/propane with z = [s, 1 - s] (Σz = 1): two phases at 250 K, 50 bar and one vapour at 300 K, 10 bar.
+        #In the binary two-phase state the phase compositions and volumes do not depend on z (phase rule) and the phase
+        #fractions follow the lever rule, βₖ = (s - xⱼ₁)/(xₖ₁ - xⱼ₁): d/ds of each active phase's fraction, composition and
+        #volume is checked against these exact values, because a finite difference of two converged flashes resolves
+        #only their convergence noise. In the vapour state (no convergence noise) d/ds is checked against central
+        #differences (step 1e-4), and dx₁/ds = 1. A dual feed composition works in the primal flash, where the primal feed
+        #is indexed with a Bool mask.
+        model = PR(["methane","propane"])
+        for method in (MichelsenTPFlash(),RRTPFlash(),MultiPhaseTPFlash())
+            f(s) = Clapeyron.tp_flash2(model,50e5,250.0,[s,1 - s],method)
+            r = f(0.5)
+            ks = findall(!iszero,r.fractions)
+            for k in ks
+                j = ks[ks .!= k][1]
+                Δx = r.compositions[k][1] - r.compositions[j][1]
+                for (g,dg) in ((r -> r.fractions[k]/sum(r.fractions),1/Δx),(r -> r.compositions[k][1],0.0),(r -> r.volumes[k],0.0))
+                    @test Clapeyron.Solvers.derivative(s -> g(f(s)),0.5) ≈ dg rtol = 1e-5 atol = 1e-6*abs(g(r))
+                end
+            end
+            fv(s) = Clapeyron.tp_flash2(model,10e5,300.0,[s,1 - s],method)
+            rv = fv(0.5)
+            for k in findall(!iszero,rv.fractions)
+                for g in (r -> r.fractions[k]/sum(r.fractions),r -> r.compositions[k][1],r -> r.volumes[k])
+                    fs(s) = g(fv(s))
+                    @test Clapeyron.Solvers.derivative(fs,0.5) ≈ (fs(0.5 + 1e-4) - fs(0.5 - 1e-4))/2e-4 rtol = 1e-5 atol = 1e-6*abs(g(rv))
+                end
+                @test Clapeyron.Solvers.derivative(s -> fv(s).compositions[k][1],0.5) ≈ 1 rtol = 1e-5 atol = 1e-6*abs(rv.compositions[k][1])
+            end
+        end
+        #the primal values of a dual vector, indexed with a Bool mask
+        @test Clapeyron.Solvers.primalval([Clapeyron.ForwardDiff.Dual(1.0,2.0),Clapeyron.ForwardDiff.Dual(3.0,4.0)])[[false,true]] == [3.0]
     end
 
     @testset "Convex envelope method" begin
@@ -491,6 +697,17 @@
         res = Clapeyron.tp_flash2(model,5e5,180.0,[0.5,0.5],MultiPhaseTPFlash())
         @test res.data.vapour_idx == 1 && res.data.solid_idx == 2
         @test res.data.g < Clapeyron.tp_flash2(model,5e5,180.0,[0.5,0.5],CEMFlash(polish = nothing)).data.g
+    end
+
+    @testset "MultiPhaseTPFlash: methane/nonane/water three-phase point at 450 K, 2.6 MPa" begin
+        m_vll = PR(["methane", "nonane", "water"])
+        p_vll, T_vll, z_vll = 2.6e6, 450.0, [0.4, 0.2, 0.4]
+        r_vll = Clapeyron.tp_flash2(m_vll, p_vll, T_vll, z_vll, MultiPhaseTPFlash())
+        @test Clapeyron.numphases(r_vll) == 3
+        #the converged successive substitution passes the gate unpolished: its material balance closes to a few 1e-10
+        @test maximum(abs.(sum(r_vll.fractions .* r_vll.compositions) .- z_vll)) < 1e-9
+        lnf_vll = [log.(x) .+ log.(Clapeyron.VT_fugacity_coefficient(m_vll, v, T_vll, x)) for (x, v) in zip(r_vll.compositions, r_vll.volumes)]
+        @test maximum(maximum(abs.(lnf_vll[k] .- lnf_vll[1])[(r_vll.compositions[1] .> 0) .& (r_vll.compositions[k] .> 0)]) for k in 2:3) < 1e-8
     end
 end
 

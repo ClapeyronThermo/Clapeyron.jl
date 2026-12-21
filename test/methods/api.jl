@@ -88,6 +88,12 @@
     modelgergCO2 = GERG2008(["carbon dioxide"])
     @test !isnan(only(Clapeyron.fugacity_coefficient(modelgergCO2, 1u"MPa", 300u"K"; phase=:stable, vol0=0.0023u"m^3")))
 
+    # VT_fugacity_coefficient without a pressure: Z = 1 + p_res/(ρRT) (a dense liquid, where Z << 1)
+    model_vtphi = PR(["methane","water"])
+    V_vtphi = volume(model_vtphi, 1e6, 300.0, [0.3, 0.7], phase = :l)
+    p_vtphi = pressure(model_vtphi, V_vtphi, 300.0, [0.3, 0.7])
+    @test Clapeyron.VT_fugacity_coefficient(model_vtphi, V_vtphi, 300.0, [0.3, 0.7]) ≈ Clapeyron.VT_fugacity_coefficient(model_vtphi, V_vtphi, 300.0, [0.3, 0.7], p_vtphi) rtol = 1e-8
+
 
     model = Clapeyron.GERG2008(["nitrogen","methane","ethane","propane","butane","isobutane","pentane"])
     lng_composition = [0.93,92.1,4.64,1.7,0.42,0.32,0.09]

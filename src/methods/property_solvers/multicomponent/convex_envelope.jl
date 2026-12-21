@@ -352,7 +352,7 @@ Instead of building the complete convex hull, the envelope is obtained by solvin
 ## Keyword arguments
 - `δ`: number of divisions of the composition axes. By default, `256`, `128` and `64` for binary, ternary and quaternary mixtures (as in [1]), and `32` for more components (smaller for more than six components, at most ~5⋅10⁵ grid points). The number of grid points is `binomial(δ + N - 1, N - 1)`.
 - `equilibrium`: `:auto` considers liquid and vapour phases, `:lle` only liquid phases.
-- `polish`: `nothing` (default) or a `TPFlashMethod` (e.g. `MichelsenTPFlash()` or `MultiPhaseTPFlash()`). If given, the phases of every multiphase facet are refined with that method, starting from the CEM phases. The refined result is only accepted if its phases are in equilibrium and it lowers the Gibbs energy. Facets with solid phases are not refined. Close to critical points, `MichelsenTPFlash(second_order = true)` converges more reliably.
+- `polish`: `nothing` (default) or a `TPFlashMethod` (e.g. `MichelsenTPFlash()` or `MultiPhaseTPFlash()`). If given, the phases of every multiphase facet are refined with that method, starting from the CEM phases. The refined result is only accepted if its phases are in equilibrium and it lowers the Gibbs energy. Facets with solid phases are not refined. Close to critical points, the second-order stage of `MichelsenTPFlash` (the default for equation-of-state models, or `second_order = true`) converges more reliably.
 - `threaded`: evaluate the grid and the envelope in parallel.
 - `λ_tol`: vertices of a facet with a smaller weight are not part of the phase split.
 - `vol_rtol`: liquid and vapour grid points whose volumes differ by less than this relative tolerance can belong to the same phase (near critical region).

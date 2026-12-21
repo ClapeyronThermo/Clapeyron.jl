@@ -14,6 +14,7 @@ end
 StaticForwardDiffTags.inner_function(::typeof(__psi_res)) = psi_res
 
 #returns μ_res/RT and p_res/RT from isochoric derivatives of Ψ = A_res/(RT·V), V = 1.
+#(closed form for PR/RK with the vdW1f mixing rule and no translation, given a cache with T-data: models/cubic/vdW1f_fugacity.jl)
 function __μpr(model, T, ρ, cache)
     nc = length(model)
 
@@ -37,7 +38,8 @@ function __μpr(model, T, ρ, cache)
     if cache isa ∂lnϕCache
         aux = cache.aux
         ρᵢ = @view aux[1:nc]
-        ρᵢ .= ρ
+        #callers (lnϕ, lnf) pass this view of aux itself: copying it onto itself would allocate an unaliasing copy
+        ρᵢ === ρ || (ρᵢ .= ρ)
         gconfig = Solvers._GradientConfig(cache.hconfig)
         _result = ForwardDiff.gradient!(cache.result, Ψ, aux, gconfig, Val{false}())
     else
@@ -56,12 +58,16 @@ function __μpr(model, T, ρ, cache)
     return μ_res, p_res
 end
 
+#the volume root used by the fugacity functions that take a cache: `volume`, or, for a ∂lnϕCache with T-only data of
+#the model (`lnϕ_tdata`), the same root computed from those data
+volume_with_cache(model,p,T,z,cache;phase = :unknown,vol0 = nothing,threaded = true) = volume(model,p,T,z;phase,vol0,threaded)
+
 # Function to compute fugacity coefficient
 function lnϕ(model::EoSModel, p, T, z=SA[1.],cache = nothing;
             phase=:unknown,
             vol0=nothing,
             threaded = true,
-            vol = volume(model,p,T,z;phase,vol0,threaded))
+            vol = volume_with_cache(model,p,T,z,cache;phase,vol0,threaded))
 
     ∑z = sum(z)
     RT = Rgas(model)*T
@@ -106,7 +112,7 @@ function lnϕ!(cache::∂lnϕCache, model::EoSModel, p, T, z=SA[1.];
             phase=:unknown,
             vol0=nothing,
             threaded = true,
-            vol = volume(model,p,T,z;phase,vol0,threaded))
+            vol = volume_with_cache(model,p,T,z,cache;phase,vol0,threaded))
 
     is_idealmodel(model) && return (fill!(cache[3],0.0),vol)
 
@@ -160,7 +166,7 @@ function VT_fugacity_coefficient_impl(model::EoSModel,V,T,z,cache,p = nothing)
     if p === nothing
         rhovec = z ./ V
         μ_res_RT,p_res_RT = __μpr(model, T, rhovec, cache)
-        Z = p_res_RT + 1
+        Z = p_res_RT*V/sum(z) + 1 #p_res/RT is a density: Z = 1 + p_res/(ρRT)
 
         if ismutable(μ_res_RT)
             μ_res_RT .= exp.(μ_res_RT) ./ Z
@@ -200,6 +206,7 @@ end
 
 
 #μ_res/RT, p_res/RT and the Hessian of Ψ over the nc densities.
+#(closed form for PR/RK with the vdW1f mixing rule and no translation, given a cache with T-data: models/cubic/vdW1f_fugacity.jl)
 function __μpr_hess(model, T, rhovec, cache)
     nc = length(rhovec)
 
@@ -216,7 +223,7 @@ function __μpr_hess(model, T, rhovec, cache)
     else
         aux = cache.aux
         rhovec_aux = @view aux[1:nc]
-        rhovec_aux .= rhovec
+        rhovec_aux === rhovec || (rhovec_aux .= rhovec) #callers pass this view of aux itself: no unaliasing copy
         _result = ForwardDiff.hessian!(cache.result, Ψ, aux, cache.hconfig, Val{false}())
     end
 
@@ -244,7 +251,7 @@ function __μprT_hess(model, T, rhovec, cache)
     else
         aux = cache.aux
         rhovec_aux = @view aux[1:nc]
-        rhovec_aux .= rhovec
+        rhovec_aux === rhovec || (rhovec_aux .= rhovec) #callers pass this view of aux itself: no unaliasing copy
         aux[nc+1] = T
         _result = ForwardDiff.hessian!(cache.result, Ψ, aux, cache.hconfig, Val{false}())
     end
@@ -566,7 +573,7 @@ function _dlnϕdn!(∂lnϕ∂n, a, H, RT, p_over_RT, aρ, vol, n)
 end
 
 function modified_∂lnϕ∂n(model, p, T, z, cache; phase = :unknown, vol0 = nothing)
-    vol = volume(model,p,T,z;phase,vol0,threaded = false)
+    vol = volume_with_cache(model,p,T,z,cache;phase,vol0,threaded = false)
 
     if is_idealmodel(model)
         nz = length(z)

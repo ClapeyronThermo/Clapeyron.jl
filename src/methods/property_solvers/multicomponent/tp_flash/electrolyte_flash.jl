@@ -1,3 +1,7 @@
+#the electrolyte flash keeps the previous MichelsenTPFlash defaults (21 SS iterations, then BFGS): its second-order
+#stage is not the safeguarded Newton method of tp_flash_michelsen for equation-of-state models
+michelsen_eos(::ESElectrolyteModel) = false
+
 function tp_flash_michelsen(model_full::ESElectrolyteModel, p, T, z_full, method = MichelsenTPFlash(),reduced = false, equilibrium = method.equilibrium)
 
     K0 = method.K0
@@ -5,9 +9,9 @@ function tp_flash_michelsen(model_full::ESElectrolyteModel, p, T, z_full, method
     y0 = method.y0
     vol0 = method.v0
     K_tol = method.K_tol
-    itss = michelsen_itss(method)
+    itss = michelsen_itss(method,model_full)
     nacc = method.nacc
-    second_order = hasfield(typeof(method),:second_order) ? method.second_order : false
+    second_order = michelsen_second_order(method,model_full)
     use_opt_solver = michelsen_use_opt_solver(method)
     verbose = method.verbose
     non_inx_list = method.noncondensables
