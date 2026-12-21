@@ -365,8 +365,8 @@ function mp_two_phase_start(model, p, T, z0)
     z = z0 ./ sum(z0)
     r0 = CL.pt_flash_x0(model, p, T, z, opt)
     idx = Ref(0); CL.set_idx_vapour!(idx, model, r0)
-    res = CL.FlashResult([collect(x) for x in r0.compositions], collect(r0.fractions), collect(r0.volumes),
-                         CL.FlashData(p, T))
+    res = CL.FlashResult([collect(r0.compositions[1]), collect(r0.compositions[2])], [r0.fractions[1], r0.fractions[2]],
+                         [r0.volumes[1], r0.volumes[2]], CL.FlashData(p, T))         # plain vectors, as tp_flash_multi
     cache = CL.resize_cache!(CL.tp_flash_multi_cache(model, p, T, z), 2)
     ok = CL.tp_flash_multi_ss!(model, p, T, z, (res, idx), cache[2], opt)
     return res, idx, cache, ok
@@ -404,6 +404,38 @@ end
     @test CL.multiphase_tpd_argmin([1.0 NaN; -2.0 -3.0]) == CartesianIndex(2, 2)
     @test CL.multiphase_tpd_argmin([NaN -1.0 -1.0]) == CartesianIndex(1, 2)
     @test CL.multiphase_tpd_argmin([-0.5 -2.0; -2.0 NaN]) == argmin([-0.5 -2.0; -2.0 Inf])
+end
+
+# PR CH4/CO2/nC4/H2O at 325 K, 40 bar (VLL). The stability test of the converged vapour-liquid split of the start
+# finds a second liquid. Split from the water-rich liquid it is at its bound: the interval of its fraction is 5e-13
+# long, the rest of the liquid loses a component, and the split is NaN there. With a vapour and one liquid the vapour
+# was not a split source, so the unstable split was the result. The vapour is now the last source, and the split from
+# it (fraction 0.19) gives the VLL. The same at the Stateva & Tsvetkov (1994) SRK CH4/CO2/H2S ternary at 211.65 K,
+# 5.93577 MPa (VLL). A split at its bound is still taken when no other split is accepted: PR CO2/H2O/CH4 at 250 K,
+# 30 bar stays VLL
+@testset "MultiPhaseTPFlash: the vapour is a split source; a split away from its bound is preferred" begin
+    p, T, z = 40e5, 325.0, [0.30, 0.10, 0.20, 0.40]
+    mp_literature_check(mp_pr4, p, T, z, 3)
+    mp_literature_check(mp_st94, 5.93577e6, 211.65, [0.5, 0.1, 0.4], 3)
+    mp_literature_check(mp_pr3, 30e5, 250.0, [0.60, 0.35, 0.05], 3)
+    # the start, and its stability test
+    res, idx, cache, ok = mp_two_phase_start(mp_pr4, p, T, z)
+    @test ok && CL.numphases(res) == 2 && idx[] != 0
+    iv = idx[]; il = 3 - iv
+    y, x, vy, vx = copy(res.compositions[iv]), copy(res.compositions[il]), res.volumes[iv], res.volumes[il]
+    @test CL._add_phases!(mp_pr4, p, T, z, (res, idx), cache, MultiPhaseTPFlash())
+    @test CL.numphases(res) == 3
+    w, vw = cache[1][2][1], cache[1][4][1]                       # the trial phase of the stability test
+    @test res.compositions[iv] == w                              # the vapour is split: it holds the trial phase
+    @test res.compositions[il] == x                              # the liquid is not
+    # the two splits: from the liquid at its bound, from the vapour away from it
+    rl, βl = CL._split_phase_tpd(mp_pr4, p, T, x, w, :liquid, :liquid, vx, vw)
+    rv, βv = CL._split_phase_tpd(mp_pr4, p, T, y, w, :vapour, :liquid, vy, vw)
+    @test βl < 1e-12 && βl - rl.fractions[2] <= CL.MULTIPHASE_SPLIT_BETA_TOL
+    @test rv.data.g < -1e-3 && βv - rv.fractions[2] > CL.MULTIPHASE_SPLIT_BETA_TOL
+    sv = CL.split_phase_tpd(mp_pr4, p, T, y, w, :vapour, :liquid, vy, vw)   # the public helper: the same split
+    @test sv.fractions == rv.fractions && sv.compositions == rv.compositions && sv.volumes == rv.volumes
+    @test sv.data.g == rv.data.g
 end
 
 @testset "MichelsenMultiPhaseTPFlash: returns MichelsenTPFlash's result where it is stable" begin

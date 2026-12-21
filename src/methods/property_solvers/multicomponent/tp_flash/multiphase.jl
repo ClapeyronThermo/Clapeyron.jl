@@ -19,6 +19,7 @@ Method to solve non-reactive multiphase (`np` phases), multicomponent (`nc` comp
 
 The flash algorithm uses successive stability tests to find new phases [1], and then tries to solve the system via Rachford-Rice and succesive substitution for `nc * np * ss_iters` iterations.
 A trial phase of a stability test is added (or swapped in, see `max_phases`) only when its tangent plane distance is below -1e-8.
+It is split from an existing phase (with a vapour and one liquid, from the liquid and then from the vapour); a split at the bound of its phase fraction, where the rest of the split phase loses a component, is taken only when no other split of the trial phase lowers the Gibbs energy.
 
 If the Rachford-Rice SS fails to converge, it proceeds to solve the system via Gibbs minimization in VT-space using lnK-β-ln v as variables [3].
 
@@ -1044,12 +1045,25 @@ function _add_phases!(model,p,T,z,_result,cache,options;capped = nothing)
         end
         return replaced
     end
-    #check our current phases and the trial ones
+    #check our current phases and the trial ones. For each trial phase (in order), the phases are split sources in
+    #order, with only two phases the vapour last. The first accepted split away from its bound is taken; if every
+    #accepted split of the trial phase is at its bound (the rest of the source loses a component), the first of them
+    #from a source before the vapour
     for ii in eachindex(found_tpd)
-        for jj in eachindex(comps)
-            #only a pair below the threshold is split (not a NaN one)
-            tpds[ii,jj] < MICHELSEN_TM_UNSTABLE || continue
-            idx_vapour[] == jj && length(comps) == 2 && continue #only check liquid when we have a liquid and a vapour
+        bound_split = nothing
+        vapour_source = 0
+        for kk in 1:(length(comps) + 1)
+            if kk <= length(comps)
+                jj = kk
+                tpds[ii,jj] < MICHELSEN_TM_UNSTABLE || continue #only a pair below the threshold is split (not NaN)
+                if idx_vapour[] == jj && length(comps) == 2 #only check liquid when we have a liquid and a vapour
+                    vapour_source = jj
+                    continue
+                end
+            else
+                iszero(vapour_source) && continue
+                jj = vapour_source #the vapour, last
+            end
             w,vw = comps[jj],volumes[jj]
 
             #identify phase if not done
@@ -1069,56 +1083,68 @@ function _add_phases!(model,p,T,z,_result,cache,options;capped = nothing)
             phase_y = phases_tpd[ii]
             #vy = volume(model,p,T,y,phase = phase_y)
             #phase not stable: generate a new one from tpd result
-            result_split_tpd = split_phase_tpd(model,p,T,w,y,phase_w,phase_y,vw,vy)
-            β1,β2 = result_split_tpd.fractions
-            x1,x2 = result_split_tpd.compositions
-            v1,v2 = result_split_tpd.volumes
+            result_split_tpd,βmax = _split_phase_tpd(model,p,T,w,y,phase_w,phase_y,vw,vy)
+            β2 = result_split_tpd.fractions[2]
             dgi = result_split_tpd.data.g
-            # println("[MPFLASH] split result: β1=",β1,", β2=",β2,", dgi=",dgi)
-            # println("[MPFLASH] split x1 sum=",sum(x1),", any_nan=",any(!isfinite,x1),", v1=",v1)
-            # println("[MPFLASH] split x2 sum=",sum(x2),", any_nan=",any(!isfinite,x2),", v2=",v2)
-            #check that the new generated phase is not equal to one existing composition
-            knew = 0
-            for i in eachindex(comps)
-                if z_norm(comps[i],x1) < 1e-5 && abs(1/v1 - 1/volumes[i]) <= 1e-4
-                    knew = i #the split resulted in a new phase equal to one already existing
-                end
+            ((!isnan(dgi) && (dgi < 0) && !iszero(β2)) || isone(np)) || continue #new phase found
+            if βmax - β2 > MULTIPHASE_SPLIT_BETA_TOL
+                return multiphase_take_split!(model,p,T,_result,jj,result_split_tpd)
             end
-
-            if (!isnan(dgi) && (dgi < 0) && !iszero(β2)) || isone(np) #new phase found
-                β0 = β[jj]
-                β[jj] = β0*β2
-                comps[jj] = x2
-                volumes[jj] = v2
-                #phase jj now holds the trial composition: its vapour label follows the trial
-                if is_vapour(identify_phase(model,p,T,x2,vol = v2))
-                    idx_vapour[] = jj
-                elseif idx_vapour[] == jj
-                    idx_vapour[] = 0
-                end
-                if iszero(knew)
-                    #new incipient phase
-                    push!(comps,x1)
-                    push!(volumes,v1)
-                    push!(β,β0*β1)
-                    if is_vapour(identify_phase(model,p,T,x1,vol = v1))
-                        idx_vapour[] = length(comps)
-                    end
-                    return true
-                else
-                    #the new phase is similar to an existing one, we redistribute the fractions and volumes, without adding new phases.
-                    wi,wj = x1,comps[jj]
-                    vi,vj = v1,volumes[jj]
-                    βi,βj = β0*β1,β[jj]
-                    volumes[jj] = (βi*vi + βj*vj)/(βi + βj)
-                    β[jj] = (βi + βj)
-                    wj .= (βi .* wi .+ βj .* wj) ./ (βi .+ βj)
-                    return true
-                end
-            end
+            #at its bound: taken only if no split of this trial phase away from its bound is accepted
+            bound_split === nothing && kk <= length(comps) && (bound_split = (jj,result_split_tpd))
+        end
+        if bound_split !== nothing
+            jj,result_split_tpd = bound_split
+            return multiphase_take_split!(model,p,T,_result,jj,result_split_tpd)
         end
     end
     return false
+end
+
+#phase jj takes the trial phase of the split (its vapour label follows the trial phase), the rest of phase jj is a new
+#phase, or is merged into phase jj when it coincides with an existing phase. Returns true
+function multiphase_take_split!(model,p,T,_result,jj,result_split_tpd)
+    result, idx_vapour = _result
+    comps, β, volumes = result.compositions,result.fractions,result.volumes
+    β1,β2 = result_split_tpd.fractions
+    x1,x2 = result_split_tpd.compositions
+    v1,v2 = result_split_tpd.volumes
+    #check that the new generated phase is not equal to one existing composition
+    knew = 0
+    for i in eachindex(comps)
+        if z_norm(comps[i],x1) < 1e-5 && abs(1/v1 - 1/volumes[i]) <= 1e-4
+            knew = i #the split resulted in a new phase equal to one already existing
+        end
+    end
+    β0 = β[jj]
+    β[jj] = β0*β2
+    comps[jj] = x2
+    volumes[jj] = v2
+    #phase jj now holds the trial composition: its vapour label follows the trial
+    if is_vapour(identify_phase(model,p,T,x2,vol = v2))
+        idx_vapour[] = jj
+    elseif idx_vapour[] == jj
+        idx_vapour[] = 0
+    end
+    if iszero(knew)
+        #new incipient phase
+        push!(comps,x1)
+        push!(volumes,v1)
+        push!(β,β0*β1)
+        if is_vapour(identify_phase(model,p,T,x1,vol = v1))
+            idx_vapour[] = length(comps)
+        end
+        return true
+    else
+        #the new phase is similar to an existing one, we redistribute the fractions and volumes, without adding new phases.
+        wi,wj = x1,comps[jj]
+        vi,vj = v1,volumes[jj]
+        βi,βj = β0*β1,β[jj]
+        volumes[jj] = (βi*vi + βj*vj)/(βi + βj)
+        β[jj] = (βi + βj)
+        wj .= (βi .* wi .+ βj .* wj) ./ (βi .+ βj)
+        return true
+    end
 end
 
 #the entry of the tm matrix of _add_phases! with the lowest value that is not NaN, as argmin (the first one of equal
@@ -1316,7 +1342,16 @@ end
 
 
 
+#absolute tolerance in β of the 1-D search of split_phase_tpd; a split within it of the upper bound of β is at its bound
+const MULTIPHASE_SPLIT_BETA_TOL = 1e-5
+
 function split_phase_tpd(model,p,T,z,w,phase_z = :unknown,phase_w = :unknown,vz = volume(model,p,T,z,phase = phase_z),vw = volume(model,p,T,w,phase = phase_w))
+    return first(_split_phase_tpd(model,p,T,z,w,phase_z,phase_w,vz,vw))
+end
+
+#the split of split_phase_tpd and the upper bound of its 1-D search in the fraction β of w (the split is at its bound
+#when β is within MULTIPHASE_SPLIT_BETA_TOL of it: the rest (z - βw)/(1 - β) loses a component)
+function _split_phase_tpd(model,p,T,z,w,phase_z,phase_w,vz,vw)
     #w is a phase found via tpd.
     #=if w has a negative tpd, then it exists phases x1,x2 such as
     β*g(x1) + (1 - β)*g(x2) < g(w)
@@ -1357,7 +1392,7 @@ function split_phase_tpd(model,p,T,z,w,phase_z = :unknown,phase_w = :unknown,vz 
         return dgi
     end
 
-    sol = Solvers.optimize(ff,(zero(β2),β2),Solvers.BoundOptim1Var(),NLSolvers.OptimizationOptions(x_abstol = 1e-5,x_reltol = 1e-12))
+    sol = Solvers.optimize(ff,(zero(β2),β2),Solvers.BoundOptim1Var(),NLSolvers.OptimizationOptions(x_abstol = MULTIPHASE_SPLIT_BETA_TOL,x_reltol = 1e-12))
     βi = Solvers.x_sol(sol)
     dgi_sol = Solvers.x_minimum(sol)
     v3_sol = cache[]
@@ -1365,7 +1400,7 @@ function split_phase_tpd(model,p,T,z,w,phase_z = :unknown,phase_w = :unknown,vz 
     fracs = SVector((1 - βi),βi)
     volumes = SVector(v3_sol,vw)
     comps = SVector(x3,w)
-    return FlashResult(comps,fracs,volumes,FlashData(p,T,dgi_sol))
+    return FlashResult(comps,fracs,volumes,FlashData(p,T,dgi_sol)),β2
 end
 
 
