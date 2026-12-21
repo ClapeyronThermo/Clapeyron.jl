@@ -158,9 +158,15 @@ end
 
 function VT_fugacity_coefficient_impl(model::EoSModel,V,T,z,cache,p = nothing)
     if p === nothing
-        rhovec = z ./ V
+        if cache isa ∂lnϕCache
+            nc = length(z)
+            rhovec = @view cache.aux[1:nc]
+            rhovec .= z ./ V
+        else
+            rhovec = z ./ V
+        end
         μ_res_RT,p_res_RT = __μpr(model, T, rhovec, cache)
-        Z = p_res_RT + 1
+        Z = p_res_RT*sum(rhovec) + 1 #p_res/RT is a density: Z = 1 + p_res/(ρRT)
 
         if ismutable(μ_res_RT)
             μ_res_RT .= exp.(μ_res_RT) ./ Z
