@@ -74,8 +74,9 @@ function tpd_obj!(G,H,model,p,T,α,di,phase,cache)
         lnϕw, ∂lnϕ∂nw, volw = modified_∂lnϕ∂n(model, p, T, W, Hϕ; phase=phase, vol0=volw0)
         #=
         from thermopack:
-        We see that ln Wi + lnφ(W) − di will be zero at the solution of the tangent plane minimisation.
-        It can therefore be removed from the second derivative, without affecting the convergence properties.
+        ln Wi + lnφ(W) − di is zero at the solution of the tangent plane minimisation, so its diagonal term can be left
+        out of the second derivative at the solution. This function leaves it out (the `0.5*dtpd[i]` term below); the
+        optimiser (`tpd_optimization`) adds it back, because away from the solution the full Hessian is needed.
         =#
         for i in 1:nc
             sqrt_Wi = 0.5*α[i]
@@ -172,8 +173,8 @@ tpd_liquid_like(model,v,T,w) = !isnan(v) && VT_identify_phase(model,v,T,w) == :l
 
 #=
 A tm or tpd above -TPD_TM_FLOOR is rounding noise, not a proof of instability. At the trivial solution (SS from W = z
-in the feed phase) the rounding reaches 4e-13 on the cubic test states (srk6a, 200 K); genuine near-critical minima are
-far below (pr3, 370 K / 10 MPa: -4.6e-7).
+in the feed phase) the rounding reaches 4e-13 on the cubic test states (a six-component SRK mixture at 200 K); genuine near-critical minima are
+far below (a three-component PR mixture at 370 K, 10 MPa: -4.6e-7).
 =#
 const TPD_TM_FLOOR = 1e-10
 
@@ -387,7 +388,7 @@ function _tpd_ss!(model,p,T,z,w0,phase,cache,tol_equil,tol_trivial,maxiter,work 
         first_iter = iter == 1 && plain_ss
         v0 = op_prev ? TT(NaN) : v #after an overpressure start, x0_volume chooses the start of the volume solve at p
         lnϕw,v,overpressure = tpd_lnϕ_and_v!(Hϕ,model,p,T,w,v0,first_iter,phase)
-        overpressure &= first_iter #PTFlashWrapper's activity path returns true for every liquid evaluation
+        overpressure &= first_iter #the overpressure remedy is for the first plain SS update only
         if overpressure
             #the elevated-pressure ln φ drives the first SS update only; tm, every decision and v at this point are at p
             lnϕ_op = copy(lnϕw)
