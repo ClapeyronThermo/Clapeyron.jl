@@ -798,10 +798,14 @@ end
 # (PR water/hexane, kᵢⱼ = 0.48, 300 K, 1 bar). The split of MichelsenTPFlash before its verification is a metastable
 # vapour-liquid split: its hexane-rich phase is on its vapour root, 1.31 RT per mole above its liquid root. With hexane
 # exactly absent from the water-rich liquid (the test from it runs on water alone and has no trial phase), only the root
-# check shows the instability; its trial phase is the hexane-rich phase on its liquid root. The hexane-rich feed
+# check shows the instability in the stability test of that split as it is (multiphase_split_tpd); its trial phase is
+# the hexane-rich phase on its liquid root. The method's step 2 first gives the absent hexane its amount of equal
+# fugacity, and from that start the tpd trial phase (tm about -1.44) is the lower one. The hexane-rich feed
 # z = [1e-4, 1 - 1e-4] (one liquid) as a single phase on its vapour root, 1.47 RT per mole above its liquid root: the
-# root check of the single phase. From these starts the method never returns a stable result with a phase on a volume
-# root that is not its lowest-Gibbs root
+# root check of the single phase (the tpd trial phase is marginally lower there). From these starts the method never
+# returns a stable result with a phase on a volume root that is not its lowest-Gibbs root. A trial phase of the root
+# check as the trial phase of the loop (steps 3-6): it is added to the single phase and the loop returns the single
+# liquid; in the split, at the phase cap of the binary, it swaps in and the loop returns the liquid-liquid split
 @testset "MichelsenMultiPhaseTPFlash: the stability test checks the volume root of every phase" begin
     wc6 = PR(["water", "hexane"]); CL.set_k!(wc6, mp_symk(2, [(1,2)=>0.48]))
     p, T = 1e5, 300.0
@@ -842,6 +846,20 @@ end
         @test CL.numphases(r, true) == 1 && on_lowest_root(r) && root_of(r, i) == :liquid
         @test isapprox(r.volumes[i], vl, rtol = 1e-8) && r.compositions[i] ≈ zh && isapprox(r.data.g, rref.data.g, rtol = 1e-10)
     end
+    # the trial phases of the root check as the trial phase of the loop: added to the single phase, swapped in at the cap
+    s2 = CL.michelsen_multiphase_state(wc6, T, r_split)
+    CL.multiphase_fill_absent!(s2.comps, wc6, p, T, z, s2.β, s2.vols, s2.phases)
+    rt2 = CL.multiphase_root_trial(wc6, p, T, s2.comps, s2.vols, s2.phases)
+    @test rt2 !== nothing && rt2.tm < -1 && rt2.w == s2.comps[2] && rt2.phase == :liquid
+    for m in (MichelsenMultiPhaseTPFlash(), MichelsenMultiPhaseTPFlash(strict = true))
+        r = CL.michelsen_multiphase_loop(wc6, p, T, zh, deepcopy(s), rt, m)
+        @test CL.numphases(r, true) == 1 && r.data.vapour_idx == -1 && on_lowest_root(r)
+        i = findfirst(>(0), r.fractions)
+        @test isapprox(r.volumes[i], vl, rtol = 1e-8) && r.compositions[i] ≈ zh && isapprox(r.data.g, rref.data.g, rtol = 1e-10)
+        r = CL.michelsen_multiphase_loop(wc6, p, T, z, deepcopy(s2), rt2, m)
+        @test CL.numphases(r, true) == 2 && r.data.vapour_idx == -1 && on_lowest_root(r)
+        @test r.data.g ≈ rlle.data.g rtol = 1e-10
+    end
 end
 
 # The start's split can hold a component of the feed as exactly 0 (PR water/hexane, kᵢⱼ 0.48, 300 K, 1 bar: hexane 0.0 in
@@ -863,6 +881,10 @@ end
     rlle = tp_flash2(wc6, p, T, z, MichelsenTPFlash(equilibrium = :lle))
     gred(r) = sum(r.fractions[k] * sum(r.compositions[k] .* log.(r.compositions[k] .* CL.VT_fugacity_coefficient(wc6, r.volumes[k], T, r.compositions[k])))
                   for k in eachindex(r.fractions))
+    # the method's step 2 fills before its stability test: its trial phase is the hexane-rich liquid of the tpd (tm
+    # about -1.44), not the root-check trial phase of the vapour (tm -1.31) that the unfilled split would give
+    @test_logs (:info, r"stability test of the two-phase result: tm = -1\.4") match_mode = :any CL.michelsen_multiphase_from_start(
+        wc6, p, T, z, r2, MichelsenMultiPhaseTPFlash(verbose = true))
     for kw in ((; ss_iters = 4), (; ss_iters = 3, K_tol = 1e-4), (; max_phases = 2, ss_iters = 3, nacc = 0, K_tol = 1e-6))
         r = CL.michelsen_multiphase_from_start(wc6, p, T, z, r2, MichelsenMultiPhaseTPFlash(; strict = true, kw...))
         @test CL.numphases(r) == 2 && r.data.vapour_idx == -1

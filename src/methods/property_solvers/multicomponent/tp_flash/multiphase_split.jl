@@ -531,11 +531,11 @@ end
 #=
 Root check of the phases of an F-phase state (multiphase_split_tpd), with michelsen_root_check, the check of the
 verification of MichelsenTPFlash: phase k at its volume vols[k], on the root labels[k] identified there, against its
-other volume root at its own composition (one volume solve per phase). tm = g(other root) − g(vols[k]) per mole is the tm
-of the trial phase "phase k on its other root" at the tangent plane of a converged state. Returns the trial phase with
-the lowest tm < MICHELSEN_TM_UNSTABLE as (tm, w, v, phase): w a copy of comps[k], v its volume on the other root and phase
-the phase identified there; `nothing` if every phase is on its lowest-Gibbs root (a phase with a volume or composition
-that is not finite is skipped).
+other volume root at its own composition (one volume solve per phase). tm = g(other root) − g(vols[k]) per mole is the
+tm of the trial phase "phase k on its other root" at the tangent plane of a converged state. Returns the trial phase
+with the lowest tm < MICHELSEN_TM_UNSTABLE as (tm, w, v, phase): w a copy of comps[k], v its volume on the other root
+and phase the phase identified there; `nothing` if every phase is on its lowest-Gibbs root (a phase with a volume or
+composition that is not finite is skipped).
 =#
 function multiphase_root_trial(model,p,T,comps,vols,labels)
     trial = nothing
