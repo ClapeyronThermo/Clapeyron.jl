@@ -306,6 +306,9 @@ __nan_gradients_for_root_finders(x,tups) = x
 
 function __nan_gradients_for_root_finders(x::Union{AbstractArray{T},T},tups) where T<:Real
     T <: ForwardDiff.Dual && return x
+    #`IFTDuals.has_dual` and `IFTDuals.get_common_dual_type` are not exported by IFTDuals (compat "0.3"): this relies on
+    #their behaviour in that series (`has_dual(tups)` is true when any entry is a dual; `get_common_dual_type(tups)` is the
+    #dual type the entries promote to), the same way `IFTDuals.promote_my_type` is used. Re-check them on a compat bump.
     IFTDuals.has_dual(tups) || return x
     DT = IFTDuals.get_common_dual_type(tups)
     return __nan_dual_value(DT,x)

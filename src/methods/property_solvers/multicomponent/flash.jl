@@ -757,12 +757,14 @@ function xy_flash_ad(result,tup,tup_primal,spec1,spec2)
         #the phase identification of the primal result is kept: xy_input_to_result returns the phases in order of
         #increasing volume, which can differ from the order of the primal result
         perm = sortperm(xy_input_to_flash_vars(∂x,np,nc)[3])
-        vapour_phase_index = result.data.vapour_idx > 0 ? findfirst(==(result.data.vapour_idx),perm) : result.data.vapour_idx
+        vapour_phase_index = result.data.vapour_idx > 0 ? something(findfirst(==(result.data.vapour_idx),perm),0) : result.data.vapour_idx
         solid_phase_index = result.data.solid_idx
         if result.data.g isa Number && !isnan(result.data.g)
             return FlashResult(model,∂p,∂T,∂comps,∂β,∂volumes;sort = false,vapour_phase_index,solid_phase_index)
         end
-        return FlashResult(∂comps,∂β,∂volumes,FlashData(∂p,∂T,zero(∂p),vapour_phase_index,solid_phase_index))
+        #a failed flash has a NaN Gibbs energy, with NaN partials (a finite 0 would hide the failure from the derivative)
+        ∂g = (result.data.g isa Number && isnan(result.data.g)) ? zero(∂p)/zero(∂p) : zero(∂p)
+        return FlashResult(∂comps,∂β,∂volumes,FlashData(∂p,∂T,∂g,vapour_phase_index,solid_phase_index))
     end
     return result
 end

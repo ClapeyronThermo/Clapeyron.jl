@@ -509,6 +509,10 @@
         @test all(isnan,rf.fractions) && all(isnan,rf.volumes)
         @test isnan(Clapeyron.Solvers.derivative(T -> Clapeyron.tp_flash2(m4,50e5,T,z4,failing).fractions[1],350.0))
         @test isnan(Clapeyron.Solvers.derivative(p -> Clapeyron.tp_flash2(m4,p,350.0,z4,failing).fractions[1],50e5))
+        #the Gibbs energy of a failed result is NaN too, with a NaN derivative
+        @test isnan(rf.data.g)
+        @test isnan(Clapeyron.Solvers.derivative(T -> Clapeyron.tp_flash2(m4,50e5,T,z4,failing).data.g,350.0))
+        @test isnan(Clapeyron.Solvers.derivative(p -> Clapeyron.tp_flash2(m4,p,350.0,z4,failing).data.g,50e5))
         #RRTPFlash(equilibrium = :lle) finds no liquid-liquid split of the vapour-liquid states of m2 and m4
         lle = RRTPFlash(equilibrium = :lle)
         for (model,p,T,z) in ((m2,1e5,200.0,z2),(m4,50e5,350.0,z4))
@@ -519,7 +523,7 @@
 
     @testset "Implicit AD of a single-phase result: zero-fraction phases" begin
         #PR methane/propane at 300 K, 10 bar is one vapour. With a dual pressure or temperature, the zero-fraction phase
-        #keeps the composition and volume of the Float64 result (before: the feed and the volume of the active phase),
+        #keeps the composition and volume of the Float64 result,
         #with zero partials; the derivatives of the active phase agree with central differences. A result with one
         #phase only (MultiPhaseTPFlash) is unchanged.
         FD = Clapeyron.ForwardDiff
@@ -541,20 +545,23 @@
             end
         end
         #a zero-fraction phase with a NaN volume (no root of its phase at its composition) keeps it, and g is that of the
-        #active phase. PC-SAFT water/hexane at 300 K, 1 bar is one liquid from these K-values under :vle; its incipient
-        #phase is given a NaN volume here (the flash finds a vapour root for it)
+        #active phase. The result is made by hand (it does not come from a flash): PC-SAFT water/hexane at 300 K, 1 bar,
+        #one liquid of the feed composition, plus an incipient phase of another composition with a NaN volume
         wh = PCSAFT(["water","hexane"])
-        mwh = MichelsenTPFlash(equilibrium = :vle,K0 = [0.1995806400774344,0.4619434025460447],ss_iters = 0,nacc = 0)
-        fwh(T) = Clapeyron.tp_flash2(wh,1e5,T,[0.5,0.5],mwh)
-        r = fwh(300.0)
+        zwh = [0.5,0.5]
+        xinc = [0.2,0.8]
+        function handmade(T)
+            r1 = Clapeyron.FlashResult(wh,1e5,T,zwh;phase = :liquid)
+            return Clapeyron.FlashResult([zwh,xinc],[1.0,0.0],[r1.volumes[1],NaN],r1.data)
+        end
+        r = handmade(300.0)
         @test r.fractions == [1.0,0.0] && isfinite(r.data.g)
-        r_nan = Clapeyron.FlashResult(r.compositions,r.fractions,[r.volumes[1],NaN],r.data)
-        Td = FD.Dual{typeof(FD.Tag(fwh,Float64))}(300.0,1.0)
-        rd = Clapeyron.xy_flash_ad(r_nan,(wh,1e5,Td,[0.5,0.5]),(wh,1e5,300.0,[0.5,0.5]),Clapeyron.pressure,Clapeyron.temperature)
-        @test isnan(FD.value(rd.volumes[2])) && FD.value.(rd.compositions[2]) == r.compositions[2]
+        gwh(T) = Clapeyron.FlashResult(wh,1e5,T,zwh;phase = :liquid).data.g
+        Td = FD.Dual{typeof(FD.Tag(gwh,Float64))}(300.0,1.0)
+        rd = Clapeyron.xy_flash_ad(r,(wh,1e5,Td,zwh),(wh,1e5,300.0,zwh),Clapeyron.pressure,Clapeyron.temperature)
+        @test isnan(FD.value(rd.volumes[2])) && FD.value.(rd.compositions[2]) == xinc
         @test FD.value(rd.data.g) ≈ r.data.g rtol = 1e-12
-        gs(T) = fwh(T).data.g
-        @test Clapeyron.Solvers.derivative(gs,300.0) ≈ (gs(300.0 + 1e-2) - gs(300.0 - 1e-2))/2e-2 rtol = 1e-5
+        @test FD.partials(rd.data.g)[1] ≈ (gwh(300.0 + 1e-2) - gwh(300.0 - 1e-2))/2e-2 rtol = 1e-5
     end
 
     @testset "Implicit AD with respect to the feed composition" begin
@@ -563,8 +570,8 @@
         #fractions follow the lever rule, βₖ = (s - xⱼ₁)/(xₖ₁ - xⱼ₁): d/ds of each active phase's fraction, composition and
         #volume is checked against these exact values, because a finite difference of two converged flashes resolves
         #only their convergence noise. In the vapour state (no convergence noise) d/ds is checked against central
-        #differences (step 1e-4), and dx₁/ds = 1. Before, a dual feed composition threw a TypeError in the primal flash,
-        #where the primal feed is indexed with a Bool mask.
+        #differences (step 1e-4), and dx₁/ds = 1. A dual feed composition works in the primal flash, where the primal feed
+        #is indexed with a Bool mask.
         model = PR(["methane","propane"])
         for method in (MichelsenTPFlash(),RRTPFlash(),MultiPhaseTPFlash())
             f(s) = Clapeyron.tp_flash2(model,50e5,250.0,[s,1 - s],method)
