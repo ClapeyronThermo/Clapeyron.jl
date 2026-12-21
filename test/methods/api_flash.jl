@@ -410,7 +410,7 @@
         flash_T(s) = Clapeyron.tp_flash2(admodel,1e5,200.0*s,[0.5,0.5],MichelsenTPFlash())
         for f in (flash_p,flash_T), g in (r -> r.fractions[2],r -> r.compositions[1][1],r -> r.volumes[2])
             fs(s) = g(f(s))
-            @test Clapeyron.Solvers.derivative(fs,1.0) ≈ testutils_fd_derivative(fs,1.0,1e-4) rtol = 1e-5
+            @test Clapeyron.Solvers.derivative(fs,1.0) ≈ testutils_fd_derivative(fs,1.0) rtol = 1e-5
         end
     end
 
