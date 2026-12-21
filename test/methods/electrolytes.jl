@@ -94,7 +94,7 @@ kappa_649(z) = Clapeyron.debye_length(1.8e-5, 298.15, z, eps_r_649(z), [0.0, 1.0
         method_2nd_order = MichelsenTPFlash(equilibrium=:lle,K0=K0, nacc=0,ss_iters = 10,second_order = true)
         method_0th_order = RRTPFlash(equilibrium=:lle,K0=K0)
         
-        method_1st_order_mia = MichelsenTPFlash(equilibrium=:lle,K0=K0[1:3], nacc=0,ss_iters = 10)
+        method_default_mia = MichelsenTPFlash(equilibrium=:lle,K0=K0[1:3], nacc=0,ss_iters = 10) #MeanIonicApproach takes the equation-of-state flow: Newton by default
         method_2nd_order_mia = MichelsenTPFlash(equilibrium=:lle,K0=K0[1:3], nacc=0,ss_iters = 10,second_order = true)
         method_0th_order_mia = RRTPFlash(equilibrium=:lle,K0=K0[1:3])
 
@@ -111,8 +111,8 @@ kappa_649(z) = Clapeyron.debye_length(1.8e-5, 298.15, z, eps_r_649(z), [0.0, 1.0
         salt_model = MeanIonicApproach(model)
 
         res0_mia = Clapeyron.tp_flash2(salt_model,p,T,z[1:3],method_0th_order_mia)
-        res1_mia = Clapeyron.tp_flash2(salt_model,p,T,z[1:3],method_1st_order_mia)
-        res1_mia = Clapeyron.tp_flash2(salt_model,p,T,z[1:3],method_1st_order_mia)
+        res1_mia = Clapeyron.tp_flash2(salt_model,p,T,z[1:3],method_default_mia)
+        res1_mia = Clapeyron.tp_flash2(salt_model,p,T,z[1:3],method_default_mia)
         
         #conversion between salt and ion base
         res0_salt = Clapeyron.salt_compositions(salt_model,res0)

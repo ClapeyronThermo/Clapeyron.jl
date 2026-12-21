@@ -8,7 +8,8 @@ Only two phases are supported. If `K0` is `nothing`, it will be calculated via t
 ## Procedure
 
 For equation-of-state models (models with a residual Helmholtz energy, except `ESElectrolyteModel`s, which have their
-own flash), after Michelsen [1, 2] and Michelsen & Mollerup [3, ch. 9-10]:
+own flash), after Michelsen [1, 2] and Michelsen & Mollerup [3, ch. 9-10]. `MeanIonicApproach` models have a residual
+Helmholtz energy and take this flow too:
 
 1. Wilson K-values ([3, ch. 10]) and three successive substitution (SS) steps with the Rachford-Rice equation [4]. If the split lowers
    the Gibbs energy of the feed, the feed is unstable and the split continues from these K-values (skipped for `equilibrium = :lle`).
@@ -30,10 +31,10 @@ own flash), after Michelsen [1, 2] and Michelsen & Mollerup [3, ch. 9-10]:
    energy. The Newton system is scaled before the factorization with sqrt(zᵢ) on the mole numbers (feed amounts), and
    the scaled ideal-solution diagonal is capped at 1e8: without the scale, the rows of a trace component of the feed
    fall below the pivot tolerance of the factorization; without the cap, a trace in a phase raises that tolerance
-   above the pivots of the major components. Where the decrease of a step is below the evaluation noise of the Gibbs
-   energy (near a critical point, or for PC-SAFT, whose noise is about 1e-12), the line search stops early; up to three
-   further Newton steps are then taken, each accepted only if it lowers max |Δln f| and does not raise the Gibbs energy
-   beyond that noise. With `noncondensables` or `nonvolatiles` (a component kept out of a phase), the Newton stage
+   above the pivots of the major components. The Gibbs energy is evaluated to a noise of about 1e-12(1 + |G|) (near a
+   critical point, or for PC-SAFT). A full step whose predicted decrease is below that noise cannot be judged by G: it
+   is taken if it lowers max |Δln f| and raises G by at most the noise, with no limit on their number. If the line
+   search fails with G flat to that noise, up to three more such steps are taken. With `noncondensables` or `nonvolatiles` (a component kept out of a phase), the Newton stage
    works in the vapour mole numbers instead, with the same safeguards and the scale sqrt(zᵢ) without a cap. With
    `second_order = false`, the stage is a BFGS minimisation [6] in the vapour mole numbers.
 5. A split that collapses to one phase in steps 3-4 (also when SS stops unconverged on a phase boundary, β = 0 or 1,
@@ -45,7 +46,7 @@ own flash), after Michelsen [1, 2] and Michelsen & Mollerup [3, ch. 9-10]:
    increasing tm, each with tm < -1e-8), then once from the Rachford-Rice-based initialisation described below
    (Wilson K-values; not when the stability test followed a collapsed split from the Wilson K-values). Each start is
    tried once, and the first split that converges (two phases, step 6) is kept. If none does, the flash has failed.
-6. Convergence check of a two-phase result (`Clapeyron.michelsen_converged`): max |ln fᵢ(x) - ln fᵢ(y)| ≤ 1e-8 (or
+6. Convergence check of a two-phase result (an internal check of the method): max |ln fᵢ(x) - ln fᵢ(y)| ≤ 1e-8 (or
    `K_tol`, if it is set above its default) over the components present in both phases, at the volumes of the returned
    compositions (the returned volumes); the material balance closes; 0 ≤ β ≤ 1; both volumes are finite. Where the
    flash would otherwise fail (also after the comparison with `:vle` described under `equilibrium`), a two-phase result
@@ -146,7 +147,8 @@ stability-based procedure for activity models is planned as a later extension.
   report if it stays unstable (step 8). `false` by default: then only the splits that started from the stability
   test are verified (step 7), and nothing is reported. Steps 7 and 8 are skipped when `noncondensables` or
   `nonvolatiles` keep a component out of a phase, as the tangent plane is then not an equilibrium condition for that
-  component.
+  component. The stability test uses a finite set of trial phases, so it can miss a phase: a result that passes it is
+  not proven to be the global minimum of the Gibbs energy.
 
 ## Result values
 
@@ -169,8 +171,8 @@ We can get the amount of active phases using [`Clapeyron.numphases(result,true)`
 For equation-of-state models, a two-phase result that fails the convergence check (step 6), including a split that
 collapsed to one phase although the feed is unstable when no retry converged (step 5), is NaN-filled: NaN phase
 fractions, compositions, volumes and Gibbs energy. So is a single-phase result whose active phase has a non-finite
-volume or composition (for example, no root of that phase at the feed composition). With `strict = true`, an error is thrown instead. For the other models, a failure of the
-Rachford-Rice material balance gives NaN phase fractions and volumes, with the feed as both compositions.
+volume or composition (for example, no root of that phase at the feed composition). With `strict = true`, an error is
+thrown instead. For the other models, a failure of the Rachford-Rice material balance gives NaN phase fractions and volumes, with the feed as both compositions.
 
 ### Incipient phase of single-phase results (equation-of-state models)
 
@@ -241,7 +243,7 @@ michelsen_stability(method::MichelsenTPFlash,model) = method.stability && michel
 `true` if `MichelsenTPFlash` treats `model` as an equation-of-state model: a model with a residual Helmholtz energy
 (`has_a_res`). In the second-order stage, an unset `ss_iters` (`nothing`) is then 15 successive substitution
 iterations, three accelerations with `nacc = 5`, an unset `second_order` is `true`, and the second-order stage is
-Newton's method with a modified Cholesky step. Otherwise, as before: 21 iterations, `false` (BFGS), and `Newton2` with
+Newton's method with a modified Cholesky step. Otherwise: 21 iterations, `false` (BFGS), and `Newton2` with
 `second_order = true`. This does not depend on `method.stability`; `michelsen_stability` and `michelsen_checked` build
 on it. `false` for `nothing` (no model known, as in `CEMFlash`'s conversion to `MultiPhaseTPFlash`) and for
 `ESElectrolyteModel` (`electrolyte_flash.jl`).
@@ -1481,8 +1483,7 @@ sqrt(zᵢ) sets the pivot tolerance of the modified Cholesky factorization above
 Start: the amounts (1 - β)·Σz·xᵢ and β·Σz·yᵢ (the dependent amounts from the material balance), the volumes `vols` of
 x and y (NaN: none), and the phase labels `phases` of the flash, the roots on which successive substitution solved
 the volumes and on which the convergence check solves them again (for a cubic whose volume is solved from the cached
-T-data of the ∂lnϕ_cache, the label selects the root). Tolerance max|Δln f| ≤ 1e-10 and at most 100 iterations, as
-before. x and y are overwritten with the compositions of the last accepted iterate (unchanged after an invalid
+T-data of the ∂lnϕ_cache, the label selects the root). Tolerance max|Δln f| ≤ 1e-10 and at most 100 iterations. x and y are overwritten with the compositions of the last accepted iterate (unchanged after an invalid
 start); returns its volumes. The caller takes K = y/x and β from Rachford-Rice; the convergence check of the result
 decides (michelsen_converged).
 =#

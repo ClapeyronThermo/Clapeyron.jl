@@ -1,6 +1,7 @@
 #=
-F-phase Gibbs-energy minimisation in mole numbers with a dependent phase per component: the second-order stage of the
-multiphase flash.
+F-phase Gibbs-energy minimisation in mole numbers with a dependent phase per component. `MichelsenTPFlash` uses it with
+F = 2 as its second-order stage. The removal of phases (`merge`), the collapse exit (`collapse_tol`) and the BFGS mode
+(`second_order = false`) are used only with F > 2 or are not used by `MichelsenTPFlash`; they are marked below.
 
 Objective (M&M 2007, ch. 11, eq. (27), p. 289), at fixed T and p:
 
@@ -22,10 +23,10 @@ with the scaled variables θᵢₖ = nᵢₖ/zᵢ, k ≠ Mᵢ (M82b eq. (14); M&
 (M&M eqs. (29), (30) for a common eliminated phase). Minimisation by Murray's method (M82b p. 29; M&M p. 290): Newton
 steps with a modified Cholesky factorization of the Hessian (NLSolvers.positive_linsolve), which makes it positive
 definite where it is not, so that the step is a descent direction; a step is accepted only if G decreases (M82b p. 29).
-Removal of phases (M82b p. 30, "Removal of phases"; Hammer §2.5.1, p. 6): before each Hessian evaluation, the phase
-present in the smallest amount is combined with another phase if that lowers G.
+Removal of phases, only with F > 2 (M82b p. 30, "Removal of phases"; Hammer §2.5.1, p. 6): before each Hessian
+evaluation, the phase present in the smallest amount is combined with another phase if that lowers G.
 
-Beyond the sources (the safeguards of the two-phase second-order stage of MichelsenTPFlash, and choices made here):
+Beyond the sources (the safeguards of the second-order stage of MichelsenTPFlash, and choices made here):
 - the Newton system is scaled and solved by michelsen_scaled_linsolve! (the scale only changes which pivots the
   modified factorization replaces, not an unmodified Newton step). The scale is sqrt(zᵢ) on mole numbers
   (michelsen_newton_scaling), i.e. zᵢ^(−1/2) on θᵢₖ, capped where the ideal-solution diagonal of H in these units,
@@ -44,10 +45,10 @@ Beyond the sources (the safeguards of the two-phase second-order stage of Michel
   max|Δln f| and raises G by at most the noise, the acceptance rule of michelsen_newton_polish!;
 - when the line search fails with g_abstol < max|Δln f| < 1e-4: at most 3 more full steps with that rule (the polish
   of the two-phase stage);
-- second_order = false: a BFGS approximation of the Hessian (Nocedal & Wright 2006, eq. (6.19)), started from its
+- second_order = false (not used by MichelsenTPFlash with its default Newton stage): a BFGS approximation of the Hessian (Nocedal & Wright 2006, eq. (6.19)), started from its
   ideal-solution part (∂ln φ/∂n = 0 in Jₖ), restarted from it when the dependent phases change or when its line
   search fails above the polish range, and not updated when sᵀy ≤ 1e-12·|s|·|y|;
-- removal of phases (merge = true) only with more than two phases (M82b: "with more than two phases present"); a phase
+- removal of phases (merge = true; F > 2 only) only with more than two phases (M82b: "with more than two phases present"); a phase
   that coincides with another (max|xₐ − x_b| ≤ 1e-6 and |vₐ/v_b − 1| ≤ 1e-6) is combined with it first, since
   combining two identical phases leaves G unchanged; otherwise the smallest phase goes into the phase for which G
   decreases most, if by more than the noise.
@@ -146,13 +147,13 @@ Equilibrium of `F = length(β)` phases at fixed `T` and `p` by minimisation of t
 
 On entry the dependent amounts are set from the material balance, `nᵢ,Mᵢ = zᵢ − Σ_{k≠Mᵢ} nᵢₖ`, so the balance is
 exact (to rounding) at every iterate. Each iteration (`multiphase_dependent_phase`, `multiphase_gibbs_gh`):
-- with a number `collapse_tol` (default `nothing`: no such exit), a collapse exit: if the amount `Nₖ` of a phase is
+- with a number `collapse_tol` (default `nothing`: no such exit; for F > 2, not used by `MichelsenTPFlash`), a collapse exit: if the amount `Nₖ` of a phase is
   below `collapse_tol·Σz`, the iteration stops, that phase is returned with `βₖ = 0` (its composition that of the last
   iterate, `nₖ/Nₖ`; it stays in the vectors) and `converged` and `lnf_err` are those of the other phases. A phase that
   is not part of the equilibrium otherwise shrinks by a factor of about 100 per step (the step bound below) without
   converging, and combining it with another phase (`merge`) changes G by less than the noise once it is small, so
   it would run to `maxiter`. Dropping its amounts changes the material balance by less than `collapse_tol·Σz`;
-- with `merge = true` and more than two phases, removal of a phase [1, p. 30], [3, §2.5.1]: a phase that coincides
+- with `merge = true` and more than two phases (F > 2 only), removal of a phase [1, p. 30], [3, §2.5.1]: a phase that coincides
   with another (`max|xₐ − x_b| ≤ 1e-6` and `|vₐ/v_b − 1| ≤ 1e-6`) is combined with it; otherwise the phase present in
   the smallest amount is combined with the other phase for which that lowers G most, if it lowers G by more than
   `1e-12·(1 + |G|)` (the volume of the combined phase solved from that phase's volume and root). The calculation
@@ -466,7 +467,7 @@ function multiphase_hessian!(H, J, z, M, vars)
     return H
 end
 
-#the ideal-solution part of the Hessian: Jₖ[i,j] = (δᵢⱼ/xᵢₖ − 1)/Nₖ = δᵢⱼ/nᵢₖ − 1/Nₖ
+#the ideal-solution part of the Hessian (second_order = false only; not used by MichelsenTPFlash): Jₖ[i,j] = (δᵢⱼ/xᵢₖ − 1)/Nₖ = δᵢⱼ/nᵢₖ − 1/Nₖ
 function multiphase_ideal_hessian!(H, n, z, M, vars)
     nc, F = size(n)
     J = Array{eltype(H),3}(undef, nc, nc, F)
@@ -552,7 +553,7 @@ function multiphase_trial_state!(n_t, lnf_t, vols_t, x, model, p, T, z, n, d, α
     return multiphase_state_lnf!(lnf_t, vols_t, x, model, p, T, n_t, vols, phases, cache)
 end
 
-#max|xₐ − x_b| ≤ xtol and |vₐ/v_b − 1| ≤ vtol: the phases a and b coincide
+#F > 2 only (removal of phases): max|xₐ − x_b| ≤ xtol and |vₐ/v_b − 1| ≤ vtol: the phases a and b coincide
 function multiphase_coincide(xa, xb, va, vb; xtol = 1e-6, vtol = 1e-6)
     abs(va/vb - 1) <= vtol || return false
     for i in eachindex(xa)
@@ -562,7 +563,7 @@ function multiphase_coincide(xa, xb, va, vb; xtol = 1e-6, vtol = 1e-6)
 end
 
 #=
-Removal of a phase (M82b p. 30; Hammer §2.5.1, p. 6): (s, k), phase s to be combined with phase k, or nothing.
+Removal of a phase, F > 2 only (M82b p. 30; Hammer §2.5.1, p. 6): (s, k), phase s to be combined with phase k, or nothing.
 A pair of coinciding phases first (the smaller into the larger; combining them leaves G unchanged, so the test on G
 cannot see them); otherwise the phase s with the smallest amount, combined with the phase k for which
 G(nₖ + nₛ) − G(nₖ) − G(nₛ) is most negative, below −1e-12·(1 + |G|) (the volume of the combined phase solved from vₖ).

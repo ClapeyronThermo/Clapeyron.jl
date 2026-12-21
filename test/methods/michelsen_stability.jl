@@ -39,11 +39,11 @@ end
     p, T, z = 20e5, 300.0, [0.30, 0.10, 0.20, 0.40]
     cache = CL.tpd_cache(pr4, p, T, z)
     di, _, _ = CL.tpd_input_composition(pr4, p, T, z, false, cache)
-    # start at the saddle where master's Newton stopped (tm = -0.2309, one negative Hessian eigenvalue)
+    # start at a saddle of the tpd function (tm = -0.2309, one negative Hessian eigenvalue)
     w0 = [0.02559, 0.02681, 0.6822, 0.2654]
     cache[5][] = volume(pr4, p, T, w0, phase = :liquid)
     w, tm, _ = CL.tpd_optimization(pr4, p, T, z, w0, di, cache, :liquid)
-    @test tm ≈ -0.2355 atol = 5e-4      # master: saddle at -0.2309, w ≈ [0.0256,0.0268,0.682,0.265]
+    @test tm ≈ -0.2355 atol = 5e-4      # the minimum, not the saddle at -0.2309 (w ≈ [0.0256,0.0268,0.682,0.265])
     @test w[3] ≈ 0.798 atol = 5e-3
     # from a water-rich start (tm(w0) = -4.75) descent cannot end at the butane-rich minimum (-0.2355 > -4.75):
     # it reaches the water-rich liquid minimum, the lowest of the two minima tpd() reports (-5.3237, -0.2355)
@@ -60,7 +60,7 @@ end
     cache = CL.tpd_cache(srk6a, p, T, z6)
     di, _, _ = CL.tpd_input_composition(srk6a, p, T, z6, false, cache)
     _, tm, _ = CL.tpd_solver(srk6a, p, T, z6, [1.0, 0, 0, 0, 0, 0], di, cache; phasew = :liquid)
-    @test tm < -2e-4        # master abandons the pure-CH4 trial at tm ≈ -7e-6 (true stationary point ≈ -2.6e-4)
+    @test tm < -2e-4        # the pure-CH4 trial has a stationary point at tm ≈ -2.6e-4; a trial that stopped at tm ≈ -7e-6 would call the feed stable
 end
 
 @testset "tpd finds the shielded CH4-rich liquid (Stateva & Tsvetkov 1994)" begin
@@ -129,7 +129,7 @@ end
 @testset "tpd API: di, trivial solutions, break_first value" begin
     zv = [0.30, 0.10, 0.20, 0.40]                       # single vapour at 460 K, 2 bar
     @test isempty(tpd(pr4, 2e5, 460.0, zv)[2])
-    @test !isempty(tpd(pr4, 2e5, 460.0, zv; di = fill(100.0, 4))[2])   # master ignores di
+    @test !isempty(tpd(pr4, 2e5, 460.0, zv; di = fill(100.0, 4))[2])   # di shifts the reference: the trial phase of di = 100 has a negative tpd
     x = [0.240923, 0.131701, 0.627376]; y = [0.893315, 0.0518732, 0.0548115]
     c, t, _, _ = tpd(srk_h2s, 5877e3, 211.4, x; trivial = [y])
     @test all(ci -> CL.z_norm(ci, y) > 1e-5, c)          # the other phase is not a "new" phase
@@ -248,10 +248,10 @@ end
     @test all(isfinite, rv.fractions) && iszero(rv.compositions[2][2]) && lnf_spread(pr3, 320.0, rv) < 1e-8
 end
 
-# Literature and benchmark cases where MichelsenTPFlash() fails on master (9857771b3)
-# and the truth has <= 2 phases: phase count, and fugacity equality for two phases. Where master returns a converged
-# but unstable split (the right phase count), also: no tm < 0 from the tangent plane of phase 1, besides phase 2.
-@testset "MichelsenTPFlash: matrix cases failing on master" begin
+# Literature and benchmark states with at most two phases in the truth: phase count, and fugacity equality for two
+# phases. Where a converged but unstable split has the right phase count, also: no tm < 0 from the tangent plane of
+# phase 1, besides phase 2.
+@testset "MichelsenTPFlash: literature states with two-phase truth" begin
     pr_given(comps, Tc, Pc, ω, Mw) = PR(comps; userlocations = (; Tc, Pc, Mw, acentricfactor = ω, k = zeros(length(comps), length(comps))),
                                         alpha_userlocations = (; acentricfactor = ω))
     db(M, comps, kij = []) = (m = M(comps); CL.set_k!(m, symk(length(comps), kij)); m)   # database constants, the case's kij
@@ -265,43 +265,43 @@ end
         d = log.(x) .+ log.(CL.VT_fugacity_coefficient(model, v, T, x))
         return isempty(tpd(model, p, T, x; di = d, trivial = [y])[2])
     end
-    @testset "PR methane/nonane/water, 310 K, 240 bar" begin              # master: single liquid, unstable (tm -9.6)
+    @testset "PR methane/nonane/water, 310 K, 240 bar" begin              # a single liquid would be unstable (tm -9.6)
         @test np_and_lnf(db(PR, ["methane", "nonane", "water"]), 240e5, 310.0, [0.4, 0.2, 0.4], 2)
     end
-    @testset "PR N2/C10/C20/water, 450 K, 200 bar" begin            # master: single liquid, unstable (tm -0.97)
+    @testset "PR N2/C10/C20/water, 450 K, 200 bar" begin            # a single liquid would be unstable (tm -0.97)
         m = pr_given(["nitrogen", "C10", "C20", "water"], [126.2, 622.0, 782.0, 647.0], [3.4e6, 2.53e6, 1.46e6, 22.05e6],
                      [0.04, 0.443, 0.816, 0.344], [28.0, 134.0, 275.0, 18.0])
         @test np_and_lnf(m, 200e5, 450.0, [0.1, 0.1, 0.25, 0.55], 2)
     end
-    @testset "SRK 7-component natural gas, 213 K, 70 atm (Michelsen 1982b, Table 1, point I)" begin                       # master: single phase, unstable (tm -3.1e-4)
+    @testset "SRK 7-component natural gas, 213 K, 70 atm (Michelsen 1982b, Table 1, point I)" begin                       # a single phase would be unstable (tm -3.1e-4)
         m = db(SRK, ["methane", "ethane", "propane", "butane", "pentane", "hexane", "nitrogen"])
         @test np_and_lnf(m, 7092750.0, 213.0, [0.943, 0.027, 0.0074, 0.0049, 0.0027, 0.001, 0.014], 2)
     end
-    @testset "SRK methane/CO2/H2S, 170 K, 19.5 bar, liquid-liquid" begin                    # master: single liquid, unstable (tm -4.5e-3)
+    @testset "SRK methane/CO2/H2S, 170 K, 19.5 bar, liquid-liquid" begin                    # a single liquid would be unstable (tm -4.5e-3)
         m = db(SRK, ["methane", "carbon dioxide", "hydrogen sulfide"], [(1,2)=>0.12, (2,3)=>0.12, (1,3)=>0.08])
         @test np_and_lnf(m, 1950000.0, 170.0, [0.03, 0.5, 0.47], 2)
     end
-    @testset "SRK methane/CO2/water, 240 K, 50 bar, liquid-liquid" begin                 # master: single liquid, unstable (tm -10)
+    @testset "SRK methane/CO2/water, 240 K, 50 bar, liquid-liquid" begin                 # a single liquid would be unstable (tm -10)
         @test np_and_lnf(db(SRK, ["methane", "carbon dioxide", "water"]), 5e6, 240.0, [0.05, 0.9, 0.05], 2)
     end
-    @testset "PR hexane/water, 353.15 K, 5.03 bar" begin                  # master: β = [NaN, NaN], no error
+    @testset "PR hexane/water, 353.15 K, 5.03 bar" begin                  # a converged liquid-liquid split, not a failed (NaN) result
         @test np_and_lnf(db(PR, ["hexane", "water"]), 502800.0, 353.15, [0.5, 0.5], 2)
     end
-    @testset "SRK 6-component natural gas, 330 K, 60 bar" begin              # master: β = [NaN, NaN], no error
+    @testset "SRK 6-component natural gas, 330 K, 60 bar" begin              # a single phase, not a failed (NaN) result
         m = db(SRK, ["nitrogen", "methane", "ethane", "propane", "butane", "pentane"])
         @test np_and_lnf(m, 60e5, 330.0, [0.304, 0.5479, 0.0708, 0.0367, 0.0208, 0.0198], 1)
     end
-    @testset "PR ethane/heptane (z₁ = 0.2654), 480 K, 60 bar" begin           # master: β = [NaN, NaN], no error
+    @testset "PR ethane/heptane (z₁ = 0.2654), 480 K, 60 bar" begin           # a single phase, not a failed (NaN) result
         m = pr_given(["ethane", "heptane"], [305.4, 540.3], [4.82e6, 2.74e6], [0.098, 0.305], [30.07, 100.2])
         @test np_and_lnf(m, 60e5, 480.0, [0.2654, 0.7346], 1)
     end
-    c2w = db(PR, ["ethane", "water"])                           # master: converged VL split, unstable (tm -5e-3 .. -3e-4)
+    c2w = db(PR, ["ethane", "water"])                           # a vapour-liquid split that is unstable has tm -5e-3 .. -3e-4
     for (T, p) in ((288.33, 3412200.0), (293.15, 3788300.0), (303.3, 4614600.0))
         @testset "PR ethane/water, $T K, $(round(p/1e5, digits = 1)) bar" begin
             @test np_and_lnf(c2w, p, T, [0.5, 0.5], 2; stable = true)
         end
     end
-    @testset "SRK methane/H2S, 190 K, 40.52 bar" begin                     # master: converged VL split, unstable (tm -5.0e-3)
+    @testset "SRK methane/H2S, 190 K, 40.52 bar" begin                     # a vapour-liquid split that is unstable has tm -5.0e-3
         @test np_and_lnf(db(SRK, ["methane", "hydrogen sulfide"], [(1,2)=>0.08]), 4052000.0, 190.0, [0.5, 0.5], 2; stable = true)
     end
 end
@@ -349,17 +349,13 @@ end
     @test CL.numphases(r, true) == 1 && w ≈ z
 end
 
-# For equation-of-state models the second-order stage is a safeguarded (modified-Cholesky) Newton
-# method by default. Michelsen 1982b Table 1 point F (203.0 K, 57.0 atm) lies about 1 atm inside the envelope, below the
-# critical point (203.125 K, 58.108 atm): the two-phase point nearest the critical point for SRK with database constants
-# and kij = 0 (D, E and H, on the boundary, are single phase for this model). The paper prints no phase fractions or
-# compositions: the split is checked by fugacity equality and by a stability test of each phase.
+# Run-time defaults: equation-of-state models use the Newton stage and 15 SS iterations, the others BFGS and 21.
 @testset "MichelsenTPFlash: run-time defaults of second_order and ss_iters" begin
     wrapper = CL.__tpflash_cache_model(UNIFAC(["water", "hexane"]), 1e5, 300.0, [0.5, 0.5], :lle)   # activity models
     m = MichelsenTPFlash()
     @test m.second_order === nothing && m.ss_iters === nothing
     @test CL.michelsen_second_order(m, pr3) && CL.michelsen_itss(m, pr3) == 15              # equation of state: Newton
-    @test !CL.michelsen_second_order(m, wrapper) && CL.michelsen_itss(m, wrapper) == 21     # others: BFGS, as before
+    @test !CL.michelsen_second_order(m, wrapper) && CL.michelsen_itss(m, wrapper) == 21     # others: BFGS, 21 iterations
     m = MichelsenTPFlash(stability = false)                    # the defaults depend on the model, not on stability
     @test CL.michelsen_second_order(m, pr3) && CL.michelsen_itss(m, pr3) == 15
     m = MichelsenTPFlash(second_order = false, ss_iters = 4)   # explicit values are kept for every model
@@ -370,6 +366,11 @@ end
     @test CL.Solvers.primalval(MichelsenTPFlash()).second_order === nothing
 end
 
+# For equation-of-state models the second-order stage is a safeguarded (modified-Cholesky) Newton
+# method by default. Michelsen 1982b Table 1 point F (203.0 K, 57.0 atm) lies about 1 atm inside the envelope, below the
+# critical point (203.125 K, 58.108 atm): the two-phase point nearest the critical point for SRK with database constants
+# and kij = 0 (D, E and H, on the boundary, are single phase for this model). The paper prints no phase fractions or
+# compositions: the split is checked by fugacity equality and by a stability test of each phase.
 @testset "MichelsenTPFlash: safeguarded Newton stage near the critical point (Michelsen 1982b, Table 1, point F)" begin
     ng7 = SRK(["methane", "ethane", "propane", "butane", "pentane", "hexane", "nitrogen"])
     CL.set_k!(ng7, zeros(7, 7))
@@ -444,8 +445,8 @@ end
 end
 
 # The volumes of a two-phase result belong to the returned compositions (the last successive substitution step updates
-# the compositions after its volumes were solved). Before, max |Δln f| at the returned volumes was 1.7e-8 (srk_h2s,
-# 292 K) and 8.6e-7 (heavy oil mixture, 438.45 K), against 3.1e-9 and 5.8e-11 at volumes solved for the compositions.
+# the compositions after its volumes were solved). Volumes solved for the returned compositions give max |Δln f| of 3.1e-9
+# (srk_h2s, 292 K) and 5.8e-11 (heavy oil mixture, 438.45 K); the volumes of the previous step give 1.7e-8 and 8.6e-7.
 @testset "MichelsenTPFlash: volumes of the returned compositions" begin
     p, T, z = 5877e3, 292.0, [0.5, 0.1, 0.4]
     r = tp_flash2(srk_h2s, p, T, z, MichelsenTPFlash())
@@ -496,7 +497,7 @@ end
     # PR hexane/water at 353.15 K, 5.03 bar with 3 SS iterations: the liquid-liquid split stops at max |Δln f| = 1.4e-6 (2 Newton
     # iterations, no polish step accepted) and the :vle retry finds one liquid, with a higher g. The result is not that
     # single liquid: the extra round of the convergence check (successive substitution from the stopped split, then the
-    # second-order stage again) converges the liquid-liquid split of the default settings (before: the failed split, NaN).
+    # second-order stage again) converges the liquid-liquid split of the default settings (not the failed split, NaN).
     hw = PR(["hexane", "water"]); CL.set_k!(hw, zeros(2, 2))
     r = tp_flash2(hw, 502800.0, 353.15, [0.5, 0.5], MichelsenTPFlash(ss_iters = 3))
     r_def = tp_flash2(hw, 502800.0, 353.15, [0.5, 0.5], MichelsenTPFlash())
@@ -633,7 +634,7 @@ end
 end
 
 @testset "MichelsenTPFlash: the verification leaves a stable split unchanged" begin
-    # the flash result equals the split before the verification, bit for bit: a split from the Wilson K-values (not
+    # the flash result equals the split before its verification, bit for bit: a split from the Wilson K-values (not
     # verified by default) and a stable split from the stability test (verified: no trial phase with tm < -1e-8)
     z3 = [0.60, 0.35, 0.05]
     c2w = PR(["ethane", "water"]); CL.set_k!(c2w, zeros(2, 2))
@@ -700,7 +701,7 @@ end
 end
 
 # With ss_iters = 0 no successive substitution step builds the phase compositions from the K-values: the second-order
-# stage starts from the Rachford-Rice split of the initial K-values (before, from x = y = z: the trivial solution).
+# stage starts from the Rachford-Rice split of the initial K-values (not from x = y = z, the trivial solution).
 @testset "MichelsenTPFlash: ss_iters = 0 starts from the Rachford-Rice split of the initial K-values" begin
     c1c3 = PR(["methane", "propane"])
     p, T, z = 50e5, 250.0, [0.5, 0.5]
@@ -729,8 +730,8 @@ end
     @test err === nothing
     # SRK 7-component natural gas at 203 K, 57 atm (Michelsen 1982b, Table 1, point F): the split starts from a
     # stationary point of the stability test, whose initial point includes the first composition step, so ss_iters = 0
-    # gives the verified split of ss_iters = 1 (before: NaN, the Rachford-Rice root of the stationary-point K-values is
-    # the incipient phase, β = 0)
+    # gives the verified split of ss_iters = 1 (the Rachford-Rice root of the stationary-point K-values is the incipient
+    # phase, β = 0, so that start is not used)
     ng7 = SRK(["methane", "ethane", "propane", "butane", "pentane", "hexane", "nitrogen"])
     CL.set_k!(ng7, zeros(7, 7))
     p7, T7, z7 = 5.775525e6, 203.0, [0.9430, 0.0270, 0.0074, 0.0049, 0.0027, 0.0010, 0.0140]
@@ -762,7 +763,7 @@ end
 end
 
 # A split from a stationary point with tm ≥ -1e-8 (the threshold of the verification of a split) that collapses to one
-# phase: the feed is stable to that tolerance and is returned as one phase, as a stable feed (before: a failure, NaN).
+# phase: the feed is stable to that tolerance and is returned as one phase, as a stable feed (not a failure, NaN).
 # SRK 7-component natural gas (Michelsen 1982b, kij = 0) 1e-8 below its bubble pressure at 200 K (stationary point
 # tm = -4.6e-10), and 1e-6 inside the liquid end of the tie line at 203 K, 57 atm (tm = -2.4e-9).
 @testset "MichelsenTPFlash: collapse of a split from a stationary point near the tangent plane" begin
@@ -788,7 +789,7 @@ end
 
 # A split from a stationary point with tm < -1e-8 that collapses (also when it breaks down with NaN K-values in
 # successive substitution) is retried from the next stationary point of the same stability test, then from the
-# Rachford-Rice-based initialisation (before: a failure, NaN). PC-SAFT water/hexane at 474 K, 71.7 bar and 552 K,
+# Rachford-Rice-based initialisation (not a failure, NaN). PC-SAFT water/hexane at 474 K, 71.7 bar and 552 K,
 # 184.6 bar: the split from the vapour-like stationary point (lowest tm) fails in its first step; the liquid-liquid split
 # is the one that stability = false finds.
 @testset "MichelsenTPFlash: retry after the collapse of a split from a stationary point" begin
@@ -812,7 +813,7 @@ end
 
 # A two-phase split from the second-order stage that fails the convergence check only on max |Δln f|, where the flash
 # would otherwise fail, gets one extra round: successive substitution from its K-values (at least the default 15
-# iterations), then the second-order stage again (before: a failure, NaN). PC-SAFT water/hexane at 300 K, 1 bar with
+# iterations), then the second-order stage again (not a failure, NaN). PC-SAFT water/hexane at 300 K, 1 bar with
 # ss_iters = 1 (Newton stopped at max |Δln f| = 3.1e-6), and pr4 at 350 K, 50 bar, :vle with ss_iters = 1 and BFGS
 # (stopped at 1.4e-6): the splits of the default settings.
 @testset "MichelsenTPFlash: one extra round when the second-order stage ends above the tolerance" begin
@@ -835,7 +836,7 @@ end
 
 # A trace component at 1e-14 or 1e-15 (above the index-reduction threshold) in the Newton stage: its ideal-mixture
 # hessian term zᵢ/(lᵢvᵢ) ≈ 1e14-1e16 set the pivot tolerance of the modified Cholesky factorization (relative to the
-# largest element), which then replaced bulk pivots in every Newton step (before: NaN, max |Δln f| up to 8.6e-4). The
+# largest element), which then replaced bulk pivots in every Newton step (an unscaled system gives NaN, max |Δln f| up to 8.6e-4). The
 # system is scaled before the factorization. SRK 7-component natural gas with a hexane trace (203 K, 57 atm) and a
 # nitrogen trace (210 K, 60 atm), pr4 with a water trace (350 K, 100 bar): the split without the trace component.
 @testset "MichelsenTPFlash: trace components in the Newton stage" begin
@@ -914,7 +915,7 @@ end
     for z in ([0.3, 0.1, 0.2, 0.4], [0.3, 0.0, 0.2, 0.5])
         r = tp_flash2(pr4, p, T, z, MichelsenTPFlash(equilibrium = :lle))
         r_rr = tp_flash2(pr4, p, T, z, MichelsenTPFlash(equilibrium = :lle, stability = false))
-        @test !any(iszero, r.fractions)
+        @test all(isnan, r.fractions)
         @test isequal(r.fractions, r_rr.fractions)
         @test_throws ErrorException tp_flash2(pr4, p, T, z, MichelsenTPFlash(equilibrium = :lle, strict = true))
     end
@@ -947,7 +948,7 @@ end
 
 # check_stability on a single-phase result: a stability test of its active phase (the feed; the test of the stability-
 # based flow is reused when it decided the single phase), a new split from a stationary point with tm < -1e-8 that
-# `equilibrium` allows, and a report if the single phase stays unstable (before: single phases were not tested). SRK
+# `equilibrium` allows, and a report if the single phase stays unstable. SRK
 # methane/H2S (kij = 0.08) at 190 K, 40.52 bar from K0 = [2, 2]: the Rachford-Rice-based flow returns one liquid
 # (tm = -0.086); the restart gives the liquid-liquid split of the default settings. SRK 7-component natural gas at
 # 203 K, 57 atm with stability = false and ss_iters = 0: one liquid (tm = -1.6e-3); the restart gives the split of the
@@ -1018,8 +1019,8 @@ end
 # the single liquid -9.1e-8): the restart converges a liquid-liquid split with β ≈ 9e-10 whose Gibbs energy equals the
 # single phase's to its evaluation noise; the split, which is stable, is kept. Phase boundary (PR methane/propane 1e-8
 # inside the bubble point, 248.79 K, 60 bar, tm -1.3e-8): successive substitution from the stationary point converges
-# with β on the boundary, at the same single liquid; the single phase is kept. Before, both were reported as unstable
-# (`strict` threw).
+# with β on the boundary, at the same single liquid; the single phase is kept (neither is reported as unstable, and
+# `strict` does not throw).
 @testset "MichelsenTPFlash: check_stability on single phases at the edge of the two-phase region" begin
     flash_or_error(model, p, T, z, m) = try tp_flash2(model, p, T, z, m) catch e; e end
     m = MichelsenTPFlash(check_stability = true, strict = true)
@@ -1071,7 +1072,7 @@ end
 # keeps that phase on its vapour root, converges to a supersaturated alkane-rich "vapour" (water/hexane at 300 K, 1 bar:
 # G/RT -1.7953 per mole, against -2.5174 for the two liquids). The verification of that split must find the alkane-rich
 # liquid (tm -1.444), although the alkane is a trace in the tested water-rich liquid x (xᵢ = 7.4e-21, below the
-# index_reduction threshold 4·eps): before, the stability test of x ran without it and had no alkane-rich trial phase.
+# index_reduction threshold 4·eps): the stability test of x keeps it, and has an alkane-rich trial phase.
 @testset "MichelsenTPFlash: the verification keeps trace components of the tested phase" begin
     wc6 = PR(["water", "hexane"]); CL.set_k!(wc6, symk(2, [(1,2)=>0.48]))
     p, T, z = 1e5, 300.0, [0.5, 0.5]
@@ -1233,8 +1234,8 @@ end
 # the liquid-liquid split of PR water/hexane at 300 K, 20 bar with k = 0.60 (hexane at 7e-24 in water). In the vapour
 # mole numbers, the liquid amount of a trace is zᵢ - vᵢ, which is lost to rounding below about 1e-15, and the ideal
 # curvature of the trace raised the pivot tolerance of the modified Cholesky factorization above the pivots of the major
-# components (before: the stage stopped at max |Δln f| = 0.9, 0.015 and 1.04, and the extra round of successive
-# substitution rescued the split; the ternary returned NaN). In the mole numbers of both phases, with the dependent
+# components (the stage stops at max |Δln f| = 0.9, 0.015 and 1.04, and the extra round of successive substitution
+# rescues the split; the ternary gives NaN). In the mole numbers of both phases, with the dependent
 # phase of each component in the phase holding most of it, the trace amount is a variable itself: the stage converges
 # to the split of the default settings, as its verbose line reports, and no extra round runs.
 @testset "MichelsenTPFlash: the second-order stage converges with traces far below 1e-15 in a phase" begin
