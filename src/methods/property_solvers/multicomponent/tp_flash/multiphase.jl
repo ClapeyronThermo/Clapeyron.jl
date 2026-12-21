@@ -18,6 +18,7 @@ end
 Method to solve non-reactive multiphase (`np` phases), multicomponent (`nc` components) flash problem.
 
 The flash algorithm uses successive stability tests to find new phases [1], and then tries to solve the system via Rachford-Rice and succesive substitution for `nc * np * ss_iters` iterations.
+A trial phase of a stability test is added (or swapped in, see `max_phases`) only when its tangent plane distance is below -1e-8.
 
 If the Rachford-Rice SS fails to converge, it proceeds to solve the system via Gibbs minimization in VT-space using lnK-β-ln v as variables [3].
 
@@ -1031,14 +1032,14 @@ function _add_phases!(model,p,T,z,_result,cache,options;capped = nothing)
         end
     end
     #step 3: find the tpd with the lowest tpd value
-    # treat extremely small negative tpd as zero to avoid degenerate splits
-    tpd_tol = 1e-12
-    # println("[MPFLASH] _add_phases!: min(tpds)=", minimum(tpds), ", tol=", tpd_tol)
-    (minimum(tpds) > -tpd_tol) && return false
+    #a trial phase is added, or swapped in at the phase cap, only when its tm against a phase is below the instability
+    #threshold of the two-phase verification (MICHELSEN_TM_UNSTABLE): a trial phase with a tm of rounding size is one of
+    #the existing phases. A NaN entry is never below it
+    any(<(MICHELSEN_TM_UNSTABLE),tpds) || return false
     if np == cap
         replaced = _replace_phase!(model,p,T,z,_result,tpds,found_tpd,found_tpd_volumes,phases_tpd)
         if !replaced && capped !== nothing
-            ii,jj = Tuple(argmin(tpds))
+            ii,jj = Tuple(multiphase_tpd_argmin(tpds))
             capped[] = (tm = tpds[ii,jj],w = copy(found_tpd[ii]),lnϕw = copy(found_tpd_lnphi[ii]),j = jj)
         end
         return replaced
@@ -1046,7 +1047,8 @@ function _add_phases!(model,p,T,z,_result,cache,options;capped = nothing)
     #check our current phases and the trial ones
     for ii in eachindex(found_tpd)
         for jj in eachindex(comps)
-            tpds[ii,jj] > 0 && continue
+            #only a pair below the threshold is split (not a NaN one)
+            tpds[ii,jj] < MICHELSEN_TM_UNSTABLE || continue
             idx_vapour[] == jj && length(comps) == 2 && continue #only check liquid when we have a liquid and a vapour
             w,vw = comps[jj],volumes[jj]
 
@@ -1119,11 +1121,26 @@ function _add_phases!(model,p,T,z,_result,cache,options;capped = nothing)
     return false
 end
 
+#the entry of the tm matrix of _add_phases! with the lowest value that is not NaN, as argmin (the first one of equal
+#entries): with NaN entries, argmin would return a NaN entry
+function multiphase_tpd_argmin(tpds)
+    kbest = first(CartesianIndices(tpds))
+    tbest = tpds[kbest]
+    for k in CartesianIndices(tpds)
+        t = tpds[k]
+        isnan(t) && continue
+        if isnan(tbest) || isless(t,tbest)
+            kbest,tbest = k,t
+        end
+    end
+    return kbest
+end
+
 #np == nc: the phase rule does not allow a new phase, replace the existing phase that results in the lowest Gibbs energy
 function _replace_phase!(model,p,T,z,_result,tpds,found_tpd,found_tpd_volumes,phases_tpd)
     result, idx_vapour = _result
     comps, β, volumes = result.compositions,result.fractions,result.volumes
-    ii = argmin(tpds)[1]
+    ii = multiphase_tpd_argmin(tpds)[1]
     y,vy = found_tpd[ii],found_tpd_volumes[ii]
     y_vapour = is_vapour(is_unknown(phases_tpd[ii]) ? identify_phase(model,p,T,y,vol = vy) : phases_tpd[ii])
     gbest,_ = modified_gibbs(model,result,vapour_phase_index = idx_vapour[])

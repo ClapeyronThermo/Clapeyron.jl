@@ -309,14 +309,14 @@ end
 """
 phase count, max|Δln f| ≤ 1e-8, material balance and stability of a MultiPhaseTPFlash result. A result that passes the
 gate without the polish keeps the material balance of successive substitution (up to a few 1e-10 here), a polished one
-closes it to rounding
+closes it to rounding. A NaN-filled result fails without a stability test (none is run on NaN compositions)
 """
 function mp_literature_check(model, p, T, z, np)
     r = tp_flash2(model, p, T, z, MultiPhaseTPFlash())
     @test CL.numphases(r) == np
     @test mp_lnf_spread(model, T, r) <= 1e-8
     @test mp_balance(r, z) < 1e-9
-    @test mp_min_tm(model, p, T, r) >= -1e-8
+    @test all(isfinite, r.fractions) && mp_min_tm(model, p, T, r) >= -1e-8
     return r
 end
 
@@ -354,6 +354,56 @@ end
     @testset "PR methane/nonane/water, 310 K, 240 bar: LL" begin
         mp_literature_check(mp_c1c9w, 240e5, 310.0, [0.4, 0.2, 0.4], 2)
     end
+end
+
+"""
+converged two-phase state of MultiPhaseTPFlash's start (successive substitution from its K-value split, on the
+normalised feed as the flash runs it) and its cache
+"""
+function mp_two_phase_start(model, p, T, z0)
+    opt = MultiPhaseTPFlash()
+    z = z0 ./ sum(z0)
+    r0 = CL.pt_flash_x0(model, p, T, z, opt)
+    idx = Ref(0); CL.set_idx_vapour!(idx, model, r0)
+    res = CL.FlashResult([collect(x) for x in r0.compositions], collect(r0.fractions), collect(r0.volumes),
+                         CL.FlashData(p, T))
+    cache = CL.resize_cache!(CL.tp_flash_multi_cache(model, p, T, z), 2)
+    ok = CL.tp_flash_multi_ss!(model, p, T, z, (res, idx), cache[2], opt)
+    return res, idx, cache, ok
+end
+
+# Fathi & Hickel (2021), Y8 gas condensate (PR, constants of their Table 1, kᵢⱼ = 0). At 250 K, 100 bar the converged
+# liquid-liquid split of the start has a trial phase with tm = -1.04e-9 in its stability test: one of the two phases,
+# to rounding. Added as a third phase it duplicates a phase and the solve fails (a NaN-filled result). A trial phase is
+# added only below tm = -1e-8: the split is the result. The same at 375.3 K, 194.8 bar (their point C, Table 3)
+@testset "MultiPhaseTPFlash: a trial phase is added only below tm = -1e-8 (Fathi & Hickel 2021, Y8)" begin
+    ω = [0.008, 0.098, 0.152, 0.251, 0.305, 0.484]
+    y8 = PR(["methane", "ethane", "propane", "pentane", "heptane", "decane"];
+        userlocations = (; Tc = [190.6, 305.4, 369.8, 469.6, 540.3, 617.9],
+            Pc = [4.54e6, 4.82e6, 4.19e6, 3.33e6, 2.74e6, 2.10e6], acentricfactor = ω,
+            Mw = [16.043, 30.07, 44.097, 72.151, 100.205, 142.285], k = zeros(6, 6)),
+        alpha_userlocations = (; acentricfactor = ω))
+    z = [0.8097, 0.0566, 0.0306, 0.0457, 0.0330, 0.0244]
+    # the stability test of the converged split: a trial phase at tm in (-1e-8, 0), not added
+    res, idx, cache, ok = mp_two_phase_start(y8, 1e7, 250.0, z)
+    @test ok && CL.numphases(res) == 2
+    @test !CL._add_phases!(y8, 1e7, 250.0, z ./ sum(z), (res, idx), cache, MultiPhaseTPFlash())
+    @test CL.numphases(res) == 2
+    found, found_lnϕ = cache[1][2], cache[1][3]
+    d = [log.(x) .+ first(CL.modified_lnϕ(y8, 1e7, 250.0, x, nothing; vol0 = v))
+         for (x, v) in zip(res.compositions, res.volumes)]
+    tms = [1 + sum(w .* (log.(w) .+ lw .- dj .- 1)) for (w, lw) in zip(found, found_lnϕ), dj in d]
+    @test !isempty(tms) && -1e-8 < minimum(tms) < 0
+    # through the method: the split, stable
+    mp_literature_check(y8, 1e7, 250.0, z, 2)
+    r = mp_literature_check(y8, 1.948e7, 375.3, z, 2)
+    xl, xv = sort(r.compositions, by = x -> x[1])                     # liquid and vapour, Table 3
+    @test xl ≈ [0.60400388, 0.05844115, 0.03965730, 0.09067889, 0.09260111, 0.11461768] atol = 2e-4
+    @test xv ≈ [0.81762325, 0.05652908, 0.03025112, 0.04396745, 0.03070421, 0.02092489] atol = 2e-4
+    # the lowest tm of the matrix of _add_phases! that is not NaN (the swap at the phase cap and its record use it)
+    @test CL.multiphase_tpd_argmin([1.0 NaN; -2.0 -3.0]) == CartesianIndex(2, 2)
+    @test CL.multiphase_tpd_argmin([NaN -1.0 -1.0]) == CartesianIndex(1, 2)
+    @test CL.multiphase_tpd_argmin([-0.5 -2.0; -2.0 NaN]) == argmin([-0.5 -2.0; -2.0 Inf])
 end
 
 @testset "MichelsenMultiPhaseTPFlash: returns MichelsenTPFlash's result where it is stable" begin
