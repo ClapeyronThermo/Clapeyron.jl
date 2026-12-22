@@ -240,7 +240,7 @@ function saturation_liquid_density(model::EoSModel,T,satmethod = init_preferred_
     T̄ = ustrip(T,temperature)
     _,vl,_ = saturation_pressure(model,T̄,satmethod)
     UNIT_TYPE = unit_system(T,T,T,output)
-    return with_output_unit(vl,(UNIT_TYPE,output),VT_molar_density)
+    return with_output_unit(1/vl,(UNIT_TYPE,output),VT_molar_density)
 end
 
 #default initializers for saturation pressure and saturation temperature
