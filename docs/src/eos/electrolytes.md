@@ -56,5 +56,6 @@ Clapeyron.LS
 Clapeyron.ConstRSP
 Clapeyron.LinMixRSP
 Clapeyron.Schreckenberg
+Clapeyron.TPolyRSP
 Clapeyron.ZuoFurst
 ```
