@@ -128,16 +128,14 @@ function index_reduction(m::MultiPhaseTPFlash{T},idx::AbstractVector) where T
     return MultiPhaseTPFlash{T}(index_reduction(m.K0,idx),n0,m.K_tol,m.ss_iters,m.nacc,m.second_order,m.full_tpd,m.max_phases,m.phase_iters,m.verbose)
 end
 
-function tpd_cache end
-
 function tp_flash_multi_cache(model,p,T,z)
-    _tpd_cache = tpd_cache(model,p,T,z)
-    Hϕ = _tpd_cache[end]
+    _tpd_cache = TPDCache(model,p,T,z)
+    Hϕ = _tpd_cache.phi_cache
     F_cache = zeros(Base.promote_eltype(model,p,T,z),length(z))
-    F_cache2 = similar(F_cache)
-    F_cache3 = similar(F_cache)
-    f1,f2,f3 = _tpd_cache[1],_tpd_cache[2],_tpd_cache[3]
-    F3,F4,F5,xdem,Fdem = similar(F_cache),similar(F_cache),similar(F_cache),similar(F_cache),similar(F_cache)
+    F_cache2 = zero(F_cache)
+    F_cache3 = zero(F_cache)
+    f1,f2,f3 = _tpd_cache.scratch[1],_tpd_cache.scratch[2],_tpd_cache.scratch[3]
+    F3,F4,F5,xdem,Fdem = zero(F_cache),zero(F_cache),zero(F_cache),zero(F_cache),zero(F_cache)
     dem_cache = (F3,F4,F5,xdem,Fdem)
     comps_cache = fill(similar(f1),1)
     found_tpd = fill(similar(f1),0)
@@ -165,11 +163,15 @@ function resize_cache!(cache,np)
     end
 
     for fi in (F_cache,F_cache2,F_cache3)
+        n_old = length(fi)
         resize!(fi,nc*np)
+        n_old < nc*np && fill!(view(fi,(n_old+1):(nc*np)),zero(eltype(fi)))
     end
 
     for fi in dem_cache
+        n_old = length(fi)
         resize!(fi,nc*np)
+        n_old < nc*np && fill!(view(fi,(n_old+1):(nc*np)),zero(eltype(fi)))
     end
     return cache
 end
@@ -196,6 +198,15 @@ function tp_flash_multi(model,p,T,nn,options = MultiPhaseTPFlash())
         for i in eachindex(n0)
             push!(comps,convert(Vector{TT},n0[i]))
         end
+        nc_cap = length(z)
+        if length(comps) > nc_cap
+            #keep the nc compositions with the largest least-squares fractions, ties to the lower index
+            #(not initial_beta!, which can change the compositions)
+            β_rank = reduce(hcat,comps) \ z
+            keep = sort!(sortperm(β_rank,rev = true,alg = MergeSort)[1:nc_cap])
+            comps = comps[keep]
+        end
+        n_phases = length(comps)
         βi = initial_beta!(comps,z)
         volumes = similar(βi)
         for i in eachindex(comps)
@@ -219,6 +230,10 @@ function tp_flash_multi(model,p,T,nn,options = MultiPhaseTPFlash())
             δn_add = false
             verbose && @info "[MPFLASH] full_tpd: fallback to single-phase"
         else
+            if length(comps) > length(z) #candidates are sorted by tm: keep the first nc
+                comps = comps[1:length(z)]
+                phase_w = phase_w[1:length(z)]
+            end
             βi = initial_beta!(comps,z)
             volumes = similar(βi)
             n_phases = length(comps)
@@ -305,6 +320,7 @@ function tp_flash_multi(model,p,T,nn,options = MultiPhaseTPFlash())
         verbose && @info("[MPFLASH] final cleanup: removed duplicate/degenerate phases")
     end
 
+    multiphase_lone_phase!(model,p,T,z,_result)
     set_idx_vapour!(idx_vapour,model,result)
     idx_vapour_final = iszero(idx_vapour[]) ? -1 : idx_vapour[]
 
@@ -398,10 +414,17 @@ function tp_flash_multi_ss!(model,p,T,z,_result,ss_cache,options)
             # acceleration using DEM (1 eigenvalues)
             xdem = dem!(xdem, F5, F4, F3)
             copyto!(flash_result_dem,flash_result)
+            Fdem .= x
             fixpoint_multiphase!(Fdem, xdem, model, p, T, z, _result_dem, ss_cache, verbose)
-            gibbs = modified_gibbs(model,flash_result;vapour_phase_index=idx_vapour[])
-            gibbs_dem = modified_gibbs(model,flash_result_dem;vapour_phase_index=idx_vapour[])
-            if gibbs_dem < gibbs
+            #the accelerated point is only valid if the phase fractions are finite and non-negative
+            #(a negative fraction is the deactivation sentinel, unwritten blocks of Fdem are not valid)
+            dem_valid = all(β -> isfinite(β) && β >= 0, flash_result_dem.fractions)
+            if dem_valid
+                gibbs = first(modified_gibbs(model,flash_result;vapour_phase_index=idx_vapour[]))
+                gibbs_dem = first(modified_gibbs(model,flash_result_dem;vapour_phase_index=idx_vapour[]))
+                dem_valid = isfinite(gibbs) && isfinite(gibbs_dem) && gibbs_dem < gibbs
+            end
+            if dem_valid
                 copyto!(flash_result,flash_result_dem)
                 x .= Fdem
             end
@@ -763,7 +786,7 @@ function _add_phases!(model,p,T,z,_result,cache,options)
     comps, β, volumes = result.compositions,result.fractions,result.volumes
     phase_cache,ss_cache = cache
     tpd_cache,found_tpd,found_tpd_lnphi,found_tpd_volumes = phase_cache
-    _,_,_,_,_,Hϕ = tpd_cache
+    Hϕ = tpd_cache.phi_cache
     result_cache = ss_cache[1]
     comp_cache = result_cache[1]
     np = length(comps)
@@ -895,6 +918,12 @@ function _add_phases!(model,p,T,z,_result,cache,options)
                 β[jj] = β0*β2
                 comps[jj] = x2
                 volumes[jj] = v2
+                #phase jj now holds the trial composition: its vapour label follows the trial
+                if is_vapour(identify_phase(model,p,T,x2,vol = v2))
+                    idx_vapour[] = jj
+                elseif idx_vapour[] == jj
+                    idx_vapour[] = 0
+                end
                 if iszero(knew)
                     #new incipient phase
                     push!(comps,x1)
@@ -932,7 +961,9 @@ function _replace_phase!(model,p,T,z,_result,tpds,found_tpd,found_tpd_volumes,ph
     for k in eachindex(comps)
         y_vapour && idx_vapour[] != 0 && k != idx_vapour[] && continue
         comps_k = [j == k ? y : comps[j] for j in eachindex(comps)]
-        βk = reduce(hcat,comps_k) \ z
+        Fk = lu!(reduce(hcat,comps_k),check = false)
+        issuccess(Fk) || continue #singular: no unique fractions for this set (e.g. y coincides with a kept phase)
+        βk = Fk \ z
         (all(isfinite,βk) && minimum(βk) >= 0) || continue
         idx_k = y_vapour ? k : (idx_vapour[] == k ? 0 : idx_vapour[])
         volumes_k = [j == k ? vy : volumes[j] for j in eachindex(comps)]
@@ -946,6 +977,19 @@ function _replace_phase!(model,p,T,z,_result,tpds,found_tpd,found_tpd_volumes,ph
     volumes[kbest] = vy
     β .= βbest
     idx_vapour[] = idx_best
+    return true
+end
+
+#a single remaining phase is the feed: it holds all the material, so its composition is z and its fraction is 1.
+#returns true if it changed anything.
+function multiphase_lone_phase!(model,p,T,z,_result)
+    result, idx_vapour = _result
+    isone(numphases(result)) || return false
+    comps, β, volumes = result.compositions,result.fractions,result.volumes
+    copyto!(comps[1],z)
+    β[1] = 1
+    volumes[1] = volume(model,p,T,z)
+    idx_vapour[] = is_vapour(identify_phase(model,p,T,z,vol = volumes[1])) ? 1 : 0
     return true
 end
 
@@ -970,6 +1014,7 @@ function _remove_phases!(model,p,T,z,_result,cache,options)
     end
 
     if numphases(result) == 1
+        multiphase_lone_phase!(model,p,T,z,_result)
         return true
     end
 
@@ -981,7 +1026,10 @@ function _remove_phases!(model,p,T,z,_result,cache,options)
         #remove all phases with negative values
         delete_phase!(result,β_remove)
         #a single phase cannot be reconstituted, it needs a stability test instead
-        isone(numphases(result)) && return true
+        if isone(numphases(result))
+            multiphase_lone_phase!(model,p,T,z,_result)
+            return true
+        end
 
         #add a new phase and reconstitute it
         push!(comps,similar(comps[1]))

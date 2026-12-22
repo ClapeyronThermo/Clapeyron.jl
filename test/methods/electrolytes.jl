@@ -133,5 +133,18 @@ kappa_649(z) = Clapeyron.debye_length(1.8e-5, 298.15, z, eps_r_649(z), [0.0, 1.0
         #@test x_test ≈ res2_mia.compositions[1] rtol = 1e-6
     end
 
+    @testset "stability test (tpd)" begin
+        model = SAFTVREMie(["water","ethanol"],["sodium","chloride"]; assoc_options=AssocOptions(combining=:elliott))
+        z = molality_to_composition(model, salts, [6.], [0.5,0.5])
+        r = tpd(model, 1e5, 298.15, z)
+        @test !isempty(r[2])
+        @test all(w -> abs(sum(w .* Clapeyron.component_charges(model))) < 1e-12, r[1])
+        #the second-order stage is skipped for these models in the method form too
+        @test tpd(model, 1e5, 298.15, z, TPDOptions()) == r
+        #the mean ionic approach of the same model (salt basis) has no composition derivatives of ln φ: no second-order
+        #stage either
+        @test tpd(MeanIonicApproach(model), 1e5, 298.15, z[1:3]) isa Tuple
+    end
+
     @printline
 end
