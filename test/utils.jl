@@ -387,9 +387,21 @@ function activity_old_unifacfv(model::Clapeyron.UNIFACFVModel, p, T, z)
     return exp.(lnγ_comb .+ lnγ_res .+ lnγ_FV)
 end
 
-function testutils_fd_derivative(f,i)
-    h = sqrt(eps(i))
-    return (1*f(i-2h)-8*f(i-1h)+0*f(i)+8*f(i+1h)-1*f(i+2h))/(12*h)
+function testutils_fd_derivative(f, x)
+    H = 4e-3 * (iszero(x) ? one(float(x)) : abs(float(x)))
+
+    # central differences at 2H, H, H/2, H/4, H/8, H/16
+    s = ntuple(i -> 2H / 2^(i-1), 6)
+    d = map(t -> f(x + t) - f(x - t), s)
+
+    # 4th-order estimates with h = H, H/2, ..., H/16
+    D = ntuple(i -> (8d[i+1] - d[i]) / (12s[i+1]), 5)
+
+    # disagreement of each interior estimate with both neighbours
+    E = ntuple(i -> max(abs(D[i+1] - D[i]), abs(D[i+1] - D[i+2])), 3)
+
+    err, i = findmin(E)
+    return D[i+1]
 end
 
 function testutils_fd_gradient(f, x::AbstractVector; method =:central, eps  =1e-6)

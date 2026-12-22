@@ -14,6 +14,7 @@
 - `FlashResult`: support for tagging solid phase identification.
 - `crit_mix` improved stability near trace compositions.
 - improved type stability for all solvers that call `Clapeyron.∂lnϕ_cache`.
+- flash methods with automatic differentiation (`ForwardDiff` temperature or pressure): the result keeps its vapour phase index, and a failed (NaN) result has NaN derivatives instead of 0.
 
 ## Bug fixes
 

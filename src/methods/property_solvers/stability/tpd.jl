@@ -53,6 +53,17 @@ end
 temperature(state::TPDResult) = state.data.T
 pressure(state::TPDResult) = state.data.p
 
+#=
+TODO
+
+struct TPDCache{TT,V <: AbstractVector{TT},Hϕ <: ∂lnϕCache}
+    scratch::Vector{VV} #scratchspace, contains vectors of size nc.
+    phi_cache::Hϕ
+    vcache::Base.RefValue{TT}
+    vbest::Base.RefValue{TT}
+    fbest::Base.RefValue{TT}
+end
+=#
 function tpd_cache(model,p,T,z,k0 = z)
     TT = Base.promote_eltype(model,p,T,z,k0)
     x1,x2,x3,x4 = similar(z,TT),similar(z,TT),similar(z,TT),similar(z,TT)

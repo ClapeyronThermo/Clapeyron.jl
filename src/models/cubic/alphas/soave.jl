@@ -25,7 +25,7 @@ Cubic alpha `(α(T))` model. Default for [`SRK`](@ref) EoS.
 ```
 αᵢ = (1+mᵢ(1-√(Trᵢ)))^2
 Trᵢ = T/Tcᵢ
-mᵢ = 0.480 + 1.547ωᵢ - 0.176ωᵢ^2
+mᵢ = 0.480 + 1.574ωᵢ - 0.176ωᵢ^2
 ```
 To use different polynomial coefficients for `mᵢ`, overload `Clapeyron.α_m(::CubicModel,::SoaveAlphaModel) = (c₁,c₂,...cₙ)`
 

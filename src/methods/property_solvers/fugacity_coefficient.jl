@@ -158,9 +158,15 @@ end
 
 function VT_fugacity_coefficient_impl(model::EoSModel,V,T,z,cache,p = nothing)
     if p === nothing
-        rhovec = z ./ V
+        if cache isa ∂lnϕCache
+            nc = length(z)
+            rhovec = @view cache.aux[1:nc]
+            rhovec .= z ./ V
+        else
+            rhovec = z ./ V
+        end
         μ_res_RT,p_res_RT = __μpr(model, T, rhovec, cache)
-        Z = p_res_RT + 1
+        Z = p_res_RT*sum(rhovec) + 1 #p_res/RT is a density: Z = 1 + p_res/(ρRT)
 
         if ismutable(μ_res_RT)
             μ_res_RT .= exp.(μ_res_RT) ./ Z
@@ -216,7 +222,7 @@ function __μpr_hess(model, T, rhovec, cache)
     else
         aux = cache.aux
         rhovec_aux = @view aux[1:nc]
-        rhovec_aux .= rhovec
+        rhovec_aux === rhovec || (rhovec_aux .= rhovec) #callers pass this view of aux itself: no unaliasing copy
         _result = ForwardDiff.hessian!(cache.result, Ψ, aux, cache.hconfig, Val{false}())
     end
 
@@ -244,7 +250,7 @@ function __μprT_hess(model, T, rhovec, cache)
     else
         aux = cache.aux
         rhovec_aux = @view aux[1:nc]
-        rhovec_aux .= rhovec
+        rhovec_aux === rhovec || (rhovec_aux .= rhovec) #callers pass this view of aux itself: no unaliasing copy
         aux[nc+1] = T
         _result = ForwardDiff.hessian!(cache.result, Ψ, aux, cache.hconfig, Val{false}())
     end
