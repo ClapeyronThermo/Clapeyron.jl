@@ -33,16 +33,22 @@ In a region with three or more phases, the result is a two-phase split that is n
   values or with `noncondensables` and `nonvolatiles`, which the stability test does not take into account. `false`
   starts every flash from the Wilson correlation, as versions before 0.6.32 did: faster, but a single phase is then not
   verified, and a split can converge to a phase that is not stable.
-- `check_stability`: if `true`, every result is verified with a stability test, also those that did not start from
-  one: a two-phase split that is unstable is restarted from the new phase, and a result that remains unstable is
-  reported (a message with `verbose = true`, an error with `strict = true`). Use it where a wrong local minimum could go
-  unnoticed, or to detect a third phase. It costs one or two more stability tests per flash. `false` by default.
-- `strict`: if `true`, an error is thrown, instead of returning the result, when the result fails the convergence check
-  or, with `check_stability = true`, remains unstable. `false` by default.
+- `check_stability`: if `true`, results that did not start from the stability test are verified with one too: a
+  two-phase split that is unstable is restarted from the new phase, and a result that remains unstable is reported (a
+  message with `verbose = true`, an error with `strict = true`). Use it where a wrong local minimum could go unnoticed,
+  or to detect a third phase. It costs one or two more stability tests per flash. Not verified: results with
+  `noncondensables` or `nonvolatiles`, a split whose phase `x` lacks a component of the feed, and a result that fails
+  the convergence check. `false` by default.
+- `strict`: if `true`, an error is thrown, instead of returning the result, when the result fails the convergence
+  check, when the feed is unstable but no phase split converged, or, with `check_stability = true`, when the result
+  remains unstable. `false` by default.
 - `verbose` : if set to `true`, the method will display additional information in the REPL.
 
 When [`tp_flash`](@ref) chooses this method for a cubic equation of state, it uses `ss_iters = 15` and
-`second_order = true`, unless they are given.
+`second_order = true`, unless they are given or `noncondensables` or `nonvolatiles` are.
+
+Explicit-solvent electrolyte models keep the procedure of `stability = false`, without the stability test and the
+convergence check.
 
 ## Result values
 
@@ -78,9 +84,13 @@ This value is still useful, but some care is needed while handling this result. 
     The phase is still identified (so the active phase can still be identified as liquid or vapour), no incipient phase could be found.
     In this case, `all(isone,K) == true`.
 
-When the stability test decides that the feed is stable, the incipient phase is the stationary point of the test with
-the lowest tangent plane distance, the phase nearest to forming, or the feed itself (the "trivial" result) if every
-trial phase of the test converged to the feed.
+When the stability test decides that the feed is stable, the incipient phase is the phase nearest to forming: the
+stationary point with the lowest tangent plane distance among the trial phases of the test that converged by
+successive substitution. It is the feed itself (the "trivial" result) if no trial phase converged to another
+stationary point, or, with `equilibrium = :vle`, if that point is a liquid and the feed is a liquid. A liquid incipient
+phase of a liquid feed makes the result liquid-liquid (`data.vapour_idx = -1`), and the incipient phase of a vapour
+feed can be a vapour-like composition. These K-values differ from those of `stability = false`, which come from
+successive substitution started from the Wilson K-values.
 
 # Extended help
 
