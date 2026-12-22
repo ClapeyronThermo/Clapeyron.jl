@@ -88,8 +88,9 @@ trial phase of the test converged to the feed.
 
 With `stability = true` and no initial values:
 1. Michelsen's quick test [2, 3]: three successive substitution steps from the Wilson K-values. If the split has a
-   lower Gibbs energy than the feed, the feed is unstable, and the flash continues from the Wilson K-values as with
-   `stability = false`. Skipped with `equilibrium = :lle`.
+   lower Gibbs energy than the feed, the feed is unstable, and the flash continues from the K-values and volumes of
+   these steps as with `stability = false`. This split is verified only with `check_stability = true`. Skipped with
+   `equilibrium = :lle`.
 2. Otherwise, or if that split ends as one phase, the stability test of the feed ([`Clapeyron.tpd`](@ref), with liquid
    trial phases only for `:lle`) [1]. A stable feed is returned as one phase. For an unstable feed, a split starts from
    the stationary point of the test with the lowest tangent plane distance `tm`, with the K-values Kᵢ = Wᵢ/zᵢ of the
@@ -278,7 +279,7 @@ function tp_flash_impl(model::EoSModel,p,T,z,method::MichelsenTPFlash)
     #1. the procedure without the stability test (tp_flash_impl_michelsen): a split from the initial values, or from the
     #Wilson K-values. With the stability test, only if Michelsen's quick test proves the feed unstable: three successive
     #substitution steps from the Wilson K-values give a split with a lower Gibbs energy than the feed
-    rr_start = !test_feed
+    rr_start,start = !test_feed,method
     if test_feed && !is_lle(equilibrium)
         lnϕz,_ = modified_lnϕ(model,p,T,z,cache)
         dz = log.(z) .+ lnϕz
@@ -301,10 +302,16 @@ function tp_flash_impl(model::EoSModel,p,T,z,method::MichelsenTPFlash)
         end
         rr_start = g < gz - tpd_floor(z,dz)
         verbose && @info "MichelsenTPFlash: quick test, Gibbs energy of the split from the Wilson K-values - feed = $(g - gz)"
+        #the procedure continues from the K-values and volumes of the three steps. They started as a vapour-liquid split,
+        #so the procedure would not have taken its liquid-liquid start from the Wilson K-values either.
+        if rr_start
+            start = MichelsenTPFlash(;equilibrium,K0 = K,v0 = vols,K_tol,ss_iters = max(method.ss_iters - 3,0),
+                                     nacc = method.nacc,second_order = method.second_order,verbose)
+        end
     end
     result,failure = nothing,nothing
     if rr_start
-        result = tp_flash_impl_michelsen(model,p,T,z,method)
+        result = tp_flash_impl_michelsen(model,p,T,z,start,cache)
         failure = michelsen_check(model,p,T,z,result,K_tol,cache)
     end
 
@@ -313,7 +320,7 @@ function tp_flash_impl(model::EoSModel,p,T,z,method::MichelsenTPFlash)
     from_test = false
     if (test_feed && !(result !== nothing && is_split(result))) ||
             (method.check_stability && !test_feed && !constrained && !is_split(result))
-        test = tpd2(model,p,T,z,options)
+        test = tpd2(model,p,T,z,options,TPDCache(model,p,T,z,cache))
         phase_z = test.data.phase
         tm_first,w_inc = nothing,nothing
         for i in eachindex(test.tpd)
@@ -322,7 +329,7 @@ function tp_flash_impl(model::EoSModel,p,T,z,method::MichelsenTPFlash)
             w = test.compositions[i]
             phase_w = identify_phase(model,p,T,w,vol = test.volumes[i])
             is_unknown(phase_w) && (phase_w = test.phases[i])
-            new = michelsen_split_from(model,p,T,z,method,equilibrium,z,phase_z,w,phase_w,tm)
+            new = michelsen_split_from(model,p,T,z,method,equilibrium,z,phase_z,w,phase_w,tm,cache)
             new === nothing && continue
             tm_first === nothing && (tm_first = tm)
             if is_split(new)
@@ -334,55 +341,57 @@ function tp_flash_impl(model::EoSModel,p,T,z,method::MichelsenTPFlash)
             end
             verbose && @info "MichelsenTPFlash: the split from the stationary point with tm = $tm ended as one phase."
         end
-        #the test does not decide for a feed without a volume root, nor with :lle for a feed without a liquid root (it
-        #has no trial phase then)
-        vz = volume(model,p,T,z,phase = phase_z)
-        decided = isfinite(vz) && !(is_lle(equilibrium) && !is_liquid(phase_z))
-        stable = decided && (isempty(test.tpd) || w_inc !== nothing)
-        if from_test || (!test_feed && stable)
-            #a split, or a single phase from step 1 that the test confirms
-        elseif stable
-            if w_inc === nothing
-                w_inc = (z,phase_z)
-                st = test.stationary
-                if st !== nothing
-                    phase_st = identify_phase(model,p,T,st.w,vol = st.volume)
-                    is_unknown(phase_st) && (phase_st = st.phase)
-                    #with :vle, a liquid incipient phase of a liquid feed would make the result liquid-liquid
-                    if !(is_vle(equilibrium) && is_liquid(phase_z) && is_liquid(phase_st))
-                        w_inc = (st.w,phase_st)
+        if !from_test
+            #the test does not decide for a feed without a volume root, nor with :lle for a feed without a liquid root (it
+            #has no trial phase then)
+            vz = volume(model,p,T,z,phase = phase_z)
+            decided = isfinite(vz) && !(is_lle(equilibrium) && !is_liquid(phase_z))
+            #stable: no stationary point with tm < 0, or the split from a first stationary point with tm ≥ -K_tol ended as
+            #one phase
+            stable = decided && (isempty(test.tpd) || w_inc !== nothing)
+            if !stable
+                #every split from a stationary point ended as one phase, or every stationary point pairs with the feed
+                #as two vapours (or as two liquids with :vle): the procedure without the stability test, if not done
+                if result === nothing
+                    result = tp_flash_impl_michelsen(model,p,T,z,method,cache)
+                    failure = michelsen_check(model,p,T,z,result,K_tol,cache)
+                end
+                if failure === nothing && decided && !is_split(result)
+                    tm = test.tpd[1]
+                    if tm_first === nothing && is_vle(equilibrium)
+                        #reported like a split that remains unstable
+                        method.check_stability && (failure = "single-phase result is unstable (tm = $tm): a split excluded by equilibrium = :vle exists")
+                    else
+                        failure = "the feed is unstable (tm = $tm), but no phase split converged"
                     end
                 end
-            end
-            w,phase_w = w_inc
-            verbose && @info "MichelsenTPFlash: the feed ($phase_z) is stable, incipient phase $w ($phase_w)"
-            x,y = similar(z,TT),similar(z,TT)
-            vw = w === z ? vz : volume(model,p,T,w,phase = phase_w)
-            #the feed is x (β = 0) on a liquid root and y (β = 1) on a vapour root
-            liquid = is_liquid(phase_z)
-            x .= liquid ? z : w
-            y .= liquid ? w : z
-            β = liquid ? [one(TT),zero(TT)] : [zero(TT),one(TT)]
-            vols = liquid ? [vz,vw] : [vw,vz]
-            vapour_idx = is_lle(equilibrium) || (w !== z && liquid && is_liquid(phase_w)) ? -1 : 2
-            flash0 = FlashResult([x,y],β,vols,FlashData(p,T,zero(TT),vapour_idx))
-            g = first(modified_gibbs(model,flash0))
-            result,failure = FlashResult([x,y],β,vols,FlashData(p,T,g,vapour_idx)),nothing
-        else
-            #every split from a stationary point ended as one phase, or every stationary point pairs with the feed as two
-            #vapours (or as two liquids with :vle): the procedure without the stability test, if not done
-            if result === nothing
-                result = tp_flash_impl_michelsen(model,p,T,z,method)
-                failure = michelsen_check(model,p,T,z,result,K_tol,cache)
-            end
-            if failure === nothing && decided && !is_split(result)
-                tm = test.tpd[1]
-                if tm_first === nothing && is_vle(equilibrium)
-                    #reported like a split that remains unstable
-                    method.check_stability && (failure = "single-phase result is unstable (tm = $tm): a split excluded by equilibrium = :vle exists")
-                else
-                    failure = "the feed is unstable (tm = $tm), but no phase split converged"
+            elseif test_feed #(with check_stability, a single phase from step 1 that the test confirms is kept)
+                if w_inc === nothing
+                    w_inc = (z,phase_z)
+                    st = test.stationary
+                    if st !== nothing
+                        phase_st = identify_phase(model,p,T,st.w,vol = st.volume)
+                        is_unknown(phase_st) && (phase_st = st.phase)
+                        #with :vle, a liquid incipient phase of a liquid feed would make the result liquid-liquid
+                        if !(is_vle(equilibrium) && is_liquid(phase_z) && is_liquid(phase_st))
+                            w_inc = (st.w,phase_st)
+                        end
+                    end
                 end
+                w,phase_w = w_inc
+                verbose && @info "MichelsenTPFlash: the feed ($phase_z) is stable, incipient phase $w ($phase_w)"
+                x,y = similar(z,TT),similar(z,TT)
+                vw = w === z ? vz : volume(model,p,T,w,phase = phase_w)
+                #the feed is x (β = 0) on a liquid root and y (β = 1) on a vapour root
+                liquid = is_liquid(phase_z)
+                x .= liquid ? z : w
+                y .= liquid ? w : z
+                β = liquid ? [one(TT),zero(TT)] : [zero(TT),one(TT)]
+                volumes = liquid ? [vz,vw] : [vw,vz]
+                vapour_idx = is_lle(equilibrium) || (w !== z && liquid && is_liquid(phase_w)) ? -1 : 2
+                flash0 = FlashResult([x,y],β,volumes,FlashData(p,T,zero(TT),vapour_idx))
+                g = first(modified_gibbs(model,flash0))
+                result,failure = FlashResult([x,y],β,volumes,FlashData(p,T,g,vapour_idx)),nothing
             end
         end
     end
@@ -392,24 +401,25 @@ function tp_flash_impl(model::EoSModel,p,T,z,method::MichelsenTPFlash)
     if !constrained && failure === nothing && is_split(result) && (from_test || method.check_stability)
         tm_unstable = nothing
         for attempt in 1:2
-            (x,y),vx = result.compositions,result.volumes[1]
-            any(iszero,x) && break #no tangent plane for a component absent from x
-            lnϕx,_ = modified_lnϕ(model,p,T,x,cache;phase = :liquid,vol0 = vx)
+            (xs,ys),vxs = result.compositions,result.volumes[1]
+            any(iszero,xs) && break #no tangent plane for a component absent from x
+            lnϕx,_ = modified_lnϕ(model,p,T,xs,cache;phase = :liquid,vol0 = vxs)
             #every component of x stays in the test (reduced = true), also a trace far below the amount at which tpd
             #leaves it out: it can hold all of that component in x, and the trial phase rich in it shows the instability
-            test = tpd2(model,p,T,x,TPDOptions(di = log.(x) .+ lnϕx,trivial = [y],reduced = true,lle = is_lle(equilibrium)))
-            tm_unstable = isempty(test.tpd) || test.tpd[1] >= -K_tol ? nothing : test.tpd[1]
+            options_x = TPDOptions(di = log.(xs) .+ lnϕx,trivial = [ys],reduced = true,lle = is_lle(equilibrium))
+            test_x = tpd2(model,p,T,xs,options_x,TPDCache(model,p,T,xs,cache))
+            tm_unstable = isempty(test_x.tpd) || test_x.tpd[1] >= -K_tol ? nothing : test_x.tpd[1]
             (tm_unstable === nothing || attempt == 2) && break
-            w = test.compositions[1]
-            phase_w = identify_phase(model,p,T,w,vol = test.volumes[1])
-            is_unknown(phase_w) && (phase_w = test.phases[1])
-            verbose && @info "MichelsenTPFlash: the split is unstable (tm = $tm_unstable, trial phase $phase_w), new splits from the trial phase."
+            wt = test_x.compositions[1]
+            phase_wt = identify_phase(model,p,T,wt,vol = test_x.volumes[1])
+            is_unknown(phase_wt) && (phase_wt = test_x.phases[1])
+            verbose && @info "MichelsenTPFlash: the split is unstable (tm = $tm_unstable, trial phase $phase_wt), new splits from the trial phase."
             replaced = false
-            for (a,phase_a) in ((x,:liquid),(y,result.data.vapour_idx == -1 ? :liquid : :vapour))
-                new = michelsen_split_from(model,p,T,z,method,equilibrium,a,phase_a,w,phase_w,tm_unstable)
-                new === nothing && continue
-                if is_split(new) && new.data.g < result.data.g && michelsen_check(model,p,T,z,new,K_tol,cache) === nothing
-                    result,replaced = new,true
+            for (a,phase_a) in ((xs,:liquid),(ys,result.data.vapour_idx == -1 ? :liquid : :vapour))
+                split_a = michelsen_split_from(model,p,T,z,method,equilibrium,a,phase_a,wt,phase_wt,tm_unstable,cache)
+                split_a === nothing && continue
+                if is_split(split_a) && split_a.data.g < result.data.g && michelsen_check(model,p,T,z,split_a,K_tol,cache) === nothing
+                    result,replaced = split_a,true
                 end
             end
             (replaced && method.check_stability) || break
@@ -441,9 +451,10 @@ end
 A split of the feed z from a phase `a` and a stationary point w, with tangent plane distance tm, of a stability test
 against the tangent plane of `a`. At the stationary point, in mole numbers W = exp(-tm)⋅w, ln Wᵢ + ln φᵢ(w) =
 ln aᵢ + ln φᵢ(a): the K-values Kᵢ = Wᵢ/aᵢ (the liquid is phase x) are those of the first successive substitution
-step from the pair. Returns `nothing` for two vapours, and for two liquids with equilibrium = :vle.
+step from the pair. Returns `nothing` for two vapours, and for two liquids with equilibrium = :vle. `cache`: the
+∂lnϕ_cache of the flash.
 =#
-function michelsen_split_from(model,p,T,z,method,equilibrium,a,phase_a,w,phase_w,tm)
+function michelsen_split_from(model,p,T,z,method,equilibrium,a,phase_a,w,phase_w,tm,cache)
     W = exp(-tm) .* w
     if is_lle(equilibrium) || (is_liquid(phase_a) && is_liquid(phase_w))
         is_vle(equilibrium) && return nothing
@@ -455,7 +466,7 @@ function michelsen_split_from(model,p,T,z,method,equilibrium,a,phase_a,w,phase_w
     end
     split = MichelsenTPFlash(;equilibrium = split_equilibrium,K0 = K,K_tol = method.K_tol,ss_iters = method.ss_iters,
                              nacc = method.nacc,second_order = method.second_order,verbose = method.verbose)
-    return tp_flash_michelsen_result(model,p,T,z,split,split_equilibrium)
+    return tp_flash_michelsen_result(model,p,T,z,split,split_equilibrium,cache)
 end
 
 #=
@@ -482,19 +493,20 @@ function michelsen_check(model,p,T,z,result,tol,cache)
 end
 
 
-function tp_flash_impl_michelsen(model,p,T,z,method)
+#`cache`: a ∂lnϕ_cache of the model for the flash, built if not given
+function tp_flash_impl_michelsen(model,p,T,z,method,cache = nothing)
     model_cached = __tpflash_cache_model(model,p,T,z,method.equilibrium)
-    result = tp_flash_michelsen_result(model_cached,p,T,z,method)
+    result = tp_flash_michelsen_result(model_cached,p,T,z,method,method.equilibrium,cache)
     # LLE initial point was chosen automatically -> check for more stable vapour phase
     if is_unknown(method.equilibrium) && result.data.vapour_idx == -1
-        result_vle = tp_flash_michelsen_result(model_cached,p,T,z,method,:vle)
+        result_vle = tp_flash_michelsen_result(model_cached,p,T,z,method,:vle,cache)
         result_vle.data.g < result.data.g && return result_vle
     end
     return result
 end
 
-function tp_flash_michelsen_result(model,p,T,z,method,equilibrium = method.equilibrium)
-    x,y,β,v,lle = tp_flash_michelsen(model,p,T,z,method,true,equilibrium)
+function tp_flash_michelsen_result(model,p,T,z,method,equilibrium = method.equilibrium,cache = nothing)
+    x,y,β,v,lle = tp_flash_michelsen(model,p,T,z,method,true,equilibrium,cache)
     vapour_idx = lle ? -1 : 2
     volumes = [v[1],v[2]]
     comps = [x,y]
@@ -504,7 +516,7 @@ function tp_flash_michelsen_result(model,p,T,z,method,equilibrium = method.equil
     return FlashResult(comps,βi,volumes,FlashData(p,T,g,vapour_idx))
 end
 
-function tp_flash_michelsen(model_full::EoSModel, p, T, z_full, method = MichelsenTPFlash(), reduced = false, equilibrium = method.equilibrium)
+function tp_flash_michelsen(model_full::EoSModel, p, T, z_full, method = MichelsenTPFlash(), reduced = false, equilibrium = method.equilibrium, cache = nothing)
 
     K0 = method.K0
     x0 = method.x0
@@ -565,7 +577,7 @@ function tp_flash_michelsen(model_full::EoSModel, p, T, z_full, method = Michels
     x .= z
     y .= z
     K,lnK = similar(x),similar(x)
-    dlnϕ_cache = ∂lnϕ_cache(model, p, T, x, Val{false}())
+    dlnϕ_cache = cache === nothing ? ∂lnϕ_cache(model, p, T, x, Val{false}()) : cache
     _0,_1 = zero(TT),one(TT)
     RR = RachfordRice.RachfordRiceResidual(K,z,non_inx,non_iny)
     if !isnothing(K0)
