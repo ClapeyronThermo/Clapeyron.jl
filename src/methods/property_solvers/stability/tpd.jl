@@ -921,10 +921,11 @@ end
 
 #=
 Stores a trial result (w, tpd, v) if it proves instability: tpd < -tm_floor, w finite and non-negative, and w not the
-feed or one of the `trivial` compositions. A trial that reaches a stored composition replaces it only if its tpd is
-lower by more than tm_floor; if the two trials were of different phases, the kept one is labelled by the phase
-identified at its volume, so the label does not depend on the order of the trials. With lle = true, a liquid trial
-that ended on a vapour-like root is rejected (:wrong_phase); otherwise such a near-critical proof is kept.
+feed or one of the `trivial` compositions. The stored volume is v, the one the trial ended on. A trial that reaches a
+stored composition replaces it only if its tpd is lower by more than tm_floor; if the two trials were of different
+phases, the kept one is labelled by the phase identified at its volume, so the label does not depend on the order of
+the trials. With lle = true, a liquid trial that ended on a vapour-like root is rejected (:wrong_phase); otherwise such
+a near-critical proof is kept.
 =#
 function add_to_tpd!(result,cond,proposed,phasez,phasew,tol_trivial,trivial,lle,tm_floor)
     w,tpd,v = proposed
@@ -943,22 +944,21 @@ function add_to_tpd!(result,cond,proposed,phasez,phasew,tol_trivial,trivial,lle,
     for i in eachindex(comps)
         z_norm(comps[i],w) < tol_trivial || continue
         tpd >= values[i] - tm_floor && return false,:similar_to_existing_tpd
-        vw = volume(model,p,T,w,phase = phasew)
         if phase_w[i] != phasew
-            phase_root = identify_phase(model,p,T,w,vol = vw)
+            phase_root = identify_phase(model,p,T,w,vol = v)
             is_unknown(phase_root) || (phasew = phase_root)
         end
         values[i] = tpd
         comps[i] = deepcopy(w)
         phase_w[i] = phasew
-        volumes[i] = vw
+        volumes[i] = v
         return true,:replaced_similar_tpd
     end
 
     push!(values,tpd)
     push!(comps,deepcopy(w))
     push!(phase_w,phasew)
-    push!(volumes,volume(model,p,T,w,phase = phasew))
+    push!(volumes,v)
     return true,:success
 end
 
