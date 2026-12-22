@@ -110,6 +110,7 @@
         method = MichelsenTPFlash(ss_iters = 1, K_tol = 1e-14)
         r = Clapeyron.tp_flash2(wc6, 1e5, 300.0, [0.5, 0.5], method)
         @test all(isfinite, r.fractions) && all(x -> all(isfinite, x), r.compositions) && nphases(r) == 2
+        @test r.compositions[1] != r.compositions[2]
         @test_throws ErrorException Clapeyron.tp_flash2(wc6, 1e5, 300.0, [0.5, 0.5], MichelsenTPFlash(ss_iters = 1, K_tol = 1e-14, strict = true))
     end
 
@@ -121,6 +122,15 @@
         x, y = r.compositions
         @test nphases(r) == 2 && r.data.vapour_idx == -1
         @test Clapeyron.dnorm(activity_coefficient(model, p, T, x) .* x, activity_coefficient(model, p, T, y) .* y) < 1e-7
+        #liquid-liquid only, without initial values: the stability test with liquid trial phases decides
+        rl = Clapeyron.tp_flash2(model, p, T, z, MichelsenTPFlash(equilibrium = :lle))
+        @test nphases(rl) == 2 && rl.data.vapour_idx == -1
+        @test rl.data.g ≈ r.data.g rtol = 1e-8
+        #a single liquid: its incipient phase is the vapour stationary point, the vapour of stability = false
+        bt = UNIFAC(["benzene", "toluene"])
+        r1, r0 = Clapeyron.tp_flash2(bt, 101325.0, 300.0, [0.5, 0.5]), Clapeyron.tp_flash2(bt, 101325.0, 300.0, [0.5, 0.5], MichelsenTPFlash(stability = false))
+        @test r1.fractions == [1.0, 0.0] && r1.data.vapour_idx == 2
+        @test r1.compositions[2] ≈ r0.compositions[2] rtol = 1e-8
         #methanol/hexane: the splits from the stationary points end at the trivial solution (both phases the feed); the
         #split from the initial values of stability = false gives the two liquids
         model = UNIFAC(["methanol", "hexane"])
