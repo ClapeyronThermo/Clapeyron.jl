@@ -94,8 +94,7 @@ function tp_flash_michelsen(model_full::ESElectrolyteModel, p, T, z_full, method
             Kmin,Kmax = extrema(K)
             if Kmin > 1 || Kmax < 1
                 verbose && @info "VLE correlation falied, trying LLE initial point."
-                tpd_cache0 = similar(K),similar(K),similar(K),similar(K),Ref(_0),dlnϕ_cache
-                K_lle = K0_lle_init(model,p,T,z,tpd_cache0;reduced)
+                K_lle = K0_lle_init(model,p,T,z,TPDCache(model,p,T,z,dlnϕ_cache);reduced)
                 if any(!isone,K_lle) #only use LLE result if actually exists
                     K .= K_lle
                 end
@@ -108,8 +107,7 @@ function tp_flash_michelsen(model_full::ESElectrolyteModel, p, T, z_full, method
        # volx,voly = NaN*_1,NaN*_1
     else
         verbose && @info "K0 calculated via LLE initial point (tpd)"
-        tpd_cache1 = similar(K),similar(K),similar(K),similar(K),Ref(_0),dlnϕ_cache
-        K .= K0_lle_init(model,p,T,z,tpd_cache1;reduced)
+        K .= K0_lle_init(model,p,T,z,TPDCache(model,p,T,z,dlnϕ_cache);reduced)
         lnK .= log.(K)
         phasey = :liquid
         phases = (:liquid,:liquid)

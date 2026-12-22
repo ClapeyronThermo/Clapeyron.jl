@@ -599,6 +599,9 @@ Base.iterate(c::∂lnϕCache, state) = iterate(_cache_tuple(c), state)
 Base.indexed_iterate(c::∂lnϕCache, i::Int, state = 1) = Base.indexed_iterate(_cache_tuple(c), i, state)
 Base.getindex(c::∂lnϕCache,i::Int) = getfield(c,i)
 
+#the tag of a HessianConfig, read from its type: a function barrier, since the config is not inferred
+hessian_config_tag(::ForwardDiff.HessianConfig{TAG}) where TAG = TAG
+
 function ∂lnϕ_cache(model::EoSModel, p, T, z, ::Val{B}) where B
     TT = Base.promote_eltype(model,p,T,z)
     nc = length(model)
@@ -609,7 +612,7 @@ function ∂lnϕ_cache(model::EoSModel, p, T, z, ::Val{B}) where B
     ∂lnϕ∂P = similar(lnϕ)
     scratch = similar(lnϕ)
     hconfig = ForwardDiff.HessianConfig(∂lnϕTag(),result,aux)
-    ∂tag = ForwardDiff.tagtype(hconfig.jacobian_config.duals[1][1])
+    ∂tag = hessian_config_tag(hconfig)
     if has_lnγ_impl(__γ_unwrap(model))
         jcache = similar(aux)
         dlnγdT_cache = Vector{ForwardDiff.Dual{∂tag,TT,1}}(undef,nc)
