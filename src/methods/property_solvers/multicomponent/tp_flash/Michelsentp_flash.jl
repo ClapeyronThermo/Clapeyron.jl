@@ -337,8 +337,7 @@ function tp_flash_impl(model::EoSModel,p,T,z,method::MichelsenTPFlash)
             tm = test.tpd[i]
             tm_first !== nothing && tm >= -K_tol && break
             w = test.compositions[i]
-            phase_w = identify_phase(model,p,T,w,vol = test.volumes[i])
-            is_unknown(phase_w) && (phase_w = test.phases[i])
+            phase_w = michelsen_trial_phase(model,p,T,w,test.volumes[i],test.phases[i])
             new = michelsen_split_from(model,p,T,z,method,equilibrium,z,phase_z,w,phase_w,tm,cache)
             new === nothing && continue
             tm_first === nothing && (tm_first = tm)
@@ -380,8 +379,7 @@ function tp_flash_impl(model::EoSModel,p,T,z,method::MichelsenTPFlash)
                     w_inc = (z,phase_z)
                     st = test.stationary
                     if st !== nothing
-                        phase_st = identify_phase(model,p,T,st.w,vol = st.volume)
-                        is_unknown(phase_st) && (phase_st = st.phase)
+                        phase_st = michelsen_trial_phase(model,p,T,st.w,st.volume,st.phase)
                         #with :vle, a liquid incipient phase of a liquid feed would make the result liquid-liquid
                         if !(is_vle(equilibrium) && is_liquid(phase_z) && is_liquid(phase_st))
                             w_inc = (st.w,phase_st)
@@ -421,8 +419,7 @@ function tp_flash_impl(model::EoSModel,p,T,z,method::MichelsenTPFlash)
             tm_unstable = isempty(test_x.tpd) || test_x.tpd[1] >= -K_tol ? nothing : test_x.tpd[1]
             (tm_unstable === nothing || attempt == 2) && break
             wt = test_x.compositions[1]
-            phase_wt = identify_phase(model,p,T,wt,vol = test_x.volumes[1])
-            is_unknown(phase_wt) && (phase_wt = test_x.phases[1])
+            phase_wt = michelsen_trial_phase(model,p,T,wt,test_x.volumes[1],test_x.phases[1])
             verbose && @info "MichelsenTPFlash: the split is unstable (tm = $tm_unstable, trial phase $phase_wt), new splits from the trial phase."
             replaced = false
             for (a,phase_a) in ((xs,:liquid),(ys,result.data.vapour_idx == -1 ? :liquid : :vapour))
@@ -455,6 +452,19 @@ are not inferred, and this gives tp_flash_impl a concrete return type.
 function michelsen_typed_result(r,TT)
     (x,y),(βx,βy),(vx,vy),d = r.compositions,r.fractions,r.volumes,r.data
     return FlashResult(Vector{TT}[x,y],TT[βx,βy],TT[vx,vy],FlashData{TT}(d.p,d.T,d.g,d.vapour_idx,d.solid_idx))
+end
+
+#=
+The phase of a trial phase w of a stability test, which ended on the volume v as a `label` trial. A vapour trial on a
+gas-like volume is a vapour, and a liquid trial on a liquid-like volume (or the zero volume of the liquid of a PT-based
+model) a liquid. A trial on a root of the other kind (near a critical point) is identified at v. The label of a
+PT-based model is exact: its vapour trials are evaluated with the gas model, while identify_phase at their volume
+compares the Gibbs energies of the liquid and the vapour of w.
+=#
+function michelsen_trial_phase(model,p,T,w,v,label)
+    is_vapour(label) == (v > 0.5*volume(BasicIdeal(),p,T,w)) && return label
+    phase = identify_phase(model,p,T,w,vol = v)
+    return is_unknown(phase) ? label : phase
 end
 
 #=
