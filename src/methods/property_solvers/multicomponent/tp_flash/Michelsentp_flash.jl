@@ -14,7 +14,10 @@ Only two phases are supported. If `K0` is `nothing`, it will be calculated via t
 - `K_tol`: tolerance to stop the calculation.
 - `ss_iters`: number of Successive Substitution iterations to perform.
 - `nacc`: accelerate successive substitution method every nacc steps. Should be an integer bigger than 3. Set to 0 for no acceleration.
-- `second_order`: method used to minimize the Gibbs energy when successive substitution has not converged after `ss_iters` iterations. If `false` (default), a quasi-Newton (BFGS) method. If `true`, Newton's method in the mole numbers of both phases: each iteration evaluates second derivatives of the model, and it converges also when a component is present in a phase in trace amounts. With `ss_iters = 0`, it starts from the Rachford-Rice split of the initial K-values. With `noncondensables` or `nonvolatiles`, Newton's method works in the vapour mole numbers instead.
+- `second_order`: method used to minimize the Gibbs energy when successive substitution has not converged after
+  `ss_iters` iterations: a quasi-Newton (BFGS) method if `false` (default), Newton's method in the mole numbers of both
+  phases if `true`. Newton's method evaluates second derivatives of the model in every iteration, and also converges
+  when a component is present in a phase in trace amounts.
 - `noncondensables`: arrays with names (strings) of components non allowed on the liquid phase. In the case of LLE equilibria, corresponds to the `x` phase.
 - `nonvolatiles`: arrays with names (strings) of components non allowed on the vapour phase. In the case of LLE equilibria, corresponds to the `y` phase.
 - `flash_result::FlashResult`: can be provided instead of `x0`,`y0` and `vol0` for initial guesses.
@@ -53,7 +56,7 @@ This value is still useful, but some care is needed while handling this result. 
 
 ## Newton's method (`second_order = true`)
 
-The Gibbs energy of the two phases is minimized in the mole numbers of both phases [1, 2]. For each component, the amount in the phase that holds most of it follows from the material balance [1, 3], so the amount of a component that is a trace in a phase is a variable itself, not the difference of two nearly equal amounts. Each Newton step uses a modified Cholesky factorization of the hessian, which gives a descent direction where the hessian is not positive definite, and a backtracking line search on the Gibbs energy. The method converges when the largest difference of `ln f̂ᵢ` between the phases is below `K_tol`; otherwise, the result is built from its last iterate after 100 steps.
+The Gibbs energy of the two phases is minimized in the mole numbers of both phases [1, 2]. For each component, the amount in the phase that holds most of it follows from the material balance [1, 3], so the amount of a component that is a trace in a phase is a variable itself, not the difference of two nearly equal amounts. Each Newton step uses a modified Cholesky factorization of the hessian, which gives a descent direction where the hessian is not positive definite, and a backtracking line search on the Gibbs energy. The method converges when the largest difference of `ln f̂ᵢ` between the phases is below `K_tol`; otherwise, the result is built from its last iterate, after at most 100 steps. With `ss_iters = 0`, it starts from the Rachford-Rice split of the initial K-values. With `noncondensables` or `nonvolatiles`, Newton's method works in the vapour mole numbers instead.
 
 ## References
 1. Michelsen, M.L. (1982). The isothermal flash problem. Part II. Phase-split calculation. Fluid Phase Equilibria, 9(1), 21-40. [doi:10.1016/0378-3812(82)85002-4](https://doi.org/10.1016/0378-3812(82)85002-4)
@@ -450,8 +453,8 @@ function tp_flash_michelsen(model_full::EoSModel, p, T, z_full, method = Michels
         verbose && @info "$error(lnK) > $K_tol, solving via non-linear system"
 
         if second_order && all(in_equilibria)
-            #Newton's method in the mole numbers of both phases, from the Rachford-Rice split of the K-values
-            #(without successive substitution, x and y are still the feed)
+            #Newton's method in the mole numbers of both phases. Without successive substitution, it starts from the
+            #Rachford-Rice split of the initial K-values (with x0 and y0, the K-values of one update from them).
             it == 0 && update_rr!(x,y,RR,β_result)
             S = sum(z)
             vols = TT[something(volx,NaN),something(voly,NaN)]

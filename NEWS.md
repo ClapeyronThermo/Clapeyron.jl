@@ -2,7 +2,7 @@
 
 ## New Features
 
-- `MichelsenTPFlash(second_order = true)`: the Gibbs energy minimization uses Newton's method in the mole numbers of both phases, with the amount of each component in the phase that holds most of it given by the material balance (Michelsen, 1982). It converges when a component is present in a phase in trace amounts, and with `ss_iters = 0` it starts from the Rachford-Rice split of the initial K-values. Splits with `noncondensables` or `nonvolatiles` keep the previous method.
+- `MichelsenTPFlash(second_order = true)`: Newton's method in the mole numbers of both phases (Michelsen, 1982), which also converges with a component in trace amounts in a phase, and with `ss_iters = 0` starts from the Rachford-Rice split of the initial K-values. Splits with `noncondensables` or `nonvolatiles` keep the previous method.
 
 # v0.6.31
 
