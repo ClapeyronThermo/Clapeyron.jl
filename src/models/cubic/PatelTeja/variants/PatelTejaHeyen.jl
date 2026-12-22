@@ -16,8 +16,8 @@ function transform_params(::Type{PTHAlpha},params,components)
         SingleParam("N",components,zeros(nc),fill(true,nc))
     end
 
-    L = get!(params,"M") do
-        SingleParam("M",components,zeros(nc),fill(true,nc))
+    L = get!(params,"L") do
+        SingleParam("L",components,zeros(nc),fill(true,nc))
     end
 
     for i in 1:nc
@@ -28,7 +28,7 @@ function transform_params(::Type{PTHAlpha},params,components)
 
     for i in 1:nc
         if N.ismissingvalues[i] && L.ismissingvalues[i] && w.ismissingvalues[i]
-            throw(error("PTHAlpha: cannot estimate M and L: missing acentricfactor parameter"))
+            throw(error("PTHAlpha: cannot estimate N and L: missing acentricfactor parameter"))
         end
 
         if N.ismissingvalues[i] && L.ismissingvalues[i] && !(w.ismissingvalues[i])

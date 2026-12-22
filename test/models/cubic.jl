@@ -291,7 +291,7 @@
 
         @testset "PTH" begin
             system = PatelTejaHeyen(["ethane","undecane"])
-            @test Clapeyron.a_res(system, V, T, z) ≈ -0.66377850749776 rtol = 1e-6
+            @test Clapeyron.a_res(system, V, T, z) ≈ -1.236896672484923 rtol = 1e-6
             @test Clapeyron.cubic_p(system, V, T, z) ≈ Clapeyron.pressure(system, V, T, z) rtol = 1e-6
         end
 
