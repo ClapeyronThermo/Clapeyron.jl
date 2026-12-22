@@ -639,6 +639,20 @@ function tpd2(model,_p,_T,_n,method::TPDOptions,cache::Union{Nothing,TPDCache} =
     return result
 end
 
+#=
+Near the trivial solution, tm is a sum of terms that cancel: rounding noise proportional to eps and to those terms (see
+the extended help of TPDOptions). A tm or tpd above -tpd_floor(z,d), at the tangent plane d of the composition z, does
+not prove instability. The same holds for the reduced Gibbs energy of a phase split of z, relative to that of z.
+=#
+function tpd_floor(z,d)
+    scale = one(primalval(first(d)))
+    for i in eachindex(z)
+        zi,di = primalval(z[i]),primalval(d[i])
+        zi > 0 && (scale += zi*(abs(log(zi)) + abs(di - log(zi))))
+    end
+    return 1e5*eps(typeof(scale))*scale
+end
+
 function _tpd(model,p,T,z,cache,method)
     #step 0: initialize values
     lle,break_first,tol_trivial,verbose = method.lle,method.break_first,method.tol_trivial,method.verbose
@@ -646,15 +660,7 @@ function _tpd(model,p,T,z,cache,method)
     cond = (model,p,T,z)
 
     dz,phasez,v = tpd_input_composition(model,p,T,z,lle,cache)
-
-    #tm near the trivial solution is rounding noise, proportional to eps and to the terms summed in tm
-    #(see the extended help of TPDOptions). A tm or tpd above -tm_floor does not prove instability.
-    tm_scale = one(primalval(first(dz)))
-    for i in eachindex(z)
-        zi,di = primalval(z[i]),primalval(dz[i])
-        zi > 0 && (tm_scale += zi*(abs(log(zi)) + abs(di - log(zi))))
-    end
-    tm_floor = 1e5*eps(typeof(tm_scale))*tm_scale
+    tm_floor = tpd_floor(z,dz)
 
     if method.di !== nothing #the given tangent plane replaces d(z); the phase of z still sets the trial plan
         dz = collect(Base.promote_eltype(dz,method.di),method.di)
