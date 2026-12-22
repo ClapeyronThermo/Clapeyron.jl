@@ -116,8 +116,11 @@ function tp_flash2(model::EoSModel, _p, _T, _n, method::FlashMethod)
     end
 
     ∑β = sum(result.fractions)
-    result.fractions ./= ∑β
-    result.fractions .*= ∑n
+    λ∑n = primalval(∑n)
+    if !isapprox(∑β, λ∑n)
+        result.fractions ./= ∑β
+        result.fractions .*= λ∑n
+    end
     return index_expansion(result,idx_r)
 end
 
