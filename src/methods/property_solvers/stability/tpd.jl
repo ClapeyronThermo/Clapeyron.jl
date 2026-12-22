@@ -80,8 +80,8 @@ trial found a phase with a lower Gibbs energy.
 - `break_first = false`: stop at the first trial phase with a negative `tpd`. This decides stability (as
   [`chemical_stability`](@ref) does), but does not find every phase.
 - `second_order = true`: minimise trials that successive substitution has not decided with a second-order (Newton)
-  method. Faster convergence near critical points, at the cost of the composition derivatives of `ln φ`. Off by
-  default for explicit-solvent electrolyte models, whose trial phases must stay electroneutral.
+  method. Faster convergence near critical points, at the cost of the composition derivatives of `ln φ`. Explicit-solvent
+  electrolyte models never use it: the second-order stage cannot keep the trial phases electroneutral.
 - `tol_trivial = 1e-5`: two compositions `w` and `x` are the same phase if `Σᵢ ln(wᵢ/xᵢ)² < tol_trivial`. A trial that
   ends at the feed (the trivial solution), or at a phase already found, is not returned twice.
 - `tol_equil = 1e-10`: successive substitution converges when `ΣᵢWᵢ` (the trial in mole numbers) changes by less than this.
@@ -110,7 +110,7 @@ The trials follow Michelsen [1] and Michelsen & Mollerup [2, ch. 10], in mole nu
 - Near the trivial solution, `tm` is a sum of terms that cancel, so its value there is rounding noise. A `tm` or `tpd`
   above `-10⁵ ϵ (1 + Σᵢ zᵢ(|ln zᵢ| + |ln φᵢ(z)|))`, with `ϵ = eps` of the number type, does not prove instability.
 - Electrolyte models keep plain successive substitution: their updates are constrained (electroneutrality, salts absent
-  from the vapour).
+  from the vapour). Explicit-solvent electrolyte models skip the second-order stage, whatever `second_order` says.
 
 ## References
 1. Michelsen, M.L. (1982a). The isothermal flash problem. Part I. Stability. Fluid Phase Equilibria, 9, 1-19. [doi:10.1016/0378-3812(82)85001-2](https://doi.org/10.1016/0378-3812(82)85001-2)
@@ -334,7 +334,7 @@ function tpd_solver(model,p,T,z,w0,dz,cache,method,phasew,tm_floor)
     trivial && return w,tpd,vw
 
     #undecided trial (neither converged nor trivial): second-order stage
-    second_order = method.second_order && !converged
+    second_order = method.second_order && !converged && supports_tpd_second_order(model)
 
     #SS leaves w one update ahead of its last ln φ: the returned tpd and volume are evaluated at w.
     if !second_order || method.break_first
@@ -346,6 +346,10 @@ function tpd_solver(model,p,T,z,w0,dz,cache,method,phasew,tm_floor)
     cache.vcache[] = vw
     return tpd_optimization(model,p,T,z,w,dzz,cache,phasew)
 end
+
+#the second-order stage minimises tm without constraints: explicit-solvent electrolyte models, whose trial phases must
+#stay electroneutral, keep the successive substitution result (see models/Electrolytes/stability.jl)
+supports_tpd_second_order(model) = true
 
 #=
 Second-order stage: minimises tm(W) in α = 2√W with a trust-region Newton method (Michelsen & Mollerup (2007), ch. 9,

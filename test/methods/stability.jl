@@ -50,8 +50,6 @@
         @test r2 == tpd(pr4, p, T, x)
         @test tpd(pr4, p, T, z4, TPDOptions(), cache) == r1
         @test_throws ArgumentError TPDOptions(strategy = :wrong)
-        @test Clapeyron.init_preferred_method(tpd, pr4, NamedTuple()).second_order
-        @test !Clapeyron.init_preferred_method(tpd, ePCSAFT(["water"], ["sodium", "chloride"]), NamedTuple()).second_order
     end
 
     @testset "tpd: liquid trial without a liquid root at p (Stateva & Tsvetkov, 1994)" begin
@@ -104,6 +102,16 @@
         @test tpd(model, 1e5, 300.0, [0.5, 0.5]; lle = true) == tpd(model, 1e5, 300.0, [0.5, 0.5], TPDOptions(lle = true))
         @test !chemical_stability(model, 1e5, 300.0, [0.5, 0.5])
         @test chemical_stability(UNIFAC(["water", "ethanol"]), 1e5, 300.0, [0.5, 0.5])
+    end
+
+    @testset "tpd: explicit-solvent electrolyte" begin
+        model = SAFTVREMie(["water", "ethanol"], ["sodium", "chloride"]; assoc_options = AssocOptions(combining = :elliott))
+        z = molality_to_composition(model, [("sodium chloride", ["sodium" => 1, "chloride" => 1])], [6.0], [0.5, 0.5])
+        r = tpd(model, 1e5, 298.15, z)
+        @test !isempty(r[2])
+        @test all(w -> abs(sum(w .* Clapeyron.component_charges(model))) < 1e-12, r[1])
+        #the second-order stage is skipped for these models in the method form too
+        @test tpd(model, 1e5, 298.15, z, TPDOptions()) == r
     end
 
     @testset "tpd: BigFloat" begin
