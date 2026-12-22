@@ -346,9 +346,9 @@ function tp_flash_impl(model::EoSModel,p,T,z,method::MichelsenTPFlash)
             #has no trial phase then)
             vz = volume(model,p,T,z,phase = phase_z)
             decided = isfinite(vz) && !(is_lle(equilibrium) && !is_liquid(phase_z))
-            #stable: no stationary point with tm < 0, or the split from a first stationary point with tm ≥ -K_tol ended as
-            #one phase
-            stable = decided && (isempty(test.tpd) || w_inc !== nothing)
+            #stable to the tolerance of the flash: no stationary point with tm < -K_tol, or the split from the first one
+            #ended as one phase
+            stable = decided && (isempty(test.tpd) || w_inc !== nothing || test.tpd[1] >= -K_tol)
             if !stable
                 #every split from a stationary point ended as one phase, or every stationary point pairs with the feed
                 #as two vapours (or as two liquids with :vle): the procedure without the stability test, if not done
