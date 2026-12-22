@@ -148,7 +148,6 @@ Clapeyron.reference_chemical_potential_type
 Clapeyron.mixing
 Clapeyron.excess
 Clapeyron.partial_property
-Clapeyron.shape_factors
 Clapeyron.thermodynamic_factor
 ```
 

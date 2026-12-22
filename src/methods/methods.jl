@@ -312,6 +312,7 @@ Returns the preferred method for a combination of model and function, with the s
 """
 function init_preferred_method end
 
+init_preferred_method(method,model) = init_preferred_method(method,model,(;))
 """
     get_k(model)::VarArg{Matrix}
 
@@ -676,6 +677,7 @@ export get_k,set_k!
 export get_l,set_l!
 
 @public ThermodynamicMethod, properties
+@public init_preferred_method
 @public is_vapour, is_liquid, is_solid, is_unknown
 @public is_lle, is_vle
 @public VT0, PT0, PT, VT, PS, PH, VT, TS, QT, QP

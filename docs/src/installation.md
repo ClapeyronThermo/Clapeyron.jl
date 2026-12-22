@@ -53,7 +53,7 @@ Here is a list of packages the developers of Clapeyron recommend using:
 
 ## Installing Clapeyron in Python
 
-Clapeyron.jl is also available in python via the [pyclapeyron](github.com/ClapeyronThermo/pyclapeyron) package.
+Clapeyron.jl is also available in python via the [pyclapeyron](https://github.com/ClapeyronThermo/pyclapeyron) package.
 You can install `pyclapeyron` from PyPI via `pip` or `uv`:
 
 ```sh

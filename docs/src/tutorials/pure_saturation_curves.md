@@ -73,7 +73,7 @@ As well as the $\rho T$ envelope:
 The default methods in `Clapeyron.jl` are generally intended for speed, with sacrifices to robustness.
 As such there will probably be a few cases where our default methods fail.
 While this could be remedied by the user providing their own initial guesses, an alternative would be to use a different method.
-In the case of the saturation solvers, we have a few alternatives listed [elsewhere](../properties/pure.md).
+In the case of the saturation solvers, we have a few alternatives listed [elsewhere](../properties/single.md).
 This switch can be done as follows:
 
 ```julia

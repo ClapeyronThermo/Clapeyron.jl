@@ -1,0 +1,21 @@
+Clapeyron Database File,,,,,,,,
+TPolyRSP Like Parameters,,,,,,,,
+species,a,b,c,d,e,Tmin,Tmax,source
+acetone~|~propanone,52.361,-0.1066,0,0,0,278,333,10.1016/j.fluid.2012.09.023
+ethanol,191.95,-1.3540,3.8877e-3,-4.1286e-6,0,163,353,10.1016/j.fluid.2012.09.023
+ethyl acetate~|~ethyl ethanoate,12.937,-0.0235,0,0,0,195,333,10.1016/j.fluid.2012.09.023
+benzene,2.8360,-0.0019,0,0,0,278,353,10.1016/j.fluid.2012.09.023
+1-butanol~|~butanol~|~n-butanol~|~butan-1-ol,77.005,-0.2799,2.6699e-4,0,0,201,391,10.1016/j.fluid.2012.09.023
+chloroform~|~chcl3~|~trichloromethane,16.411,-0.0614,7.4304e-5,0,0,211,343,10.1016/j.fluid.2012.09.023
+cyclohexane,2.4624,-0.0015,0,0,0,281,333,10.1016/j.fluid.2012.09.023
+dichloromethane~|~ch2cl2,8.8000,0,0,0,0,293,293,10.1016/j.fluid.2012.09.023
+"1,4-dioxane~|~dioxane~|~p-dioxane",2.7426,-0.0018,0,0,0,293,363,10.1016/j.fluid.2012.09.023
+butyl acetate~|~n-butyl acetate~|~butyl ethanoate~|~n-butyl ethanoate,9.4812,-0.0153,0,0,0,273,333,10.1016/j.fluid.2012.09.023
+methyl acetate~|~methyl ethanoate,15.824,-0.0299,0,0,0,278,333,10.1016/j.fluid.2012.09.023
+2-propanol~|~propan-2-ol~|~isopropanol,109.60,-0.4392,4.5917e-4,0,0,178,472,10.1016/j.fluid.2012.09.023
+methanol,301.67,-2.3343,7.9275e-3,-1.2858e-5,7.9640e-9,163,511,10.1016/j.fluid.2012.09.023
+1-propanol~|~propanol~|~propan-1-ol,129.85,-0.5867,7.3139e-4,0,0,139,370,10.1016/j.fluid.2012.09.023
+pyridine,25.344,-0.0403,0,0,0,273,398,10.1016/j.fluid.2012.09.023
+dimethyl sulfoxide~|~dmso~|~dimethylsulfoxide,84.429,-0.1268,0,0,0,288,398,10.1016/j.fluid.2012.09.023
+tetrahydrofuran~|~thf,22.578,-0.0688,6.2032e-5,0,0,218,473,10.1016/j.fluid.2012.09.023
+water,289.82,-1.1480,1.7843e-3,-1.0530e-6,0,273,643,10.1016/j.fluid.2012.09.023

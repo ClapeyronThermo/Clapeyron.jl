@@ -229,9 +229,18 @@ function acentric_factor(model::EoSModel,crit,satmethod)
     return -log10(p_r) - 1.0
 end
 
-function saturation_liquid_density(model::EoSModel,T,satmethod = ChemPotVSaturation())
+"""
+    saturation_liquid_density(model::EoSModel, T, satmethod = init_preferred_method(saturation_pressure,model);output = nothing)
+
+Returns the saturated liquid molar density `[mol·m⁻³]` of a single-component `model` at temperature `T` `[K]`.
+The saturation calculation is done via [`saturation_pressure`](@ref) with the provided `satmethod`.
+"""
+function saturation_liquid_density(model::EoSModel,T,satmethod = init_preferred_method(saturation_pressure,saturation_model(model));output = nothing)
     single_component_check(saturation_liquid_density,model)
-    return saturation_pressure(model,T,satmethod)[2]
+    T̄ = ustrip(T,temperature)
+    _,vl,_ = saturation_pressure(model,T̄,satmethod)
+    UNIT_TYPE = unit_system(T,T,T,output)
+    return with_output_unit(vl,(UNIT_TYPE,output),VT_molar_density)
 end
 
 #default initializers for saturation pressure and saturation temperature

@@ -1,7 +1,7 @@
 push!(LOAD_PATH,"../src/")
 using Documenter,Clapeyron,MLThermoProperties,QMThermoProperties
 makedocs(sitename = "Clapeyron.jl",
-modules = [Clapeyron, Clapeyron.RachfordRice, MLThermoProperties],
+modules = [Clapeyron, Clapeyron.RachfordRice, MLThermoProperties, QMThermoProperties, MLThermoProperties.ChemBERTa],
 format = Documenter.HTML(
     # Use clean URLs, unless built as a "local" build
     canonical = "https://ClapeyronThermo.github.io/Clapeyron.jl/",
