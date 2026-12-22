@@ -96,8 +96,8 @@
 
     @testset "MichelsenTPFlash, second_order = true" begin
         #PR butane/water: without successive substitution, the Newton stage starts from the Rachford-Rice split of the
-        #Wilson K-values (stability = false: the quick test would take three steps first) and converges to the split of
-        #the default method
+        #Wilson K-values (stability = false: by default the stability test decides this state, and the split starts from
+        #its stationary point) and converges to the split of the default method
         model = PR(["butane", "water"])
         Clapeyron.set_k!(model, symk(2, [(1,2) => 0.48]))
         local p, T, z = 1e5, 300.0, [0.5, 0.5]
