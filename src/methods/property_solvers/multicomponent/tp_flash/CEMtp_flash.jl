@@ -151,7 +151,8 @@ function cem_polish_method(m::MichelsenTPFlash,result)
         equilibrium = result.data.vapour_idx > 0 ? :vle : :lle
     end
     return MichelsenTPFlash(;equilibrium,K_tol = m.K_tol,ss_iters = m.ss_iters,nacc = m.nacc,second_order = m.second_order,
-        noncondensables = m.noncondensables,nonvolatiles = m.nonvolatiles,verbose = m.verbose,flash_result = result)
+        noncondensables = m.noncondensables,nonvolatiles = m.nonvolatiles,verbose = m.verbose,flash_result = result,
+        check_stability = m.check_stability,strict = m.strict)
 end
 
 function cem_polish_method(m::MultiPhaseTPFlash,result)

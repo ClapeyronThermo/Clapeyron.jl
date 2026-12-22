@@ -45,7 +45,7 @@ include("../tp_flash/electrolyte_flash.jl")
 function init_preferred_method(method::typeof(tp_flash),model::EoSModel,kwargs) 
     if length(kwargs) == 0
         return MichelsenTPFlash()
-    elseif any(x->haskey(kwargs,x),(:v0,:noncondensables,:nonvolatiles,:x0,:y0,:K0,:equilibrium,:verbose))
+    elseif any(x->haskey(kwargs,x),(:v0,:noncondensables,:nonvolatiles,:x0,:y0,:K0,:equilibrium,:verbose,:stability,:check_stability,:strict))
         return MichelsenTPFlash(;kwargs...)
     elseif any(x->haskey(kwargs,x),(:numphases,:max_steps,:population_size,:time_limit,:verbose,:logspace))
         return DETPFlash(;kwargs...)

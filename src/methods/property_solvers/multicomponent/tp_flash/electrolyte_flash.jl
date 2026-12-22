@@ -1,3 +1,6 @@
+#explicit-solvent electrolytes keep their own procedure, which solves the split together with the electrostatic potential
+tp_flash_impl(model::ESElectrolyteModel,p,T,z,method::MichelsenTPFlash) = tp_flash_impl_michelsen(model,p,T,z,method)
+
 function tp_flash_michelsen(model_full::ESElectrolyteModel, p, T, z_full, method = MichelsenTPFlash(),reduced = false, equilibrium = method.equilibrium)
 
     K0 = method.K0
