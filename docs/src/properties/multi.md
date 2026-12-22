@@ -96,4 +96,5 @@ Clapeyron.VT_chemical_stability
 Clapeyron.diffusive_stability
 Clapeyron.chemical_stability
 Clapeyron.tpd
+Clapeyron.TPDOptions
 ```

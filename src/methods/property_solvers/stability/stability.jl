@@ -1,12 +1,16 @@
 """
     isstable(model,p,T,z)::Bool
 
-Performs stability tests for a (p,T,z) pair, and warn if any tests fail. Returns `true/false`.
+Stability of a fluid of composition `z` at pressure `p` and temperature `T`, at the volume root returned by
+`volume(model,p,T,z)`. Returns `true` if the fluid is stable as one phase.
 
-Checks, in order of complexity:
- - mechanical stability: isothermal compressibility is not negative.
+Checks, in order of cost:
+ - mechanical stability: the isothermal compressibility is not negative.
  - diffusive stability: all eigenvalues of `∂²A/∂n²` are positive.
- - chemical stability: there isn't any other combinations of compositions at p(V,T),T that are more stable than the input composition.
+ - chemical stability: no trial phase has a Gibbs energy below the tangent plane at `z` (see [`chemical_stability`](@ref)).
+
+A state inside a spinodal fails the first two checks. A state that passes them but fails the chemical check is
+metastable: at these conditions it splits into more phases, which a flash (for example [`tp_flash`](@ref)) finds.
 
 For checking (V,T,z) pairs, use `Clapeyron.VT_isstable(model,V,T,z)` instead.
 """
@@ -160,9 +164,17 @@ function VT_chemical_stability(model::EoSModel,_V,_T,_z,check_vol = true)
 end
 
 """
-    chemical_stability(model,V,T,z)::Bool
+    chemical_stability(model,p,T,z)::Bool
 
-Performs a chemical stability check using the tangent plane distance criterion, using the [tpd](@ref) function.
+Chemical (phase) stability of a fluid of composition `z` at pressure `p` and temperature `T`, by the tangent plane
+distance criterion. Returns `true` if no trial phase has a Gibbs energy below the tangent plane at `z`, and stops at
+the first trial phase that proves instability ([`tpd`](@ref) with `break_first = true`).
+
+The trial phases are a finite set, so `true` means that none of them found a more stable state. To get the compositions
+of the trial phases, use [`tpd`](@ref). A single component is always chemically stable.
+
+If the second argument is a volume (a `Unitful` quantity), the test is done at the pressure of that volume, and it
+fails if the volume is not the most stable root at that pressure (see [`VT_chemical_stability`](@ref)).
 """
 function chemical_stability(model,_p,_T,_z)
     T,z = ustrip(_T,temperature),uzstrip(model,_z)
