@@ -134,6 +134,9 @@
         cubic = PR(["methane", "propane"])
         r = Clapeyron.tp_flash2(cubic, 50e5, 250.0, [0.5, 0.5])
         @test r.compositions == Clapeyron.tp_flash2(cubic, 50e5, 250.0, [0.5, 0.5], MichelsenTPFlash(ss_iters = 15, second_order = true)).compositions
+        #not with noncondensables or nonvolatiles
+        mc = Clapeyron.init_preferred_method(tp_flash, cubic, (nonvolatiles = ["propane"],))
+        @test mc isa MichelsenTPFlash && mc.ss_iters == 21 && !mc.second_order
         saft = PCSAFT(["methane", "propane"])
         r = Clapeyron.tp_flash2(saft, 50e5, 250.0, [0.5, 0.5])
         @test r.compositions == Clapeyron.tp_flash2(saft, 50e5, 250.0, [0.5, 0.5], MichelsenTPFlash()).compositions
