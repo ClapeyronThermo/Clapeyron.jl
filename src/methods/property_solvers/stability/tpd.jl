@@ -86,6 +86,9 @@ trial found a phase with a lower Gibbs energy.
   ends at the feed (the trivial solution), or at a phase already found, is not returned twice.
 - `tol_equil = 1e-10`: successive substitution converges when `ΣᵢWᵢ` (the trial in mole numbers) changes by less than this.
 - `ss_iters = 30`: maximum number of evaluations of `ln φ` per trial in the successive substitution.
+- `tol_step = tol_equil`: the second-order stage converges when a step changes `αᵢ = 2√Wᵢ` by `Σᵢ (Δαᵢ)² < tol_step`.
+- `tol_gradient = 100tol_equil`: the second-order stage also stops when `maxᵢ |∂tm/∂αᵢ| ≤ tol_gradient`.
+- `second_order_iters = 100`: maximum number of iterations of the second-order stage per trial.
 - `di = nothing`: a tangent plane vector `dᵢ` to use instead of `ln zᵢ + ln φᵢ(z)`, to test against another reference.
 - `trivial = nothing`: compositions treated like the feed, as a vector of compositions: a trial that ends within
   `tol_trivial` of one of them is not returned. Typically the other phases of a converged phase split.
@@ -106,7 +109,10 @@ The trials follow Michelsen [1] and Michelsen & Mollerup [2, ch. 10], in mole nu
   update from `ln φ` at the first of `1.2p`, `2p`, `5p` with a liquid-like root ([1], pp. 11-12). This needs a volume
   root of an equation of state: the liquid of an activity model is evaluated at `p`.
 - The second-order stage minimises `tm` in `αᵢ = 2√Wᵢ` with a trust-region Newton method. It accepts only steps that lower
-  `tm`, stops when `Σᵢ (Δαᵢ)² < 1e-10` ([1], eq. 30) or `maxᵢ |∂tm/∂αᵢ| ≤ 1e-8`, and returns the lowest `tm` evaluated.
+  `tm`, stops when `Σᵢ (Δαᵢ)² < tol_step` ([1], eq. 30) or `maxᵢ |∂tm/∂αᵢ| ≤ tol_gradient`, and returns the lowest `tm`
+  evaluated. With the default `tol_equil`, `tol_step` is Michelsen's `1e-10`; the gradient test is a looser stop for
+  trials whose steps are rejected at the level of rounding noise. For a number type with more precision than
+  `Float64`, lower `tol_equil`: the successive substitution and both tests of the second-order stage follow it.
 - Near the trivial solution, `tm` is a sum of terms that cancel, so its value there is rounding noise. A `tm` or `tpd`
   above `-10⁵ ϵ (1 + Σᵢ zᵢ(|ln zᵢ| + |ln φᵢ(z)|))`, with `ϵ = eps` of the number type, does not prove instability.
 - Electrolyte models keep plain successive substitution: their updates are constrained (electroneutrality, salts absent
@@ -125,6 +131,9 @@ struct TPDOptions{D,W} <: ThermodynamicMethod
     tol_trivial::Float64
     tol_equil::Float64
     ss_iters::Int
+    tol_step::Float64
+    tol_gradient::Float64
+    second_order_iters::Int
     di::D
     trivial::W
     reduced::Bool
@@ -138,20 +147,26 @@ function TPDOptions(;strategy = :default,
                     tol_trivial = 1e-5,
                     tol_equil = 1e-10,
                     ss_iters = 30,
+                    tol_step = tol_equil,
+                    tol_gradient = 100tol_equil,
+                    second_order_iters = 100,
                     di = nothing,
                     trivial = nothing,
                     reduced = false,
                     verbose = false)
     strategy in (:default,:pure,:ideal_gas,:wilson,:K_values) || throw(ArgumentError("TPDOptions: unknown strategy $(repr(strategy))"))
     ss_iters < 1 && throw(ArgumentError("TPDOptions: ss_iters must be at least 1"))
-    return TPDOptions(strategy,lle,break_first,second_order,tol_trivial,tol_equil,ss_iters,di,trivial,reduced,verbose)
+    second_order_iters < 1 && throw(ArgumentError("TPDOptions: second_order_iters must be at least 1"))
+    return TPDOptions(strategy,lle,break_first,second_order,tol_trivial,tol_equil,ss_iters,tol_step,tol_gradient,
+                      second_order_iters,di,trivial,reduced,verbose)
 end
 
 function index_reduction(method::TPDOptions,idx::AbstractVector)
     di = method.di === nothing ? nothing : method.di[idx]
     trivial = method.trivial === nothing ? nothing : [t[idx] for t in method.trivial]
     return TPDOptions(method.strategy,method.lle,method.break_first,method.second_order,method.tol_trivial,
-                      method.tol_equil,method.ss_iters,di,trivial,method.reduced,method.verbose)
+                      method.tol_equil,method.ss_iters,method.tol_step,method.tol_gradient,method.second_order_iters,
+                      di,trivial,method.reduced,method.verbose)
 end
 
 """
@@ -344,7 +359,7 @@ function tpd_solver(model,p,T,z,w0,dz,cache,method,phasew,tm_floor)
     end
 
     cache.vcache[] = vw
-    return tpd_optimization(model,p,T,z,w,dzz,cache,phasew)
+    return tpd_optimization(model,p,T,z,w,dzz,cache,phasew,method)
 end
 
 #the second-order stage minimises tm without constraints: explicit-solvent electrolyte models, whose trial phases must
@@ -353,18 +368,20 @@ supports_tpd_second_order(model) = true
 
 #=
 Second-order stage: minimises tm(W) in α = 2√W with a trust-region Newton method (Michelsen & Mollerup (2007), ch. 9,
-restricted step). Only tm-decreasing steps are accepted; converged when Σ(Δα)² < 1e-10 on an accepted step (Michelsen
-(1982a), eq. 30) or ‖∇tm‖∞ ≤ 1e-8. Returns the lowest-tm point evaluated, so it never ends above its start.
+restricted step). Only tm-decreasing steps are accepted; converged when Σ(Δα)² < tol_step on an accepted step
+(Michelsen (1982a), eq. 30) or ‖∇tm‖∞ ≤ tol_gradient. Returns the lowest-tm point evaluated, so it never ends above
+its start.
 =#
-function tpd_optimization(model,p,T,z,w0,di,cache,phasew = :liquid)
+function tpd_optimization(model,p,T,z,w0,di,cache,phasew,method)
     w,lnϕw = cache.scratch[1],cache.scratch[2]
     α0 = 2 .* sqrt.(w0)
     cache.fbest[] = Inf
     prob = tpd_obj(model, p, T, di, phasew, cache)
     #NLSolvers checks x_norm(step) ≤ x_abstol after every accepted step: with the squared norm, that is eq. 30.
     #The f tests are off: they cannot fire on a tm-decreasing step.
-    opt_options = OptimizationOptions(x_abstol = 1e-10,x_reltol = 0.0,x_norm = Δα -> sum(abs2,Δα),g_abstol = 1e-8,
-                                      f_abstol = 0.0,f_reltol = 0.0,maxiter = 100)
+    opt_options = OptimizationOptions(x_abstol = method.tol_step,x_reltol = 0.0,x_norm = Δα -> sum(abs2,Δα),
+                                      g_abstol = method.tol_gradient,f_abstol = 0.0,f_reltol = 0.0,
+                                      maxiter = method.second_order_iters)
     res = Solvers.optimize(prob, α0, TrustRegion(Newton(),NLSolvers.NWI()), opt_options)
     if isfinite(cache.fbest[])
         α = cache.scratch[10]

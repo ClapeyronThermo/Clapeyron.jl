@@ -50,6 +50,7 @@
         @test r2 == tpd(pr4, p, T, x)
         @test tpd(pr4, p, T, z4, TPDOptions(), cache) == r1
         @test_throws ArgumentError TPDOptions(strategy = :wrong)
+        @test TPDOptions(tol_equil = 1e-20).tol_step == 1e-20
     end
 
     @testset "tpd: liquid trial without a liquid root at p (Stateva & Tsvetkov, 1994)" begin
@@ -117,10 +118,18 @@
     @testset "tpd: BigFloat" begin
         model = PR(["methane", "propane"])
         p, T, z = 50e5, 250.0, [0.5, 0.5]
-        w, t, _, _ = tpd(model, p, T, z)
-        wb, tb, _, _ = tpd(model, big(p), big(T), big.(z))
+        w, t, phase_z, phase_w = tpd(model, p, T, z)
+        pb, Tb, zb = big(p), big(T), big.(z)
+        wb, tb, _, _ = tpd(model, pb, Tb, zb)
+        @test !isempty(tb)
         @test eltype(tb) == BigFloat
         @test length(tb) == length(t)
-        @test Float64.(tb) ≈ t rtol = 1e-8
+        @test Float64.(tb) ≈ t rtol = 1e-12
+        @test Float64.(wb[1]) ≈ w[1] atol = 1e-12
+        #a tighter tolerance converges the trial beyond Float64: at the minimum, ln wᵢ + ln φᵢ(w) - dᵢ equals tpd
+        wt, tt, _, _ = tpd(model, pb, Tb, zb; tol_equil = 1e-25)
+        d = log.(zb) .+ log.(fugacity_coefficient(model, pb, Tb, zb; phase = phase_z[1]))
+        lnφ = log.(fugacity_coefficient(model, pb, Tb, wt[1]; phase = phase_w[1]))
+        @test maximum(abs.(log.(wt[1]) .+ lnφ .- d .- tt[1])) < 1e-20
     end
 end
