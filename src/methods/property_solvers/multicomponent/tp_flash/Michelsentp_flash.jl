@@ -86,7 +86,8 @@ This value is still useful, but some care is needed while handling this result. 
 
 When the stability test decides that the feed is stable, the incipient phase is the phase nearest to forming: the
 stationary point with the lowest tangent plane distance among the trial phases of the test that converged by
-successive substitution. It is the feed itself (the "trivial" result) if no trial phase converged to another
+successive substitution, or a stationary point less than `K_tol` below the tangent plane whose split ends as one phase.
+It is the feed itself (the "trivial" result) if no trial phase converged to another
 stationary point, or, with `equilibrium = :vle`, if that point is a liquid and the feed is a liquid. A liquid incipient
 phase of a liquid feed makes the result liquid-liquid (`data.vapour_idx = -1`), and the incipient phase of a vapour
 feed can be a vapour-like composition. Where successive substitution from the Wilson K-values (`stability = false`)
@@ -107,9 +108,9 @@ With `stability = true` and no initial values:
    stationary point in mole numbers W [3, ch. 10]. A liquid stationary point of a liquid feed gives a liquid-liquid
    split (skipped with `:vle`), otherwise a vapour-liquid one. If the split ends as one phase, or as two phases that
    the stability test would call the same (the trivial solution), the next stationary points with `tm < -K_tol` are
-   tried, and then the procedure of `stability = false`, which is also used if every stationary point pairs with the
-   feed as two vapours (or as two liquids with `:vle`). A split from a stationary point with `tm ≥ -K_tol` that ends as
-   one phase shows that the feed is stable to the tolerance of the flash.
+   tried, and then the procedure of `stability = false`, which is also used if every stationary point with
+   `tm < -K_tol` pairs with the feed as two vapours (or as two liquids with `:vle`). If no stationary point has
+   `tm < -K_tol` and the split from the first one ends as one phase, the feed is stable to the tolerance of the flash.
 3. A two-phase split from the stability test is verified [3, ch. 10]: phase x is tested against its own tangent plane,
    which the converged phases share. A trial phase with `tm < -K_tol` shows that the split is not the minimum of the
    Gibbs energy: new splits start from that phase paired with x and with y, and a converged split with a lower Gibbs
@@ -355,20 +356,22 @@ function tp_flash_impl(model::EoSModel,p,T,z,method::MichelsenTPFlash)
             #has no trial phase then)
             vz = volume(model,p,T,z,phase = phase_z)
             decided = isfinite(vz) && !(is_lle(equilibrium) && !is_liquid(phase_z))
-            #stable to the tolerance of the flash: no stationary point with tm < -K_tol, or the split from the first one
-            #ended as one phase
-            stable = decided && (isempty(test.tpd) || w_inc !== nothing || test.tpd[1] >= -K_tol)
+            #stable to the tolerance of the flash: no stationary point with tm < -K_tol (a split from the first one, if
+            #it pairs with the feed, ended as one phase)
+            stable = decided && (isempty(test.tpd) || test.tpd[1] >= -K_tol)
             if !stable
-                #every split from a stationary point ended as one phase, or every stationary point pairs with the feed
-                #as two vapours (or as two liquids with :vle): the procedure without the stability test, if not done
+                #a stationary point with tm < -K_tol, but no split: the splits from those points ended as one phase, or
+                #they pair with the feed as two vapours (or as two liquids with :vle). The procedure without the
+                #stability test, if not done.
                 if result === nothing
                     result = tp_flash_impl_michelsen(model,p,T,z,method,cache)
                     failure = michelsen_check(model,p,T,z,result,K_tol,cache)
                 end
                 if failure === nothing && decided && !is_split(result)
                     tm = test.tpd[1]
-                    if tm_first === nothing && is_vle(equilibrium)
-                        #reported like a split that remains unstable
+                    if (tm_first === nothing || tm_first >= -K_tol) && is_vle(equilibrium)
+                        #every point with tm < -K_tol is a split excluded by :vle: reported like a split that remains
+                        #unstable
                         method.check_stability && (failure = "single-phase result is unstable (tm = $tm): a split excluded by equilibrium = :vle exists")
                     else
                         failure = "the feed is unstable (tm = $tm), but no phase split converged"
