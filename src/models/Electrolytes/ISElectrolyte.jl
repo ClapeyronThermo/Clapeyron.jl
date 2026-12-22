@@ -140,6 +140,9 @@ function modified_lnϕ(wrapper::MeanIonicApproach, p, T, z, cache; phase = :unkn
     return lnϕz,v
 end
 
+#ln φ in the salt basis comes from the ion model; there are no composition derivatives of it for the second-order stage
+supports_tpd_second_order(model::MeanIonicApproach) = false
+
 function tpd_input_composition(wrapper::MeanIonicApproach,p,T,z,lle,cache = TPDCache(wrapper,p,T,z))
     d_l,d_v,Hϕ = cache.scratch[1],cache.scratch[2],cache.phi_cache
     w = ion_compositions(wrapper,z)

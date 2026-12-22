@@ -113,6 +113,9 @@
         @test all(w -> abs(sum(w .* Clapeyron.component_charges(model))) < 1e-12, r[1])
         #the second-order stage is skipped for these models in the method form too
         @test tpd(model, 1e5, 298.15, z, TPDOptions()) == r
+        #the mean ionic approach of the same model (salt basis) has no composition derivatives of ln φ: no second-order
+        #stage either
+        @test tpd(MeanIonicApproach(model), 1e5, 298.15, z[1:3]) isa Tuple
     end
 
     @testset "tpd: BigFloat" begin
