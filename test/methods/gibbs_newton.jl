@@ -108,6 +108,12 @@
         @test Clapeyron.numphases(r) == 2 && maximum(abs.(lnfx .- lnfy)) < sqrt(eps()) #K_tol
         @test r.data.g ≈ ref.data.g rtol = 1e-10
         @test r.fractions ≈ ref.fractions rtol = 1e-7
+        #the stage converges to K_tol, not to a fixed tolerance: about 3e-12, the rounding level of this state
+        r = Clapeyron.tp_flash2(model, p, T, z, MichelsenTPFlash(second_order = true, ss_iters = 0, K_tol = 1e-12))
+        (x, y), (vx, vy) = r.compositions, r.volumes
+        lnfx = log.(x .* fugacity_coefficient(model, p, T, x; phase = :liquid, vol0 = vx))
+        lnfy = log.(y .* fugacity_coefficient(model, p, T, y; phase = :vapour, vol0 = vy))
+        @test Clapeyron.numphases(r) == 2 && maximum(abs.(lnfx .- lnfy)) < 1e-11
 
         #an activity model (UNIFAC methanol/hexane, two liquids): successive substitution stops unconverged after
         #ss_iters iterations, and the Newton stage converges to the split of the default method
