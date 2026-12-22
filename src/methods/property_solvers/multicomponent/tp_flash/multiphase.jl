@@ -128,15 +128,13 @@ function index_reduction(m::MultiPhaseTPFlash{T},idx::AbstractVector) where T
     return MultiPhaseTPFlash{T}(index_reduction(m.K0,idx),n0,m.K_tol,m.ss_iters,m.nacc,m.second_order,m.full_tpd,m.max_phases,m.phase_iters,m.verbose)
 end
 
-function tpd_cache end
-
 function tp_flash_multi_cache(model,p,T,z)
-    _tpd_cache = tpd_cache(model,p,T,z)
-    Hϕ = _tpd_cache[end]
+    _tpd_cache = TPDCache(model,p,T,z)
+    Hϕ = _tpd_cache.phi_cache
     F_cache = zeros(Base.promote_eltype(model,p,T,z),length(z))
     F_cache2 = similar(F_cache)
     F_cache3 = similar(F_cache)
-    f1,f2,f3 = _tpd_cache[1],_tpd_cache[2],_tpd_cache[3]
+    f1,f2,f3 = _tpd_cache.scratch[1],_tpd_cache.scratch[2],_tpd_cache.scratch[3]
     F3,F4,F5,xdem,Fdem = similar(F_cache),similar(F_cache),similar(F_cache),similar(F_cache),similar(F_cache)
     dem_cache = (F3,F4,F5,xdem,Fdem)
     comps_cache = fill(similar(f1),1)
@@ -763,7 +761,7 @@ function _add_phases!(model,p,T,z,_result,cache,options)
     comps, β, volumes = result.compositions,result.fractions,result.volumes
     phase_cache,ss_cache = cache
     tpd_cache,found_tpd,found_tpd_lnphi,found_tpd_volumes = phase_cache
-    _,_,_,_,_,Hϕ = tpd_cache
+    Hϕ = tpd_cache.phi_cache
     result_cache = ss_cache[1]
     comp_cache = result_cache[1]
     np = length(comps)

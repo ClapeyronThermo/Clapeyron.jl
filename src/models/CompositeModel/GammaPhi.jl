@@ -97,17 +97,17 @@ function __tpflash_cache_model(model::GammaPhi,p,T,z,equilibrium)
     PTFlashWrapper(model,p,T,z,equilibrium)
 end
 
-function tpd_input_composition(wrapper::PTFlashWrapper{<:GammaPhi},p,T,z,lle,cache = tpd_cache(wrapper,p,T,z,di))
-    d_l,d_v,_,_,_,_ = cache
+function tpd_input_composition(wrapper::PTFlashWrapper{<:GammaPhi},p,T,z,lle,cache = TPDCache(wrapper,p,T,z))
+    d_l,d_v = cache.scratch[1],cache.scratch[2]
     n = sum(z)
     logsumz = log(n)
-    d,vl = tpd_lnϕ_and_v!(last(cache),wrapper,p,T,z,nothing,false,:liquid)
+    d,vl = tpd_lnϕ_and_v!(cache.phi_cache,wrapper,p,T,z,nothing,false,:liquid)
     d_l .= d
     d_l .+= log.(z) .- logsumz
 
     lle && return copy(d_l),:liquid,vl
 
-    d,vv = tpd_lnϕ_and_v!(last(cache),wrapper,p,T,z,nothing,false,:vapour)
+    d,vv = tpd_lnϕ_and_v!(cache.phi_cache,wrapper,p,T,z,nothing,false,:vapour)
     d_v .= d
     d_v .+= log.(z) .- logsumz
     gr_l = dot(z,d_l)

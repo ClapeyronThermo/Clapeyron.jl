@@ -155,7 +155,7 @@ function suggest_K!(K,wrapper::PTFlashWrapper,p,T,z,cache = nothing,pure = wrapp
     return K
 end
 
-function K0_lle_init(wrapper::PTFlashWrapper,p,T,z,cache = tpd_cache(wrapper,p,T,z);reduced = true)
+function K0_lle_init(wrapper::PTFlashWrapper,p,T,z,cache = TPDCache(wrapper,p,T,z);reduced = true)
     return K0_lle_init(__γ_unwrap(wrapper),p,T,z,cache;reduced)
 end
 

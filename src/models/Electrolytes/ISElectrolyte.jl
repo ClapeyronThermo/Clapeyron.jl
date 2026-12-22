@@ -140,8 +140,8 @@ function modified_lnϕ(wrapper::MeanIonicApproach, p, T, z, cache; phase = :unkn
     return lnϕz,v
 end
 
-function tpd_input_composition(wrapper::MeanIonicApproach,p,T,z,lle,cache = tpd_cache(wrapper,p,T,z,z))
-    d_l,d_v,_,_,_,Hϕ = cache
+function tpd_input_composition(wrapper::MeanIonicApproach,p,T,z,lle,cache = TPDCache(wrapper,p,T,z))
+    d_l,d_v,Hϕ = cache.scratch[1],cache.scratch[2],cache.phi_cache
     w = ion_compositions(wrapper,z)
     n = sum(w)
     logsumz = log(n)

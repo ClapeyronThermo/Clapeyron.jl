@@ -86,6 +86,11 @@ function init_preferred_method(method::typeof(bubble_temperature),model::ESElect
     return FugBubbleTemperature(;nonvolatiles = nonvolatiles,kwargs...)
 end
 
+#the second-order stage of tpd has no electroneutrality constraint
+function init_preferred_method(method::typeof(tpd),model::ESElectrolyteModel,kwargs)
+    return TPDOptions(;second_order = false,kwargs...)
+end
+
 function tp_flash_K0!(K,model::ESElectrolyteModel,p,T,z,cache)
     Z = component_charges(model)
     neutral = iszero.(Z)

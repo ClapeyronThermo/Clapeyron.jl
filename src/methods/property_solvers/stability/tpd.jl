@@ -53,28 +53,110 @@ end
 temperature(state::TPDResult) = state.data.T
 pressure(state::TPDResult) = state.data.p
 
-#=
-TODO
+"""
+    TPDOptions(;kwargs...)
 
-struct TPDCache{TT,V <: AbstractVector{TT},Hϕ <: ∂lnϕCache}
-    scratch::Vector{VV} #scratchspace, contains vectors of size nc.
-    phi_cache::Hϕ
+Method for the stability test [`tpd`](@ref) (tangent plane distance).
+
+The test looks for a trial phase of composition `w` whose Gibbs energy lies below the tangent plane of the Gibbs energy
+at the feed composition `z`. A negative reduced tangent plane distance,
+
+```
+tpd(w) = Σᵢ wᵢ (ln wᵢ + ln φᵢ(w) - dᵢ),   dᵢ = ln zᵢ + ln φᵢ(z),
+```
+
+proves that the feed is unstable: it splits into more phases. Each trial phase starts from an initial composition (see
+`strategy`) and is driven to a minimum of `tpd` by successive substitution, then, if that has not decided the trial, by
+a second-order method. A test with a finite set of trial phases cannot prove stability: an empty result means that no
+trial found a phase with a lower Gibbs energy.
+
+## Keyword arguments
+- `strategy = :default`: initial trial phases. `:default` uses all of them: an ideal-gas trial (liquid feeds), trials
+  from the Wilson K-values and their inverses, and the pure components. `:pure` uses the ideal-gas trial and the pure
+  components, `:wilson` (or `:K_values`) the K-value trials, `:ideal_gas` the ideal-gas trial. Fewer trials are faster
+  but more likely to miss a phase.
+- `lle = false`: only liquid trial phases, for the liquid-liquid stability of a liquid feed. A vapour feed returns no
+  trial phase.
+- `break_first = false`: stop at the first trial phase with a negative `tpd`. This decides stability (as
+  [`chemical_stability`](@ref) does), but does not find every phase.
+- `second_order = true`: minimise trials that successive substitution has not decided with a second-order (Newton)
+  method. Faster convergence near critical points, at the cost of the composition derivatives of `ln φ`. Off by
+  default for explicit-solvent electrolyte models, whose trial phases must stay electroneutral.
+- `tol_trivial = 1e-5`: two compositions `w` and `x` are the same phase if `Σᵢ ln(wᵢ/xᵢ)² < tol_trivial`. A trial that
+  ends at the feed (the trivial solution), or at a phase already found, is not returned twice.
+- `tol_equil = 1e-10`: successive substitution converges when `ΣᵢWᵢ` (the trial in mole numbers) changes by less than this.
+- `ss_iters = 30`: maximum number of evaluations of `ln φ` per trial in the successive substitution.
+- `di = nothing`: a tangent plane vector `dᵢ` to use instead of `ln zᵢ + ln φᵢ(z)`, to test against another reference.
+- `reduced = false`: `true` keeps the components absent from the feed in the test, instead of removing them first.
+- `verbose = false`: print information about every trial.
+"""
+struct TPDOptions{D} <: ThermodynamicMethod
+    strategy::Symbol
+    lle::Bool
+    break_first::Bool
+    second_order::Bool
+    tol_trivial::Float64
+    tol_equil::Float64
+    ss_iters::Int
+    di::D
+    reduced::Bool
+    verbose::Bool
+end
+
+function TPDOptions(;strategy = :default,
+                    lle = false,
+                    break_first = false,
+                    second_order = true,
+                    tol_trivial = 1e-5,
+                    tol_equil = 1e-10,
+                    ss_iters = 30,
+                    di = nothing,
+                    reduced = false,
+                    verbose = false)
+    strategy in (:default,:pure,:ideal_gas,:wilson,:K_values) || throw(ArgumentError("TPDOptions: unknown strategy $(repr(strategy))"))
+    ss_iters < 1 && throw(ArgumentError("TPDOptions: ss_iters must be at least 1"))
+    return TPDOptions(strategy,lle,break_first,second_order,tol_trivial,tol_equil,ss_iters,di,reduced,verbose)
+end
+
+function index_reduction(method::TPDOptions,idx::AbstractVector)
+    di = method.di === nothing ? nothing : method.di[idx]
+    return TPDOptions(method.strategy,method.lle,method.break_first,method.second_order,method.tol_trivial,
+                      method.tol_equil,method.ss_iters,di,method.reduced,method.verbose)
+end
+
+"""
+    TPDCache(model,p,T,z,phi_cache = ∂lnϕ_cache(model,p,T,z,Val{false}()))
+
+Work arrays of [`tpd`](@ref) for a model with the components of `z`. One cache serves any number of `tpd` calls with
+the same model, pressure and temperature (pass it after the method: `tpd(model,p,T,x,method,cache)`).
+
+Fields:
+- `scratch`: work vectors of the size of `z`: the trial composition `w`, `ln φ(w)`, the tangent plane `d`, `ln W` at
+  three successive substitution updates, the extrapolated `ln W`, the trial and its `ln φ` before the extrapolation,
+  and the best point of the second-order stage (`α` and `ln φ`);
+- `phi_cache`: the cache of the `ln φ` evaluations (see `Clapeyron.∂lnϕ_cache`);
+- `vcache`: the molar volume of the last evaluated trial, the starting point of the next volume solve;
+- `vbest`, `fbest`: molar volume and `tm` of the best point of the second-order stage.
+"""
+struct TPDCache{TT,V<:AbstractVector{TT},C}
+    scratch::Vector{V}
+    phi_cache::C
     vcache::Base.RefValue{TT}
     vbest::Base.RefValue{TT}
     fbest::Base.RefValue{TT}
 end
-=#
-function tpd_cache(model,p,T,z,k0 = z)
-    TT = Base.promote_eltype(model,p,T,z,k0)
-    x1,x2,x3,x4 = similar(z,TT),similar(z,TT),similar(z,TT),similar(z,TT)
-    vcache = Base.RefValue{TT}(NaN)
-    Hϕ = ∂lnϕ_cache(model, p, T, z, Val{false}())
-    return x1,x2,x3,x4,vcache,Hϕ
+
+function TPDCache(model,p,T,z,phi_cache = ∂lnϕ_cache(model,p,T,z,Val{false}()))
+    TT = Base.promote_eltype(model,p,T,z)
+    scratch = [similar(z,TT) for _ in 1:11]
+    nan = zero(TT)/zero(TT)
+    return TPDCache(scratch,phi_cache,Ref(nan),Ref(nan),Ref(nan))
 end
 
 function tpd_obj!(G,H,model,p,T,α,di,phase,cache)
     second_order = !isnothing(H)
-    W,dtpd,_,_,vcache,Hϕ = cache
+    W,dtpd = cache.scratch[1],cache.scratch[2]
+    vcache,Hϕ = cache.vcache,cache.phi_cache
     W .= α .* α .* 0.25
     ∑W = sum(W)
     nc = length(di)
@@ -117,7 +199,7 @@ function tpd_obj!(G,H,model,p,T,α,di,phase,cache)
     return fx
 end
 
-function tpd_obj(model, p, T, di, phase, cache = tpd_cache(model,p,T,di), break_first = false)
+function tpd_obj(model, p, T, di, phase, cache)
     function f(α)
         return tpd_obj!(nothing,nothing,model,p,T,α,di,phase,cache)
     end
@@ -170,47 +252,25 @@ function tpd_lnϕ_and_v!(cache,model,p,T,w,vol0,liquid_overpressure = false,phas
 end
 
 """
-    w,tpd,vw = tpd_solver(model,p,T,z,w0,dz = nothing;
-                phasew = :liquid,
-                break_first = true,
-                tol_trivial = 1e-5,
-                tol_equil = 1e-10,
-                it_ss = 30)
+    w,tpd,vw = tpd_solver(model,p,T,z,w0,dz,cache,method,phasew)
 
 Given `p`,`T`,`z`,`w0` and `dz = logϕ(z) .+ log(z)`, tries to perform a tangent-phase stability criterion with the given an initial input composition.
 Returns a Tuple, containing:
  - molar composition at minimum tangent plane distance
  - Tangent plane distance at minimum
  - Vapour molar volume at minimum tangent plane distance `[m³·mol⁻¹]`
- -
 """
-function tpd_solver(model,p,T,z,w0,
-    dz = nothing,
-    cache = tpd_cache(model,p,T,z,w0);
-    phasew = :unknown,
-    break_first = false,
-    tol_trivial = 1e-5,
-    tol_equil = 1e-10,
-    it_ss = 30,lle = false)
-
-    w,_,_,dzz,vcache,_ = cache
-
-    if dz === nothing
-        dz_temp,_,_ = tpd_input_composition(model,p,T,z,lle,cache)
-        dzz .= dz_temp
-    else
-        dzz .= dz
-    end
+function tpd_solver(model,p,T,z,w0,dz,cache,method,phasew)
+    w,dzz,vcache = cache.scratch[1],cache.scratch[3],cache.vcache
+    dzz .= dz
 
     if any(isnan,dzz)
         _0 = zero(eltype(dzz))
         nan = _0/_0
         return w,nan,nan
     end
-    phase = phasew
     #do initial sucessive substitutions
-    maxiter = it_ss
-    w,tpd,vw,status = tpd_ss!(model,p,T,z,w0,cache;tol_trivial,tol_equil,maxiter,phase)
+    w,tpd,vw,status = tpd_ss!(model,p,T,z,w0,cache,phasew,method.tol_equil,method.tol_trivial,method.ss_iters)
     stable,trivial,converged = status
 
     #early return, failed iteration
@@ -220,10 +280,10 @@ function tpd_solver(model,p,T,z,w0,
     converged && (return w,tpd,vw)
 
     #early return, did not converge, but reached tpd < 0
-    !converged && break_first && tpd < 0 && !trivial && (return w,tpd,vw)
+    !converged && method.break_first && tpd < 0 && !trivial && (return w,tpd,vw)
 
     #did not converge, but the phase is not trivial nor stable
-    if !converged && !stable && !trivial && !(model isa ESElectrolyteModel)
+    if !converged && !stable && !trivial && method.second_order
         vcache[] = vw
         w,tpd,vw = tpd_optimization(model,p,T,z,w,dzz,cache,phasew)
     end
@@ -231,12 +291,8 @@ function tpd_solver(model,p,T,z,w0,
     return w,tpd,vw
 end
 
-function tpd_ss!(model,p,T,z,w0,cache = tpd_cache(model,p,T,z,K0);phase = :liquid,tol_equil = 1e-10, tol_trivial = 1e-5, maxiter = 30)
-    _tpd_ss!(model,p,T,z,w0,phase,cache,tol_equil,tol_trivial,maxiter)
-end
-
-function tpd_optimization(model,p,T,z,w0,di,cache = tpd_cache(model,p,T,z,K0),phasew = :liquid)
-    w,lnϕw_cache,_,dzz,vcache,_ = cache
+function tpd_optimization(model,p,T,z,w0,dzz,cache,phasew = :liquid)
+    w,lnϕw_cache,vcache = cache.scratch[1],cache.scratch[2],cache.vcache
     α0 = 2 .* sqrt.(w0)
     prob = tpd_obj(model, p, T, dzz, phasew, cache)
     lb,ub = similar(α0),similar(α0)
@@ -259,7 +315,7 @@ function tpd_optimization(model,p,T,z,w0,di,cache = tpd_cache(model,p,T,z,K0),ph
 end
 
 #TPD pure solver.
-function _tpd_ss!(model,p,T,z,w0,phase,cache,tol_equil,tol_trivial,maxiter)
+function tpd_ss!(model,p,T,z,w0,cache,phase,tol_equil,tol_trivial,maxiter)
 
     TT = Base.promote_eltype(model,p,T,z,w0)
     #is this a trivial solution?
@@ -269,8 +325,7 @@ function _tpd_ss!(model,p,T,z,w0,phase,cache,tol_equil,tol_trivial,maxiter)
     iter = 0
     done = false
     liquid_overpressure = false
-    w,_,fz,di,_,Hϕ = cache
-    fz .= exp.(di) .* p
+    w,di,Hϕ = cache.scratch[1],cache.scratch[3],cache.phi_cache
     w .= w0
     w ./= sum(w0)
     tpd,S,S_norm,v = TT(Inf),TT(Inf),TT(Inf),TT(NaN)
@@ -339,7 +394,8 @@ function __tpd_ss_update!(w,model,d,z,lnϕw,phasew)
 end
 
 """
-    tpd(model,p,T,z;break_first = false,lle = false,tol_trivial = 1e-5, di = nothing)
+    tpd(model,p,T,z;kwargs...)
+    tpd(model,p,T,z,method::TPDOptions)
 
 Calculates the Tangent plane distance function (`tpd`). It returns:
 
@@ -352,30 +408,42 @@ It iterates over each two-phase combination, starting from pure trial compositio
 
 If the vectors are empty, then the procedure couldn't find a negative `tpd`. That is an indication that the phase is (almost) surely stable.
 
+The keyword arguments are those of [`TPDOptions`](@ref).
+
 """
-function tpd(model,p,T,n,cache = nothing;reduced = false,break_first = false,lle = false,tol_trivial = 1e-5,strategy = :default, di = nothing, verbose = false)
-    result = tpd2(model,p,T,n,cache;reduced,break_first,lle,tol_trivial,strategy,di,verbose)
+function tpd(model,p,T,n,cache::Union{Nothing,TPDCache} = nothing;kwargs...)
+    method = init_preferred_method(tpd,model,kwargs)
+    return tpd(model,p,T,n,method,cache)
+end
+
+function tpd(model,p,T,n,method::TPDOptions,cache::Union{Nothing,TPDCache} = nothing)
+    result = tpd2(model,p,T,n,method,cache)
     values,comps,phase_w = result.tpd,result.compositions,result.phases
     phase_z = fill(result.data.phase,length(values))
     return comps, values, phase_z, phase_w
 end
 
-function tpd2(model,_p,_T,_n,cache = nothing;reduced = false,break_first = false,lle = false,tol_trivial = 1e-5,strategy = :default, di = nothing, verbose = false)
+function init_preferred_method(method::typeof(tpd),model::EoSModel,kwargs)
+    return TPDOptions(;kwargs...)
+end
+
+function tpd2(model,p,T,n,cache::Union{Nothing,TPDCache} = nothing;kwargs...)
+    method = init_preferred_method(tpd,model,kwargs)
+    return tpd2(model,p,T,n,method,cache)
+end
+
+function tpd2(model,_p,_T,_n,method::TPDOptions,cache::Union{Nothing,TPDCache} = nothing)
     T,n = ustrip(_T,temperature),uzstrip(model,_n)
     p = ustrip(_p,pressure)
     z = n ./ sum(n)
     check_arraysize(model,z)
-    if cache !== nothing
-        x1 = first(cache)
-        n_cache = length(x1)
-    else
-        n_cache = 0
-    end
+    n_cache = cache === nothing ? 0 : length(first(cache.scratch))
+    reduced = method.reduced
 
     if !reduced && (n_cache != length(model))
         model_reduced,idx_reduced = index_reduction(model,n)
     else
-        model_reduced,idx_reduced = model,fill(true,length(model))
+        model_reduced,idx_reduced = model,trues(length(model)) #a BitVector, as from index_reduction
     end
 
     if n_cache > 0 && n_cache != length(model_reduced)
@@ -383,10 +451,10 @@ function tpd2(model,_p,_T,_n,cache = nothing;reduced = false,break_first = false
     end
 
     zr = z[idx_reduced]
-    eq = lle ? :lle : :vle
-    _cache = cache === nothing ? tpd_cache(model_reduced,p,T,zr) : cache
+    eq = method.lle ? :lle : :vle
+    _cache = cache === nothing ? TPDCache(model_reduced,p,T,zr) : cache
     model_reduced_cached = __tpflash_cache_model(model_reduced,p,T,z,eq)
-    result = _tpd(model_reduced_cached,p,T,zr,_cache,break_first,lle,tol_trivial,strategy,di,verbose)
+    result = _tpd(model_reduced_cached,p,T,zr,_cache,index_reduction(method,idx_reduced))
 
     if reduced && !isempty(result.tpd)
         expanded_result = index_expansion(result,idx_reduced)
@@ -396,20 +464,17 @@ function tpd2(model,_p,_T,_n,cache = nothing;reduced = false,break_first = false
     return result
 end
 
-function _tpd(model,p,T,z,cache = tpd_cache(model,p,T,z),break_first = false,lle = false,tol_trivial = 1e-5,strategy = :default, di = nothing,verbose = false)
+function _tpd(model,p,T,z,cache,method)
     #step 0: initialize values
+    lle,break_first,tol_trivial,verbose = method.lle,method.break_first,method.tol_trivial,method.verbose
+    strategy,di = method.strategy,method.di
 
     cond = (model,p,T,z)
 
-    if di !== nothing
-        WW = Base.promote_eltype(model,p,T,z,di)
-        dz = similar(di,WW)
-        dz .= di
-        phasez = :unknown
-        v = zero(WW)
-    end
-
     dz,phasez,v = tpd_input_composition(model,p,T,z,lle,cache)
+    if di !== nothing #the given tangent plane replaces d(z); the phase of z still sets the trial plan
+        dz = collect(Base.promote_eltype(dz,di),di)
+    end
 
     TT = Base.promote_eltype(model,p,T,z,dz)
     K = similar(z,TT)
@@ -441,7 +506,7 @@ function _tpd(model,p,T,z,cache = tpd_cache(model,p,T,z),break_first = false,lle
         w,phasew,skip = tpd_test_composition!(strategy,cond,w_test,K,dz,verbose)
         skip && continue
         lle_yet && is_vapour(phasew) && continue
-        proposed = tpd_solver(model,p,T,z,w,dz,cache;break_first,tol_trivial,phasew)
+        proposed = tpd_solver(model,p,T,z,w,dz,cache,method,phasew)
         added,status_code = add_to_tpd!(result,cond,proposed,phasez,phasew,tol_trivial)
         verbose && @info """
         $(tpd_print_strategy(strategy))
@@ -579,7 +644,7 @@ function tpd_print_strategy(strategy)
     return res
 end
 
-function tpd_input_composition(model,p,T,z,lle,cache = tpd_cache(model,p,T,z,di))
+function tpd_input_composition(model,p,T,z,lle,cache = TPDCache(model,p,T,z))
     vl = volume(model,p,T,z,phase = :liquid)
     vv = volume(model,p,T,z,phase = :vapour)
 
@@ -607,7 +672,7 @@ function tpd_input_composition(model,p,T,z,lle,cache = tpd_cache(model,p,T,z,di)
     end
 
     phasez = isliquidz ? :liquid : :vapour
-    dz,_ = tpd_lnϕ_and_v!(last(cache),model,p,T,z,nothing,false,:unknown,v)
+    dz,_ = tpd_lnϕ_and_v!(cache.phi_cache,model,p,T,z,nothing,false,:unknown,v)
     logn = log(sum(z))
     dz .+= log.(z)
     dz .-= logn
@@ -756,7 +821,7 @@ function suggest_K!(K,model,p,T,z,cache = nothing,pure = split_pure_model(model)
     return K
 end
 
-function K0_lle_init(model::EoSModel, p, T, z, cache = tpd_cache(model,p,T,z); reduced = true)
+function K0_lle_init(model::EoSModel, p, T, z, cache = TPDCache(model,p,T,z); reduced = true)
     tpd_result = tpd2(model,p,T,z,cache,lle = true, strategy = :pure, break_first = true, reduced = reduced)
     comps = tpd_result.compositions
 
@@ -796,7 +861,7 @@ function double_tangency_points(model,p,T,z)
     F = Base.promote_eltype(model,p,T,z)
     comps = Vector{F}[]
     ijpairs = Tuple{Int,Int}[]
-    cache = tpd_cache(binaries[1],p,T,[0.5,0.5])
+    cache = TPDCache(binaries[1],p,T,[0.5,0.5])
     zij = zeros(F,2)
     phasez = Symbol[]
     phasew = Symbol[]
@@ -821,4 +886,4 @@ function double_tangency_points(model,p,T,z)
     return comps,ijpairs,phasez,phasew
 end
 
-export tpd
+export tpd, TPDOptions
