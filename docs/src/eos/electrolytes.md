@@ -38,6 +38,7 @@ Clapeyron.MSA
 Clapeyron.DHBorn
 Clapeyron.MSABorn
 Clapeyron.GCMSABorn
+Clapeyron.msa_obj
 ```
 
 ## Electrolyte Models

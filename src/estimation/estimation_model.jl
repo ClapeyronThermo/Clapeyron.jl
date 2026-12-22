@@ -128,6 +128,15 @@ function ToEstimate(params_dict::AbstractVector{<:Dict{Symbol}})
     return ToEstimate(params, indices, range_indices, index_type, lower, upper, guess, factor, sym, cross_assoc, recombine, ignorefield, Ref(scalar_indices))
 end
 
+"""
+    EstimationModel{M} <: EstimationUtils.AbstractEstimationModel{M}
+    EstimationModel(model::EoSModel, toestimate::Vector{Dict{Symbol}}; ignorefield = nothing)
+
+Default implementation of the [`EstimationUtils.AbstractEstimationModel`](@ref) API.
+It wraps an EoS `model` and a [`ToEstimate`](@ref) object (built from `toestimate`), which maps the model parameters to a flat parameter vector.
+
+The submodels stored in the fields listed in `ignorefield` (`Symbol`, `String` or a collection of them) are not modified during the estimation.
+"""
 mutable struct EstimationModel{M} <: EstimationUtils.AbstractEstimationModel{M}
     model::M
     toestimate::ToEstimate

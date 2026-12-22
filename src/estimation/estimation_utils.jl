@@ -9,12 +9,11 @@ end
     EstimationUtils
 
 Module storing the interface (abstract types and generic functions) for the
-`Claepyron.jl` parameter-estimation framework.
+`Clapeyron.jl` parameter-estimation framework.
 
 Concrete implementations are expected to subtype `AbstractEstimationModel` and
 `AbstractEstimationLoss` and to extend the functions declared here.
 """
-
 module EstimationUtils
     using Roots: @set
     using SciMLPublic: @public

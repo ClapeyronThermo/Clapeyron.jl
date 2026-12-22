@@ -63,5 +63,6 @@ Clapeyron.Estimation
 ## Estimation utilities
 
 ```@docs
-Clapeyron.reload_data!
+Clapeyron.ToEstimate
+Clapeyron.return_model
 ```

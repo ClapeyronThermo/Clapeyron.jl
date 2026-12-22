@@ -77,7 +77,7 @@ end
     result = qp_flash(model, q, p, n; kwargs...)
 
 Routine to solve non-reactive two-phase multicomponent flash problem. With vapour fraction - P specifications.
-Wrapper around [Clapeyron.xy_flash](@ref), with automatic initial point calculations.
+Wrapper around [`Clapeyron.xy_flash`](@ref), with automatic initial point calculations.
 
 ## Inputs:
  - `q`, vapour fraction
