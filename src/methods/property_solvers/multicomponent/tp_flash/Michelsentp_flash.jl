@@ -89,8 +89,8 @@ stationary point with the lowest tangent plane distance among the trial phases o
 successive substitution. It is the feed itself (the "trivial" result) if no trial phase converged to another
 stationary point, or, with `equilibrium = :vle`, if that point is a liquid and the feed is a liquid. A liquid incipient
 phase of a liquid feed makes the result liquid-liquid (`data.vapour_idx = -1`), and the incipient phase of a vapour
-feed can be a vapour-like composition. These K-values differ from those of `stability = false`, which come from
-successive substitution started from the Wilson K-values.
+feed can be a vapour-like composition. Where successive substitution from the Wilson K-values (`stability = false`)
+converges to the same stationary point, the K-values are the same; they differ where it reaches another one.
 
 # Extended help
 
