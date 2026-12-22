@@ -921,11 +921,11 @@ end
 
 #=
 Stores a trial result (w, tpd, v) if it proves instability: tpd < -tm_floor, w finite and non-negative, and w not the
-feed or one of the `trivial` compositions. The stored volume is v, the one the trial ended on. A trial that reaches a
-stored composition replaces it only if its tpd is lower by more than tm_floor; if the two trials were of different
-phases, the kept one is labelled by the phase identified at its volume, so the label does not depend on the order of
-the trials. With lle = true, a liquid trial that ended on a vapour-like root is rejected (:wrong_phase); otherwise such
-a near-critical proof is kept.
+feed or one of the `trivial` compositions. The stored volume is v, the one the trial ended on. A liquid trial that ended
+on a vapour-like root is rejected with lle = true (:wrong_phase); otherwise this near-critical proof is kept, labelled by
+the phase identified at its root. A trial that reaches a stored composition replaces it only if its tpd is lower by more
+than tm_floor; if the two trials were of different phases, the kept one is labelled by the phase identified at its
+volume, so the label does not depend on the order of the trials.
 =#
 function add_to_tpd!(result,cond,proposed,phasez,phasew,tol_trivial,trivial,lle,tm_floor)
     w,tpd,v = proposed
@@ -937,9 +937,11 @@ function add_to_tpd!(result,cond,proposed,phasez,phasew,tol_trivial,trivial,lle,
     minimum(w) < 0 && return false,:negative_w
     z_norm(z,w) < tol_trivial && return false,:trivial_w
     trivial !== nothing && any(t -> z_norm(t,w) < tol_trivial,trivial) && return false,:trivial_w
-    #suggested volume seems to be vapour, but a liquid phase was required.
-    if lle && is_liquid(phasew) && v > 0.5*volume(BasicIdeal(),p,T,w)
-        !is_liquid(identify_phase(model,p,T,w,vol = v)) && return false,:wrong_phase
+    #a liquid trial whose volume seems to be vapour
+    if is_liquid(phasew) && v > 0.5*volume(BasicIdeal(),p,T,w)
+        phase_root = identify_phase(model,p,T,w,vol = v)
+        lle && !is_liquid(phase_root) && return false,:wrong_phase
+        is_unknown(phase_root) || (phasew = phase_root)
     end
     for i in eachindex(comps)
         z_norm(comps[i],w) < tol_trivial || continue
