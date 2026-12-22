@@ -1,9 +1,10 @@
-struct TPDResult{C,B,V,P<:AbstractVector{Symbol},D}
+struct TPDResult{C,B,V,P<:AbstractVector{Symbol},D,S}
     compositions::C
     tpd::B
     volumes::V
     phases::P
     data::D
+    stationary::S #see _tpd
 end
 
 struct TPDData{R,Z}
@@ -24,7 +25,9 @@ end
 
 function index_expansion(res::TPDResult,idx)
     new_comps = map(Base.Fix2(index_expansion,idx),res.compositions)
-    return TPDResult(new_comps,res.tpd,res.volumes,res.phases,index_expansion(res.data,idx))
+    st = res.stationary
+    new_st = st === nothing ? nothing : (w = index_expansion(st.w,idx),tpd = st.tpd,volume = st.volume,phase = st.phase)
+    return TPDResult(new_comps,res.tpd,res.volumes,res.phases,index_expansion(res.data,idx),new_st)
 end
 
 function Base.show(io::IO,mime::MIME"text/plain",obj::TPDResult)
@@ -322,13 +325,14 @@ function tpd_value(w,lnϕw,d)
 end
 
 """
-    w,tpd,vw = tpd_solver(model,p,T,z,w0,dz,cache,method,phasew,tm_floor)
+    w,tpd,vw,stationary = tpd_solver(model,p,T,z,w0,dz,cache,method,phasew,tm_floor)
 
 Minimises the tangent plane distance of one trial phase of phase `phasew`, starting from `w0`, with the tangent plane
 `dz = ln z .+ ln φ(z)` (or the `di` of the method). Returns:
  - the trial composition `w` reached (normalised, stored in `cache.scratch[1]`);
  - the reduced tangent plane distance at `w`, `Σwᵢ(ln wᵢ + ln φᵢ(w) - dzᵢ)`;
- - the molar volume of `w` `[m³·mol⁻¹]`.
+ - the molar volume of `w` `[m³·mol⁻¹]`;
+ - `true` if successive substitution converged to a stationary point that is not the trivial solution.
 A trial that ends at the trivial solution returns its last successive substitution values. With `method.break_first`,
 an undecided trial whose `tpd < -tm_floor` returns without the second-order stage.
 """
@@ -339,16 +343,16 @@ function tpd_solver(model,p,T,z,w0,dz,cache,method,phasew,tm_floor)
     if any(isnan,dzz)
         _0 = zero(eltype(dzz))
         nan = _0/_0
-        return cache.scratch[1],nan,nan
+        return cache.scratch[1],nan,nan,false
     end
     w,tpd,vw,status = tpd_ss!(model,p,T,z,w0,cache,phasew,method.tol_equil,method.tol_trivial,method.ss_iters,tm_floor)
     trivial,converged = status
 
     #early return, failed iteration
-    !isfinite(tpd) && return w,tpd,vw
+    !isfinite(tpd) && return w,tpd,vw,false
 
     #early return, trivial solution
-    trivial && return w,tpd,vw
+    trivial && return w,tpd,vw,false
 
     #undecided trial (neither converged nor trivial): second-order stage
     second_order = method.second_order && !converged && supports_tpd_second_order(model)
@@ -357,11 +361,11 @@ function tpd_solver(model,p,T,z,w0,dz,cache,method,phasew,tm_floor)
     if !second_order || method.break_first
         lnϕw,vw_w,_ = tpd_lnϕ_and_v!(cache.phi_cache,model,p,T,w,vw,false,phasew)
         tpd_w = tpd_value(w,lnϕw,dzz)
-        (!second_order || tpd_w < -tm_floor) && return w,tpd_w,vw_w
+        (!second_order || tpd_w < -tm_floor) && return w,tpd_w,vw_w,converged
     end
 
     cache.vcache[] = vw
-    return tpd_optimization(model,p,T,z,w,dzz,cache,phasew,method)
+    return tpd_optimization(model,p,T,z,w,dzz,cache,phasew,method)...,false
 end
 
 #the second-order stage minimises tm without constraints: explicit-solvent electrolyte models, whose trial phases must
@@ -666,7 +670,7 @@ function _tpd(model,p,T,z,cache,method)
     comps = fill(dz,0)
     tpd_data = TPDData(p,T,z ./ sum(z),phasez)
     phase_w = Symbol[]
-    result = TPDResult(comps,values,volumes,phase_w,tpd_data)
+    result = TPDResult(comps,values,volumes,phase_w,tpd_data,nothing)
     isnan(v) && return result
 
     #we asked for lle, but the input phase itself is a vapour.
@@ -682,11 +686,19 @@ function _tpd(model,p,T,z,cache,method)
     #create a list of what test composition strategies we use
     tpd_strategies = tpd_plan(model,z,isliquidz,lle,id_test,K_test,pure_test)
     verbose && @info "bulk composition d(z) vector: $dz"
+    #the converged non-trivial stationary point with the lowest tm, whatever its sign. For a stable feed it is the phase
+    #nearest to forming (Michelsen & Mollerup (2007), ch. 10): the incipient phase of a single-phase flash result.
+    stationary = nothing
     for strategy in tpd_strategies
         w,phasew,skip = tpd_test_composition!(strategy,cond,w_test,K,dz,verbose)
         skip && continue
         lle_yet && is_vapour(phasew) && continue
         proposed = tpd_solver(model,p,T,z,w,dz,cache,method,phasew,tm_floor)
+        w_s,tm_s,v_s,converged = proposed
+        if converged && isfinite(tm_s) && (stationary === nothing || tm_s < stationary.tpd) && z_norm(z,w_s) >= tol_trivial &&
+                (method.trivial === nothing || all(t -> z_norm(t,w_s) >= tol_trivial,method.trivial))
+            stationary = (w = copy(w_s),tpd = tm_s,volume = v_s,phase = phasew)
+        end
         added,status_code = add_to_tpd!(result,cond,proposed,phasez,phasew,tol_trivial,method.trivial,lle,tm_floor)
         verbose && @info """
         $(tpd_print_strategy(strategy))
@@ -706,7 +718,7 @@ function _tpd(model,p,T,z,cache,method)
         result.volumes .= result.volumes[sort_idx]
         result.phases .= result.phases[sort_idx]
     end
-    return result
+    return TPDResult(comps,values,volumes,phase_w,tpd_data,stationary)
 end
 
 function tpd_plan(model,z,is_liquidz,lle,id_test,K_test,pure_test)
