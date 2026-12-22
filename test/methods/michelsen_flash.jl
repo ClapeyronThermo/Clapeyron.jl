@@ -73,10 +73,12 @@
         r = Clapeyron.tp_flash2(wc6, 1e5, 300.0, [0.5, 0.5])
         @test nphases(r) == 2 && r.data.vapour_idx == -1
         @test r.data.g ≈ -7.38193182487 rtol = 1e-8
-        #the same liquid feed at 4.85499489 bar: its vapour stationary point lies less than K_tol below the tangent plane
-        #and its split ends as one phase, while both liquid stationary points (tm -4.94 and -0.27) are excluded by :vle.
-        #The feed is not stable to the tolerance of the flash: check_stability reports the excluded split
-        @test_throws ErrorException Clapeyron.tp_flash2(wc6, 485499.489, 300.0, [0.5, 0.5], MichelsenTPFlash(equilibrium = :vle, check_stability = true, strict = true))
+        #the same liquid feed near its bubble point, with K_tol = 1e-3: the vapour stationary point (tm -4.7e-4) is within
+        #K_tol of the tangent plane and its split ends as one phase, while the liquid ones (tm -4.94 and -0.27) are
+        #excluded by :vle. One liquid is returned; check_stability reports the excluded split instead of calling it stable
+        m_vle = MichelsenTPFlash(equilibrium = :vle, strict = true, K_tol = 1e-3)
+        @test nphases(Clapeyron.tp_flash2(wc6, 485250.0, 300.0, [0.5, 0.5], m_vle)) == 1
+        @test_throws ErrorException Clapeyron.tp_flash2(wc6, 485250.0, 300.0, [0.5, 0.5], MichelsenTPFlash(equilibrium = :vle, check_stability = true, strict = true, K_tol = 1e-3))
         #methane/CO₂/H₂S at 170 K, 19.5 bar is unstable only to a second liquid. With equilibrium = :vle the result is one
         #liquid; strict alone accepts it, and check_stability reports the split of the excluded kind
         srk_ll = db(SRK, ["methane", "carbon dioxide", "hydrogen sulfide"], [(1, 2) => 0.12, (2, 3) => 0.12, (1, 3) => 0.08])
