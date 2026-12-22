@@ -387,9 +387,51 @@ function activity_old_unifacfv(model::Clapeyron.UNIFACFVModel, p, T, z)
     return exp.(lnγ_comb .+ lnγ_res .+ lnγ_FV)
 end
 
-function testutils_fd_derivative(f,i)
-    h = sqrt(eps(i))
-    return (1*f(i-2h)-8*f(i-1h)+0*f(i)+8*f(i+1h)-1*f(i+2h))/(12*h)
+function testutils_fd_derivative(f, x; fast = false)
+    T        = float(typeof(x))
+    h        = T(0.1) * max(abs(T(x)), one(T))
+    tol      = T(1e-12)
+    maxiter  = 20
+    safe     = T(10.0)
+    base     = T(16.0)                # 2^4 for the 4th-order stencil
+
+    fd(h) = (f(x - 2h) - 8f(x - h) + 8f(x + h) - f(x + 2h)) / (12h)
+    
+    fast && return fd(eps(TT)^(1/5))
+    prev = Vector{T}(undef, maxiter)  # previous row of the tableau
+    curr = Vector{T}(undef, maxiter)  # current row
+
+    prev[1]  = fd(h)
+    fx      = prev[1]
+    err      = T(Inf)
+    prev_diag = prev[1]
+
+    for i in 2:maxiter
+        h /= 2
+        curr[1] = fd(h)
+        isfinite(curr[1]) || break
+
+        fac = base
+        for j in 2:i
+            curr[j] = (fac * curr[j-1] - prev[j-1]) / (fac - one(T))
+            fac *= base
+            errt = max(abs(curr[j] - curr[j-1]),
+                       abs(curr[j] - prev[j-1]))
+            if errt <= err
+                err = errt
+                fx = curr[j]
+            end
+        end
+
+        curr_diag = curr[i]
+        abs(curr_diag - prev_diag) >= safe * err && break  # roundoff takeover
+        err < tol * max(abs(fx), one(T))        && break  # converged
+
+        prev, curr = curr, prev           # swap rows
+        prev_diag = curr_diag
+    end
+
+    return isfinite(fx) ? fx : T(NaN)
 end
 
 function testutils_fd_gradient(f, x::AbstractVector; method =:central, eps  =1e-6)
