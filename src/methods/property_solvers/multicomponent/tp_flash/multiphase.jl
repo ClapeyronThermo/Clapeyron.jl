@@ -200,10 +200,10 @@ function tp_flash_multi(model,p,T,nn,options = MultiPhaseTPFlash())
         end
         nc_cap = length(z)
         if length(comps) > nc_cap
-            #keep the nc compositions with the largest fractions (ties: lower index).
-            #ranking uses a copy-free solve: initial_beta! would overwrite compositions.
+            #keep the nc compositions with the largest least-squares fractions, ties to the lower index
+            #(not initial_beta!, which can change the compositions)
             β_rank = reduce(hcat,comps) \ z
-            keep = sort!(sortperm(β_rank,rev = true,alg = MergeSort)[1:nc_cap]) #stable: ties keep the lower index
+            keep = sort!(sortperm(β_rank,rev = true,alg = MergeSort)[1:nc_cap])
             comps = comps[keep]
         end
         n_phases = length(comps)

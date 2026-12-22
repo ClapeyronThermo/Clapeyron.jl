@@ -115,6 +115,8 @@ The trials follow Michelsen [1] and Michelsen & Mollerup [2, ch. 10], in mole nu
   `Float64`, lower `tol_equil`: the successive substitution and both tests of the second-order stage follow it.
 - Near the trivial solution, `tm` is a sum of terms that cancel, so its value there is rounding noise. A `tm` or `tpd`
   above `-10⁵ ϵ (1 + Σᵢ zᵢ(|ln zᵢ| + |ln φᵢ(z)|))`, with `ϵ = eps` of the number type, does not prove instability.
+  With `BigFloat`, that noise is set by the accuracy of the volume solve and lies far above this floor: trials near the
+  trivial solution are then not stopped early, which makes the test slower, but they are still not returned.
 - Electrolyte models keep plain successive substitution: their updates are constrained (electroneutrality, salts absent
   from the vapour). Explicit-solvent electrolyte models skip the second-order stage, whatever `second_order` says.
 
@@ -397,18 +399,11 @@ function tpd_optimization(model,p,T,z,w0,di,cache,phasew,method)
 end
 
 #=
-TPD pure solver: successive substitution ln Wᵢ ← dᵢ - ln φᵢ(W) (Michelsen (1982a), eq. 19) in mole numbers W, with
-w = W/ΣW in cache.scratch[1]. Every ln φ evaluation counts as one iteration. With the plain update (not electrolytes,
-whose updates are constrained):
-- a liquid trial without a liquid-like root at p takes its first update from ln φ at an elevated pressure
-  (`tpd_lnϕ_and_v!`); tm, every decision and v at that point use ln φ at p;
-- after every 5 updates, ln W is extrapolated with the dominant eigenvalue method (`dem!`); the extrapolated point is
-  evaluated and kept only if its tm is lower;
-- from the 3rd update on, the trial is trivial if tm < 1e-3 and |r - 1| < 0.2 (Michelsen (1982a), eq. 31), with
-  tm = 1 + Σᵢ Wᵢ (ln Wᵢ + ln φᵢ(W) - dᵢ - 1) (eq. 14), β = Σᵢ (Wᵢ - zᵢ)(ln Wᵢ + ln φᵢ(W) - dᵢ) (eq. 23) and
-  r = 2tm/β (eq. 24), and if the tpd at w is not negative: by eq. 18, tm ≥ 0 does not give tpd(w) ≥ 0 when ΣW ≠ 1.
-A trial that reaches tm < -tm_floor is unstable: it is never trivial. A non-finite or zero ΣW ends the trial as failed
-(tpd = NaN, neither trivial nor converged).
+Successive substitution of a trial phase in mole numbers W, with w = W/ΣW in cache.scratch[1]; the steps are in the
+extended help of TPDOptions. Every ln φ evaluation counts as one iteration. After an update from ln φ at an elevated
+pressure, tm, the decisions and v still use ln φ at p. The screening marks a trial trivial only if its tpd at w is not
+negative: by Michelsen (1982a), eq. 18, tm ≥ 0 does not give tpd(w) ≥ 0 when ΣW ≠ 1. A non-finite or zero ΣW ends the
+trial as failed (tpd = NaN, neither trivial nor converged).
 =#
 function tpd_ss!(model,p,T,z,w0,cache,phase,tol_equil,tol_trivial,maxiter,tm_floor)
     TT = Base.promote_eltype(model,p,T,z,w0)
