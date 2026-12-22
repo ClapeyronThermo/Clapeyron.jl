@@ -139,7 +139,7 @@ end
 """
     VT_chemical_stability(model,V,T,z)::Bool
 
-Performs a chemical stability check using the tangent plane distance criterion, using the [tpd](@ref) function.
+Performs a chemical stability check using the tangent plane distance criterion, using the [`tpd`](@ref) function.
 """
 function VT_chemical_stability(model::EoSModel,_V,_T,_z,check_vol = true)
     T,z = ustrip(_T,temperature),uzstrip(model,_z)
@@ -162,7 +162,7 @@ end
 """
     chemical_stability(model,V,T,z)::Bool
 
-Performs a chemical stability check using the tangent plane distance criterion, using the [tpd](@ref) function.
+Performs a chemical stability check using the tangent plane distance criterion, using the [`tpd`](@ref) function.
 """
 function chemical_stability(model,_p,_T,_z)
     T,z = ustrip(_T,temperature),uzstrip(model,_z)

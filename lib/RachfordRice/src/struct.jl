@@ -447,7 +447,7 @@ end
 """
     rr_status(RR::RachfordRiceResidual;K_tol = 4*eps(eltype(RR)))
 
-given an [`RachfordRiceResidual`](@ref) return a [RachfordRiceStatus](@ref) enum describing the state of the system.
+given an [`RachfordRiceResidual`](@ref) return a [`RachfordRiceStatus`](@ref) enum describing the state of the system.
 `K_tol` is used as a measure to see how far apart are the K-values from the trivial solution.
 """
 function rr_status(RR::RachfordRiceResidual;K_tol = 4*eps(eltype(RR)))
