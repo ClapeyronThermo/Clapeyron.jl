@@ -123,8 +123,8 @@
         r_cap = Clapeyron.tp_flash2(m_cap, p_cap, T_cap, z_cap, MultiPhaseTPFlash(full_tpd = true))
         @test Clapeyron.numphases(r_cap) <= 2 && all(isfinite, r_cap.fractions)
         @test maximum(abs.(sum(r_cap.fractions .* r_cap.compositions) .- z_cap)) < 1e-10
-        # liquid-liquid (stable; Michelsen & Mollerup 2007, p. 294) or vapour-liquid
-        @test isapprox(r_cap.fractions, [0.51771985, 0.48228015]; atol = 1e-6) || isapprox(r_cap.fractions, [0.55191475, 0.44808525]; atol = 1e-6)
+        # the stable split (Michelsen & Mollerup 2007, p. 294)
+        @test r_cap.fractions ≈ [0.51771985, 0.48228015] atol = 1e-6
         r3_cap = Clapeyron.tp_flash2(m_cap, p_cap, T_cap, z_cap, MultiPhaseTPFlash(n0 = [[0.9, 0.1], [0.5, 0.5], [0.1, 0.9]]))
         @test Clapeyron.numphases(r3_cap) <= 2 && all(isfinite, r3_cap.fractions)
     end
