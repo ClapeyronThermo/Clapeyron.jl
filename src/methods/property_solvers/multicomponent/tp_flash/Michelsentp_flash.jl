@@ -20,7 +20,8 @@ In a region with three or more phases, the result is a two-phase split that is n
 - `vol0`: initial guesses for phase x and phase y volumes.
 - `K_tol`: tolerance to stop the calculation. A two-phase result is converged when the largest difference of the
   logarithms of the fugacities of a component between the two phases is below `K_tol`.
-- `ss_iters`: number of Successive Substitution iterations to perform.
+- `ss_iters`: number of Successive Substitution iterations to perform. When the quick test of the feed decides the
+  split (see the extended help), its three steps come first and count towards `ss_iters`.
 - `nacc`: accelerate successive substitution method every nacc steps. Should be an integer bigger than 3. Set to 0 for no acceleration.
 - `second_order`: method used to minimize the Gibbs energy when successive substitution has not converged after
   `ss_iters` iterations: a quasi-Newton (BFGS) method if `false` (default), Newton's method in the mole numbers of both
@@ -53,7 +54,7 @@ convergence check.
 ## Result values
 
 This flash method will always return two phases, independently of the amount of actual phases in equilibria.
-The phase in the first index is considered the `x` phase (always liquid), whereas the phase on the second index is considered the `y` phase (vapour phase in VLE, liquid phase in LLE).
+The phase in the first index is considered the `x` phase (always liquid, except the incipient phase of a vapour feed, see below), whereas the phase on the second index is considered the `y` phase (vapour phase in VLE, liquid phase in LLE).
 In this way, one can recover the converged K value by dividing the compositions in the following way:
 
 ```julia
@@ -100,8 +101,8 @@ converges to the same stationary point, the K-values are the same; they differ w
 With `stability = true` and no initial values:
 1. Michelsen's quick test [2, 3]: three successive substitution steps from the Wilson K-values. If the split has a
    lower Gibbs energy than the feed, the feed is unstable, and the flash continues from the K-values and volumes of
-   these steps as with `stability = false`. This split is verified only with `check_stability = true`. Skipped with
-   `equilibrium = :lle`.
+   these steps as with `stability = false`, for the remaining `ss_iters - 3` steps (none if `ss_iters ≤ 3`). This
+   split is verified only with `check_stability = true`. Skipped with `equilibrium = :lle`.
 2. Otherwise, or if that split ends as one phase, the stability test of the feed ([`Clapeyron.tpd`](@ref), with liquid
    trial phases only for `:lle`) [1]. A stable feed is returned as one phase. For an unstable feed, a split starts from
    the stationary point of the test with the lowest tangent plane distance `tm`, with the K-values Kᵢ = Wᵢ/zᵢ of the
@@ -123,7 +124,7 @@ difference of `ln fᵢ` between the phases is below `K_tol`.
 
 ## Newton's method (`second_order = true`)
 
-The Gibbs energy of the two phases is minimized in the mole numbers of both phases [2, 3]. For each component, the amount in the phase that holds most of it follows from the material balance [2, 5], so the amount of a component that is a trace in a phase is a variable itself, not the difference of two nearly equal amounts. Each Newton step uses a modified Cholesky factorization of the hessian, which gives a descent direction where the hessian is not positive definite, and a backtracking line search on the Gibbs energy. The method converges when the largest difference of `ln f̂ᵢ` between the phases is below `K_tol`; otherwise, the result is built from its last iterate, after at most 100 steps. With `ss_iters = 0`, it starts from the Rachford-Rice split of the initial K-values. With `noncondensables` or `nonvolatiles`, Newton's method works in the vapour mole numbers instead.
+The Gibbs energy of the two phases is minimized in the mole numbers of both phases [2, 3]. For each component, the amount in the phase that holds most of it follows from the material balance [2, 5], so the amount of a component that is a trace in a phase is a variable itself, not the difference of two nearly equal amounts. Each Newton step uses a modified Cholesky factorization of the hessian, which gives a descent direction where the hessian is not positive definite, and a backtracking line search on the Gibbs energy. The method converges when the largest difference of `ln f̂ᵢ` between the phases is below `K_tol`; otherwise, the result is built from its last iterate, after at most 100 steps. With `ss_iters = 0`, it starts from the Rachford-Rice split of the initial K-values (when the quick test decides, of the K-values after its three steps). With `noncondensables` or `nonvolatiles`, Newton's method works in the vapour mole numbers instead.
 
 ## References
 1. Michelsen, M.L. (1982). The isothermal flash problem. Part I. Stability. Fluid Phase Equilibria, 9(1), 1-19. [doi:10.1016/0378-3812(82)85001-2](https://doi.org/10.1016/0378-3812(82)85001-2)
