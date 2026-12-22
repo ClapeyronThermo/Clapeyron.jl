@@ -53,7 +53,7 @@ This value is still useful, but some care is needed while handling this result. 
 
 ## Newton's method (`second_order = true`)
 
-The Gibbs energy of the two phases is minimized in the mole numbers of both phases [1, 2]. For each component, the amount in the phase that holds most of it follows from the material balance [1, 3], so the amount of a component that is a trace in a phase is a variable itself, not the difference of two nearly equal amounts. Each Newton step uses a modified Cholesky factorization of the hessian, which gives a descent direction where the hessian is not positive definite, and a backtracking line search on the Gibbs energy. The method converges when the largest difference of `ln f̂ᵢ` between the phases is below `1e-10`; otherwise, the result is built from its last iterate after 100 steps.
+The Gibbs energy of the two phases is minimized in the mole numbers of both phases [1, 2]. For each component, the amount in the phase that holds most of it follows from the material balance [1, 3], so the amount of a component that is a trace in a phase is a variable itself, not the difference of two nearly equal amounts. Each Newton step uses a modified Cholesky factorization of the hessian, which gives a descent direction where the hessian is not positive definite, and a backtracking line search on the Gibbs energy. The method converges when the largest difference of `ln f̂ᵢ` between the phases is below `K_tol`; otherwise, the result is built from its last iterate after 100 steps.
 
 ## References
 1. Michelsen, M.L. (1982). The isothermal flash problem. Part II. Phase-split calculation. Fluid Phase Equilibria, 9(1), 21-40. [doi:10.1016/0378-3812(82)85002-4](https://doi.org/10.1016/0378-3812(82)85002-4)
@@ -455,7 +455,7 @@ function tp_flash_michelsen(model_full::EoSModel, p, T, z_full, method = Michels
             it == 0 && update_rr!(x,y,RR,β_result)
             S = sum(z)
             vols = TT[something(volx,NaN),something(voly,NaN)]
-            multiphase_newton!(model,p,T,z,[x,y],[(1 - β)*S,β*S],vols,collect(phases);verbose)
+            multiphase_newton!(model,p,T,z,[x,y],[(1 - β)*S,β*S],vols,collect(phases);g_abstol = K_tol,verbose)
             vcache[] = (vols[1],vols[2])
         else
             nx = similar(K)

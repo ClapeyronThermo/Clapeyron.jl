@@ -41,7 +41,7 @@
 
     @testset "three phases, butane trace in the aqueous phase" begin
         comps, β, vols, phases = start()
-        out = Clapeyron.multiphase_newton!(pr4, p, T, z, comps, β, vols, phases)
+        out = Clapeyron.multiphase_newton!(pr4, p, T, z, comps, β, vols, phases; g_abstol = 1e-10)
         @test out.converged && out.lnf_err <= 1e-10
         @test β ≈ [0.39916513, 0.14375586, 0.45707901] atol = 1e-6 #MultiPhaseTPFlash
         @test comps[1][3] < 1e-12
@@ -58,7 +58,7 @@
         β = vec(sum(n, dims = 1))
         zt = vec(sum(n, dims = 2))
         comps = [n[:, k] ./ β[k] for k in 1:3]
-        out = Clapeyron.multiphase_newton!(pr4, p, T, zt, comps, β, vols, phases)
+        out = Clapeyron.multiphase_newton!(pr4, p, T, zt, comps, β, vols, phases; g_abstol = 1e-10)
         @test out.converged && out.lnf_err <= 1e-10
         @test maximum(abs.(sum(β .* comps) .- zt) ./ zt) < 1e-12
     end
@@ -70,7 +70,7 @@
             model = PR(["methane", "carbon dioxide", "butane", "water"])
             Clapeyron.set_k!(model, k4(k34))
             comps, β, vols, phases = start()
-            out = Clapeyron.multiphase_newton!(model, p, T, z, comps, β, vols, phases)
+            out = Clapeyron.multiphase_newton!(model, p, T, z, comps, β, vols, phases; g_abstol = 1e-10)
             @test out.converged && out.lnf_err <= 1e-10
             @test comps[1][3] < 1e-15
         end
@@ -105,7 +105,7 @@
         (x, y), (vx, vy) = r.compositions, r.volumes
         lnfx = log.(x .* fugacity_coefficient(model, p, T, x; phase = :liquid, vol0 = vx))
         lnfy = log.(y .* fugacity_coefficient(model, p, T, y; phase = :vapour, vol0 = vy))
-        @test Clapeyron.numphases(r) == 2 && maximum(abs.(lnfx .- lnfy)) < 1e-9
+        @test Clapeyron.numphases(r) == 2 && maximum(abs.(lnfx .- lnfy)) < sqrt(eps()) #K_tol
         @test r.data.g ≈ ref.data.g rtol = 1e-10
         @test r.fractions ≈ ref.fractions rtol = 1e-7
 
@@ -118,7 +118,7 @@
         x, y = r.compositions
         lnax = log.(x .* activity_coefficient(model, p, T, x))
         lnay = log.(y .* activity_coefficient(model, p, T, y))
-        @test Clapeyron.numphases(r) == 2 && maximum(abs.(lnax .- lnay)) < 1e-10
+        @test Clapeyron.numphases(r) == 2 && maximum(abs.(lnax .- lnay)) < sqrt(eps()) #K_tol
         @test r.data.g ≈ ref.data.g rtol = 1e-9
         @test r.fractions ≈ ref.fractions rtol = 1e-7
     end

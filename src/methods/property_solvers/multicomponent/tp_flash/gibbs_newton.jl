@@ -1,5 +1,5 @@
 """
-    multiphase_newton!(model, p, T, z, comps, β, vols, phases; g_abstol = 1e-10, maxiter = 100, verbose = false)
+    multiphase_newton!(model, p, T, z, comps, β, vols, phases; g_abstol = nothing, maxiter = 100, verbose = false)
 
 Converges a split of the feed `z` into `F = length(β)` phases at pressure `p` and temperature `T` by minimizing the
 Gibbs energy of the phases with Newton's method in the mole numbers of each component in each phase. Phase `k` is given
@@ -16,7 +16,7 @@ component between two phases at the returned state, `converged` is `lnf_err ≤ 
 Newton steps taken. An invalid start returns `converged = false` and `lnf_err = NaN`, and leaves the inputs unchanged.
 
 ## Keyword Arguments
-- `g_abstol = 1e-10`: tolerance on `lnf_err`.
+- `g_abstol`: tolerance on `lnf_err`. By default `sqrt(eps(T))`, with `T` the number type of the inputs.
 - `maxiter = 100`: maximum number of Newton steps.
 - `verbose = false`: if `true`, prints the Gibbs energy and `lnf_err` after each step.
 
@@ -47,11 +47,12 @@ raise `G` above that level.
 4. Holy, T. PositiveFactorizations.jl. <https://github.com/timholy/PositiveFactorizations.jl>
 5. Nocedal, J., & Wright, S.J. (2006). Numerical Optimization (2nd ed.). Springer. [doi:10.1007/978-0-387-40065-5](https://doi.org/10.1007/978-0-387-40065-5)
 """
-function multiphase_newton!(model, p, T, z, comps, β, vols, phases; g_abstol = 1e-10, maxiter = 100, verbose = false)
+function multiphase_newton!(model, p, T, z, comps, β, vols, phases; g_abstol = nothing, maxiter = 100, verbose = false)
     nc, F = length(z), length(β)
     length(comps) == length(vols) == length(phases) == F || throw(DimensionMismatch("multiphase_newton!: $(length(comps)) compositions, $F amounts, $(length(vols)) volumes and $(length(phases)) phases"))
     TT = float(Base.promote_eltype(model, p, T, z, β, vols, comps...))
     nan = zero(TT)/zero(TT)
+    tol = g_abstol === nothing ? sqrt(eps(TT)) : g_abstol
     S = sum(z)
     n = Matrix{TT}(undef, nc, F)
     for k in 1:F, i in 1:nc
@@ -80,7 +81,7 @@ function multiphase_newton!(model, p, T, z, comps, β, vols, phases; g_abstol = 
     while true
         M = [argmax(view(n, i, :)) for i in 1:nc]
         multiphase_close_balance!(n, z, M)
-        if err <= g_abstol
+        if err <= tol
             conv = true
             break
         end
