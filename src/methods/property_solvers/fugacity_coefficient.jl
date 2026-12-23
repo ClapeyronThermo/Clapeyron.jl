@@ -66,6 +66,10 @@ function lnϕ(model::EoSModel, p, T, z=SA[1.],cache = nothing;
 
     TT = Base.promote_eltype(model, p, T, z, vol)
     
+    if model isa IdealModel && cache === nothing
+        return FillArrays.Zeros(length(z)), vol
+    end
+
     if is_idealmodel(model)     
         if cache isa ∂lnϕCache
             lnϕ_out = cache.lnϕ
@@ -113,14 +117,6 @@ function lnϕ(model::EoSModel, p, T, z=SA[1.],cache = nothing;
         end
     end
     return lnϕ_out, vol
-end
-
-function lnϕ(model::IdealModel, p, T, z=SA[1.],cache::Nothing;
-            phase=:unknown,
-            vol0=nothing,
-            threaded = true,
-            vol = volume(model,p,T,z;phase,vol0,threaded))
-    return FillArrays.Zeros(length(z)), vol
 end
 
 function lnϕ!(cache, model::EoSModel, p, T, z=SA[1.];
