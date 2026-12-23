@@ -48,6 +48,7 @@ function explicit_salt_param(comps,salts,Z)
             end
         end
     end
+    salt_mat_i ./= sum(salt_mat_i)
     if ncomps != nneutral
         salt_matk[end] .= Z
     end
@@ -73,20 +74,32 @@ function component_list(m::SaltParam)
     end
 end
 
+salt_mat(salt::SaltParam) = @view salt.salt_mat[:,1:length(salt.implicit_components)]
+
+
 function to_salt(m,z::AbstractVector)
-    zz = m.ion_mat*z
-    return deleteat!(zz,length(zz))
+    n = length(m.implicit_components)
+    return @view(m.ion_mat[1:n,:])*z
+end
+
+to_ion!(::Nothing,m,z::AbstractVector) = to_ion(m,z)
+
+function to_ion!(cache::AbstractVector,m,z::AbstractVector)
+    S = salt_mat(m)
+    nc = size(S,1)
+    zz = @view cache[1:nc]
+    if length(m.implicit_components) == length(m.explicit_components)
+        zz .= z
+    else
+        mul!(zz,S,z)
+    end
+    return zz
 end
 
 function to_ion(m,z::AbstractVector)
-    if length(m.implicit_components) == length(m.explicit_components)
-        zz = similar(z)
-        zz .= z
-        return zz
-    else
-        S = @view m.salt_mat[:,1:end-1]
-        return S*z
-    end
+    TT = Base.promote_eltype(m.salt_mat,z)
+    zz = similar(z,TT)
+    return to_ion!(zz,m,z)
 end
 
 function to_salt(m,result::FlashResult)
@@ -99,7 +112,7 @@ function to_salt(m,result::FlashResult)
         nwi = sum(wi)
         wi ./= nwi
         new_comps[i] = wi
-        new_fracs[i] = result.fractions[i]/nwi
+        new_fracs[i] = result.fractions[i]*nwi
         new_volumes[i] = result.volumes[i]/nwi
     end
     return FlashResult(new_comps,new_fracs,new_volumes,result.data)
@@ -115,7 +128,7 @@ function to_ion(m,result::FlashResult)
         nwi = sum(wi)
         wi ./= nwi
         new_comps[i] = wi
-        new_fracs[i] = result.fractions[i]/nwi
+        new_fracs[i] = result.fractions[i]*nwi
         new_volumes[i] = result.volumes[i]/nwi
     end
     return FlashResult(new_comps,new_fracs,new_volumes,result.data)
@@ -151,14 +164,10 @@ function IS_each_split_model(salt::SaltParam,I_salt)
         salt_mat = salt.salt_mat[I_ion_int,I_salt_plus_charge]
     end
     EE = salt.E[I_ion_int,I_salt]
-    isalts = Int[]
-    for i in 1:length(salt.isalts)
-        si = salt.isalts[i]
-        if salt.isalts[i] in I_salt
-            push!(isalts,si)
-        end
-    end
-    ion_mat = inv(lu(salt_mat))
+    isalts = findall(in(salt.isalts), I_salt)
+
+    LinearAlgebra.checksquare(salt_mat)
+    ion_mat = inv(lu(salt_mat))            # also works when salt_mat isn't square
     split_salt = SaltParam(false,salt.explicit_components[I_ion_int],salt.implicit_components[I_salt],isalts,ion_mat,salt_mat,EE)
     return split_salt,I_ion_int
 end

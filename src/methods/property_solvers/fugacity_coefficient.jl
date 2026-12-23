@@ -14,7 +14,7 @@ end
 StaticForwardDiffTags.inner_function(::typeof(__psi_res)) = psi_res
 
 #returns μ_res/RT and p_res/RT from isochoric derivatives of Ψ = A_res/(RT·V), V = 1.
-function __μpr(model, T, ρ, cache)
+function rhovec_gradient(model, T, ρ, cache)
     nc = length(model)
 
     if is_idealmodel(model)
@@ -63,25 +63,48 @@ function lnϕ(model::EoSModel, p, T, z=SA[1.],cache = nothing;
             threaded = true,
             vol = volume(model,p,T,z;phase,vol0,threaded))
 
+
+    TT = Base.promote_eltype(model, p, T, z, vol)
+    
+    if is_idealmodel(model)     
+        if cache isa ∂lnϕCache
+            lnϕ_out = cache.lnϕ
+            fill!(lnϕ_out,0)
+        elseif cache isa AbstractVector
+            lnϕ_out = cache
+            fill!(lnϕ_out,0)
+        else
+            nz = length(z)
+            lnϕ_out = zeros(TT, nz)
+        end
+        return lnϕ_out,vol
+    end
+    
     ∑z = sum(z)
     RT = Rgas(model)*T
     logZ = log(p*vol/RT/∑z)
     nc = length(z)
 
-    if cache isa Vector
-        return lnϕ!(cache, model, p, T, z; vol)
-    elseif cache isa ∂lnϕCache
+    if cache isa ∂lnϕCache
         lnϕ_out = cache.lnϕ
         if nc == 1
             lnϕ_out[1] = VT_∑zlogϕ(model,vol/∑z,T,SA[1.0],p)
         else
             rhovec = @view cache.aux[1:nc]
             rhovec .= z ./ vol
-            μ_res_RT,_ = __μpr(model,T,rhovec,cache)
+            μ_res_RT,_ = rhovec_gradient(model,T,rhovec,cache)
             lnϕ_out .= μ_res_RT .- logZ
         end
     else
-        μ_res = VT_chemical_potential_res(model, vol, T, z)
+        if cache isa AbstractVector
+            lnϕ_vec = cache
+        else
+            lnϕ_vec = similar(z,TT)
+        end
+
+        is_idealmodel(model) && return (fill!(lnϕ_vec,0.0),vol)
+
+        μ_res = VT_chemical_potential_res!(lnϕ_vec, model, vol, T, z)
         if ismutable(μ_res)
             lnϕ_out = μ_res
             lnϕ_out .= μ_res ./ RT .- logZ
@@ -92,59 +115,21 @@ function lnϕ(model::EoSModel, p, T, z=SA[1.],cache = nothing;
     return lnϕ_out, vol
 end
 
-function lnϕ(model::IdealModel, p, T, z=SA[1.],cache = nothing;
+function lnϕ(model::IdealModel, p, T, z=SA[1.],cache::Nothing;
             phase=:unknown,
             vol0=nothing,
             threaded = true,
             vol = volume(model,p,T,z;phase,vol0,threaded))
-
-    lnϕ = FillArrays.Zeros(length(z))
-    return lnϕ, vol
+    return FillArrays.Zeros(length(z)), vol
 end
 
-function lnϕ!(cache::∂lnϕCache, model::EoSModel, p, T, z=SA[1.];
+function lnϕ!(cache, model::EoSModel, p, T, z=SA[1.];
             phase=:unknown,
             vol0=nothing,
             threaded = true,
             vol = volume(model,p,T,z;phase,vol0,threaded))
-
-    is_idealmodel(model) && return (fill!(cache[3],0.0),vol)
 
     return lnϕ(model,p,T,z,cache;vol)
-end
-
-function lnϕ!(cache::Nothing, model::EoSModel, p, T, z=SA[1.];
-            phase=:unknown,
-            vol0=nothing,
-            threaded = true,
-            vol = volume(model,p,T,z;phase,vol0,threaded))
-
-    is_idealmodel(model) && return (zeros(Base.promote_eltype(model,p,T,z),length(z)),vol)
-
-    return lnϕ(model,p,T,z;vol)
-end
-
-function lnϕ!(lnϕ_vec::AbstractVector, model::EoSModel, p, T, z=SA[1.],cache = nothing;
-            phase=:unknown,
-            vol0=nothing,
-            threaded = true,
-            vol = volume(model,p,T,z;phase,vol0,threaded))
-
-    if is_idealmodel(model)
-        lnϕ_vec .= 0
-        return lnϕ_vec,vol
-    end
-
-    if cache !== nothing
-        lnϕx, _, = lnϕ(model,p,T,z,cache;vol)
-        lnϕ_vec .= lnϕx
-    else
-        RT = Rgas(model)*T
-        μ_res = VT_chemical_potential_res!(lnϕ_vec, model, vol, T, z)
-        Z = p*vol/RT/sum(z)
-        lnϕ_vec .= μ_res ./ RT .- log(Z)
-    end
-    return lnϕ_vec, vol
 end
 
 function ∑zlogϕ(model::EoSModel, p, T, z=SA[1.],cache = nothing;
@@ -165,7 +150,7 @@ function VT_fugacity_coefficient_impl(model::EoSModel,V,T,z,cache,p = nothing)
         else
             rhovec = z ./ V
         end
-        μ_res_RT,p_res_RT = __μpr(model, T, rhovec, cache)
+        μ_res_RT,p_res_RT = rhovec_gradient(model, T, rhovec, cache)
         Z = p_res_RT/sum(rhovec) + 1 #p_res/RT is a density: Z = 1 + p_res/(ρRT)
 
         if ismutable(μ_res_RT)
@@ -187,7 +172,7 @@ function VT_fugacity_coefficient_impl(model::EoSModel,V,T,z,cache,p = nothing)
 end
 
 #ideal models: ψ_res = 0, so μ_res, p_res, H and ∂(p_res/RT)/∂T are zero. nH is the size of H.
-function __μpr_hess_ideal(nc, T, rhovec, cache, nH)
+function __rhovec_hessian_ideal(nc, T, rhovec, cache, nH)
     TT = Base.promote_eltype(model, T, rhovec)
     nc = length(model)
     if cache === nothing
@@ -206,12 +191,12 @@ end
 
 
 #μ_res/RT, p_res/RT and the Hessian of Ψ over the nc densities.
-function __μpr_hess(model, T, rhovec, cache)
+function rhovec_hessian(model, T, rhovec, cache)
     nc = length(rhovec)
 
     if is_idealmodel(model)
         Tx = T*one(eltype(model))
-        return __μpr_hess_ideal(nc, Tx, rhovec, cache, nc)
+        return __rhovec_hessian_ideal(nc, Tx, rhovec, cache, nc)
     end
 
     Ψ = @deferred_isochoric_rhovec(__psi_res,psi_res)
@@ -233,12 +218,12 @@ function __μpr_hess(model, T, rhovec, cache)
 end
 
 #μ_res/RT, p_res/RT, the Hessian of Ψ, and ∂(p_res/RT)/∂T; over the nc densities.
-function __μprT_hess(model, T, rhovec, cache)
+function rhovec_T_hessian(model, T, rhovec, cache)
     nc = length(rhovec)
 
     if is_idealmodel(model)
         Tx = T*one(eltype(model))
-        return __μpr_hess_ideal(nc, Tx, rhovec, cache, nc + 1)
+        return __rhovec_hessian_ideal(nc, Tx, rhovec, cache, nc + 1)
     end
 
     Ψ = WithContext(Base.Fix1(__psi_res,model),∂Tag{psi_res})
@@ -365,7 +350,7 @@ function ∂lnϕ∂n∂P(model::EoSModel, p, T, z=SA[1.], cache = ∂lnϕ_cache(
     n = sum(z)
     RT = Rgas(model)*T
     p_over_RT = p/RT
-    _, aρ, H, lnϕ, a, _ = __lnϕ_core!(model, T, rhovec, cache, __μpr_hess)
+    _, aρ, H, lnϕ, a, _ = __lnϕ_core!(model, T, rhovec, cache, rhovec_hessian)
     ∂lnϕ∂n, ∂lnϕ∂P = _dlnϕdnP!(cache, a, H, RT, p_over_RT, aρ, vol, n)
     return lnϕ, ∂lnϕ∂n, ∂lnϕ∂P, vol
 end
@@ -522,7 +507,7 @@ function ∂lnϕ∂n∂P∂T(model::EoSModel, p, T, z=SA[1.],cache = ∂lnϕ_cac
     n = sum(z)
     RT = Rgas(model)*T
     p_over_RT = p/RT
-    _, aρ, H, lnϕ, a, dptotdT = __lnϕ_core!(model, T, rhovec, cache, __μprT_hess)
+    _, aρ, H, lnϕ, a, dptotdT = __lnϕ_core!(model, T, rhovec, cache, rhovec_T_hessian)
     ∂lnϕ∂n, ∂lnϕ∂P = _dlnϕdnP!(cache, a, H, RT, p_over_RT, aρ, vol, n)
     ∂lnϕ∂T = _dlnϕdT!(cache, a, H, T, p_over_RT, aρ, dptotdT)
     return lnϕ, ∂lnϕ∂n, ∂lnϕ∂P, ∂lnϕ∂T, vol
@@ -598,7 +583,7 @@ function modified_∂lnϕ∂n(model, p, T, z, cache; phase = :unknown, vol0 = no
     n = sum(z)
     RT = Rgas(model)*T
     p_over_RT = p/RT
-    _, aρ, H, lnϕ, a, _ = __lnϕ_core!(model, T, rhovec, cache, __μpr_hess)
+    _, aρ, H, lnϕ, a, _ = __lnϕ_core!(model, T, rhovec, cache, rhovec_hessian)
     ∂lnϕ∂n = _dlnϕdn!(cache, a, H, RT, p_over_RT, aρ, vol, n)
     return lnϕ, ∂lnϕ∂n, vol
 end
@@ -616,13 +601,13 @@ function lnf(model, V, T, z,cache = nothing)
         else
             rhovec = @view cache.aux[1:nc]
             rhovec .= z ./ V
-            μ_res_RT,p_res_RT = __μpr(model, T, rhovec, cache)
+            μ_res_RT,p_res_RT = rhovec_gradient(model, T, rhovec, cache)
             p = RT*(p_res_RT + n/V)
             lnf .= μ_res_RT .- logZp
         end
     else
         rhovec = z ./ V
-        μ_res_RT,p_res_RT = __μpr(model, T, rhovec, cache)
+        μ_res_RT,p_res_RT = rhovec_gradient(model, T, rhovec, cache)
         p = RT*(p_res_RT + n/V)
         if ismutable(μ_res_RT)
             lnf = μ_res_RT

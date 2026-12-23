@@ -684,14 +684,14 @@ function rhovec_bubbledew_obj!(F, J, x, prop, model, z, in_equilibria, cache, ca
         throw(ArgumentError("a ∂lnϕ_cache with Val{true} is needed to differentiate with respect to T"))
     end
 
-    hess_fn = IS_TEMP ? __μprT_hess : __μpr_hess
+    hess_fn = IS_TEMP ? rhovec_T_hessian : rhovec_hessian
     J === nothing || fill!(J, zero(eltype(J)))
     ρ = @view cache.aux[1:nc]
 
     #reference phase: ρ = rhoz*z
     @. ρ = rhoz*z
     if J === nothing
-        μz, pz_res = __μpr(model, T, ρ, cache)
+        μz, pz_res = rhovec_gradient(model, T, ρ, cache)
     else
         μz, pz_res, Hz, dpdTz = hess_fn(model, T, ρ, cache)
     end
@@ -737,7 +737,7 @@ function rhovec_bubbledew_obj!(F, J, x, prop, model, z, in_equilibria, cache, ca
         end
     end
     if J === nothing
-        μw, pw_res = __μpr(model, T, ρ, cache)
+        μw, pw_res = rhovec_gradient(model, T, ρ, cache)
     else
         μw, pw_res, Hw, dpdTw = hess_fn(model, T, ρ, cache)
     end

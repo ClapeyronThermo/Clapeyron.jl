@@ -88,7 +88,7 @@ function μp_equality(model::EoSModel, F, PT::TPspec, Base.@specialize(v), Base.
     ρ = similar(F,n_c)
     ∇ = similar(F,n_c)
     ρ .= w1 ./ v1
-    μ1,p_res_1 = __μpr(model,T,ρ,∇)
+    μ1,p_res_1 = rhovec_gradient(model,T,ρ,∇)
     p1 = RT*(p_res_1 + sum(w1)/v1)
     log_v1 = log(v1)
     @inbounds for j in 1:(n_p - 1)
@@ -106,7 +106,7 @@ function μp_equality(model::EoSModel, F, PT::TPspec, Base.@specialize(v), Base.
         vj = v[j+1]
         wj = w[j+1]
         ρ .= wj ./ vj
-        μj,p_res_j = __μpr(model,T,ρ,∇)
+        μj,p_res_j = rhovec_gradient(model,T,ρ,∇)
         pj = RT*(p_res_j + sum(wj)/vj)
         Fp[j] = (p1 - pj)*p⁻¹
         Fj = viewn(F,n_c,j)
@@ -138,7 +138,7 @@ function μp_equality2(models::NTuple{2,M}, F, PT::TPspec, v, w, short_view) whe
     ρ = similar(F,n_long)
     ∇ = similar(F,n_long)
     ρ .= x_long ./ v_long
-    μ_long,p_res_long = __μpr(model_long,T,ρ,∇)
+    μ_long,p_res_long = rhovec_gradient(model_long,T,ρ,∇)
     p_long = RT_long*(p_res_long + sum(x_long)/v_long)
     μ_long_view = @view(μ_long[short_view])
     x_long_view = @view(x_long[short_view])
@@ -149,7 +149,7 @@ function μp_equality2(models::NTuple{2,M}, F, PT::TPspec, v, w, short_view) whe
     ρ_short = @view ρ[1:n_short]
     ∇_short = @view ∇[1:n_short]
     ρ_short .= x_short ./ v_short
-    μ_short,p_res_short = __μpr(model_short,T,ρ_short,∇_short)
+    μ_short,p_res_short = rhovec_gradient(model_short,T,ρ_short,∇_short)
     p_short = RT_short*(p_res_short + sum(x_short)/v_short)
 
     log_v_common = log(v_short/v_long)

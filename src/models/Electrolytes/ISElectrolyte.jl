@@ -90,58 +90,206 @@ function volume_impl(model::MeanIonicApproach, p, T, z, phase, threaded, vol0)
     return volume(model.model, p, T, w, phase=phase, threaded=threaded, vol0=vol0)
 end
 
-function mw(model::MeanIonicApproach)
-    return mw(model.neutralmodel)
-end
+salt_mat(model::MeanIonicApproach) = salt_mat(model.salt)
+
+mw(model::MeanIonicApproach) = transpose(salt_mat(model))*mw(model.model)
+
+#=
+lnϕ interface of MeanIonicApproach. With x = S*y (columns of S add to one):
+ 
+    lnϕ_y     = Sᵀ(lnϕ_x + log.(x)) - log.(y)
+    ∂lnϕ_y/∂P = Sᵀ ∂lnϕ_x/∂P
+    ∂lnϕ_y/∂T = Sᵀ ∂lnϕ_x/∂T
+    ∂lnϕ_y/∂n = Sᵀ (∂lnϕ_x/∂n) S + Sᵀ diag(1/x) S - diag(1/y)
+=#
 
 function ∂lnϕ_cache(model::MeanIonicApproach, p, T, z, BB::Val{B}) where B
     w = ion_compositions(model,z)
     return ∂lnϕ_cache(model.model, p, T, w, BB)
 end
 
-function tpd_lnϕ_and_v!(cache,wrapper::MeanIonicApproach,p,T,w,vol0,first_iter = false,phase = :liquid,_vol = nothing)
-    ww = ion_compositions(wrapper,w)
-    ∑w = sum(ww)
-    lnϕw,v,overpressure = tpd_lnϕ_and_v!(cache,wrapper.model,p,T,ww,vol0,first_iter,phase,_vol)
-    
-    salt = wrapper.salt
-    if iszero(length(salt.isalts))
-        return lnϕw,v,overpressure
-    end
-    lnϕw .+= log.(ww)
-    lnϕw .-= log(∑w/sum(w)) #does normalize by sum(w) matter?
-    
-    Z = component_charges(wrapper.model)
-    lnϕz = similar(lnϕw,length(w))
-    E = eachcol(salt.E)
-    for i in 1:length(w)
-        Ei = E[i]
-        if i in salt.isalts
-            lnϕww = @view lnϕw[Ei]
-            ZZ = @view Z[Ei]
-            lnϕ1,lnϕ2 = lnϕww
-            Z1,Z2 = ZZ
-            if Z1 > 0
-                lnϕz[i] = lnϕ1 + Z1/(Z2 - Z1) * (lnϕ1 - lnϕ2)
-            else
-                lnϕz[i] = lnϕ2 + Z2/(Z1 - Z2) * (lnϕ2 - lnϕ1)
-            end
-        else
-            lnϕz[i] = only(@view(lnϕw[Ei]))
+function salt_lnϕ!(out,S,lnϕx,x,y)
+    for k in eachindex(out)
+        lnϕk = -log(y[k])
+        for i in eachindex(x)
+            iszero(S[i,k]) || (lnϕk += S[i,k]*(lnϕx[i] + log(x[i])))
         end
+        out[k] = lnϕk
     end
-    lnϕz -= log.(w)
+    return out
+end
+ 
+#v <- Sᵀv, stored in the first size(S,2) entries of v
+function salt_contract!(v,S,tmp)
+    ns = size(S,2)
+    mul!(tmp,transpose(S),v)
+    v[1:ns] .= tmp
+    return @view v[1:ns]
+end
+ 
+#N <- salt-basis composition derivatives, stored in the top left block of N
+function salt_∂lnϕ∂n!(N,S,x,y,tmp)
+    ni,ns = size(S)
+    for i in 1:ni
+        salt_contract!(@view(N[i,:]),S,tmp)
+    end
+    for j in 1:ns
+        salt_contract!(@view(N[:,j]),S,tmp)
+    end
+    Ny = @view N[1:ns,1:ns]
+    for j in 1:ns, k in 1:ns
+        s = zero(eltype(Ny))
+        for i in 1:ni
+            iszero(S[i,k]) && continue
+            if j == k
+                #S[i,k]/x[i] - 1/y[k], written to avoid cancellation at small y[k]
+                r = zero(s)
+                for l in 1:ns
+                    l == k || (r += S[i,l]*y[l])
+                end
+                s -= S[i,k]*r/(x[i]*y[k])
+            else
+                s += S[i,k]*S[i,j]/x[i]
+            end
+        end
+        Ny[k,j] += s
+    end
+    return Ny
+end
+ 
+function lnϕ(model::MeanIonicApproach, p, T, z=SA[1.], cache = nothing;
+            phase=:unknown,
+            vol0=nothing,
+            threaded = true,
+            vol = volume(model,p,T,z;phase,vol0,threaded))
+    
+    ns = length(z)
 
-    return lnϕz,v,overpressure
+    if cache isa isa ∂lnϕCache
+        tmp0 = vec(cache.result.derivs[2])
+        tmp = @view tmp0[1:ns]
+        x = to_ion!(tmp,model.salt,z)
+    else
+        x = to_ion(model.salt,z)
+    end
+
+    ion_cache = cache isa ∂lnϕCache ? cache : nothing
+    lnϕx,_ = lnϕ(model.model,p,T,x,ion_cache;vol)
+    TT = Base.promote_eltype(model.model,p,T,z)
+
+    out = if cache isa AbstractVector
+        @view cache[1:ns]
+    elseif cache isa ∂lnϕCache
+        @view cache.scratch[1:ns]
+    else
+        zeros(TT,ns)
+    end
+    
+    salt_lnϕ!(out,salt_mat(model),lnϕx,x,z), vol
+    if cache isa ∂lnϕCache 
+        lnϕz = @view lnϕx[1:ns]
+        lnϕz .= out
+    else
+        lnϕz = out
+    end
+    return lnϕz
+end
+
+function ∂lnϕ∂n∂P(model::MeanIonicApproach, p, T, z=SA[1.], cache = ∂lnϕ_cache(model,p,T,z,Val{false}());
+            phase=:unknown,
+            vol0=nothing,
+            threaded = true,
+            vol = volume(model,p,T,z;phase,vol0,threaded))
+    
+    x = ion_compositions(model,z)
+    lnϕx,∂n,∂P,_ = ∂lnϕ∂n∂P(model.model,p,T,x,cache;vol)
+    S = salt_mat(model)
+    ns = length(z)
+    
+    if cache === nothing
+        tmp = similar(lnϕx,ns)
+    else
+        tmp0 = vec(cache.result.derivs[2])
+        tmp = @view tmp0[1:ns]
+    end
+    salt_lnϕ!(tmp,S,lnϕx,x,z)
+    lnϕz = @view lnϕx[1:ns]
+    lnϕz .= tmp
+    ∂Pz = salt_contract!(∂P,S,tmp)
+    ∂nz = salt_∂lnϕ∂n!(∂n,S,x,z,tmp)
+    return lnϕz, ∂nz, ∂Pz, vol
+end
+ 
+function ∂lnϕ∂n∂P∂T(model::MeanIonicApproach, p, T, z=SA[1.], cache = ∂lnϕ_cache(model,p,T,z,Val{true}());
+            phase=:unknown,
+            vol0=nothing,
+            threaded = true,
+            vol = volume(model,p,T,z;phase,vol0,threaded))
+ 
+    x = ion_compositions(model,z)
+    lnϕx,∂n,∂P,∂T,_ = ∂lnϕ∂n∂P∂T(model.model,p,T,x,cache;vol)
+    S = salt_mat(model)
+    ns = length(z)
+    if cache === nothing
+        tmp = similar(lnϕx,ns)
+    else
+        tmp0 = vec(cache.result.derivs[2])
+        tmp = @view tmp0[1:ns]
+    end
+    salt_lnϕ!(tmp,S,lnϕx,x,z)
+    lnϕz = @view lnϕx[1:ns]
+    lnϕz .= tmp
+    ∂Pz = salt_contract!(∂P,S,tmp)
+    ∂Tz = salt_contract!(∂T,S,tmp)
+    ∂nz = salt_∂lnϕ∂n!(∂n,S,x,z,tmp)
+    return lnϕz, ∂nz, ∂Pz, ∂Tz, vol
+end
+ 
+function modified_∂lnϕ∂n(model::MeanIonicApproach, p, T, z, cache; phase = :unknown, vol0 = nothing)
+    x = ion_compositions(model,z)
+    lnϕx,∂n,vol = modified_∂lnϕ∂n(model.model,p,T,x,cache;phase,vol0)
+    S = salt_mat(model)
+    ns = length(z)
+    if cache === nothing
+        tmp = similar(lnϕx,ns)
+    else
+        tmp0 = vec(cache.result.derivs[2])
+        tmp = @view tmp0[1:ns]
+    end
+ 
+    salt_lnϕ!(tmp,S,lnϕx,x,z)
+    lnϕz = @view lnϕx[1:ns]
+    lnϕz .= tmp
+    ∂nz = salt_∂lnϕ∂n!(∂n,S,x,z,tmp)
+    return lnϕz, ∂nz, vol
+end
+
+function tpd_lnϕ_and_v!(cache,wrapper::MeanIonicApproach,p,T,w,vol0,first_iter = false,phase = :liquid,_vol = nothing)
+    w = ion_compositions(model,z)
+    lnϕw,v,first_iter = tpd_lnϕ_and_v!(cache,wrapper.model,p,T,w,vol0,first_iter,phase,_vol)
+
+    ns = length(z)
+    if cache === nothing
+        out = similar(lnϕw,ns)
+    else
+        tmp0 = vec(cache.result.derivs[2])
+        out = @view tmp0[1:ns]
+    end
+
+    salt_lnϕ!(out,salt_mat(model),lnϕw,w,z)
+    if cache isa ∂lnϕCache 
+        lnϕz = @view lnϕx[1:ns]
+        lnϕz .= out
+    else
+        lnϕz = out
+    end
+    return lnϕz,v,first_iter
 end
 
 function modified_lnϕ(wrapper::MeanIonicApproach, p, T, z, cache; phase = :unknown, vol0 = nothing)
     lnϕz,v,_ = tpd_lnϕ_and_v!(cache,wrapper,p,T,z,vol0,false,phase,nothing)
     return lnϕz,v
 end
-
-#ln φ in the salt basis comes from the ion model; there are no composition derivatives of it for the second-order stage
-supports_tpd_second_order(model::MeanIonicApproach) = false
 
 function tpd_input_composition(wrapper::MeanIonicApproach,p,T,z,lle,cache = TPDCache(wrapper,p,T,z))
     d_l,d_v,Hϕ = cache.scratch[1],cache.scratch[2],cache.phi_cache
@@ -172,15 +320,11 @@ function ∂lnϕ∂P(wrapper::MeanIonicApproach, p, T, z=SA[1.], cache = ∂lnϕ
             threaded = true,
             vol = volume(wrapper,p,T,z;phase,vol0,threaded))
 
-    ∂lnϕ∂Pi = ∂lnϕ∂P(wrapper.model,p,T,w,cache;phase,vol0,threaded,vol)
-    E = eachrow(wrapper.salt.E)
-    for i in eachindex(∂lnϕ∂Pi)
-        Ei = E[i]
-        ∂lnϕ∂Pi[i] = dot(Ei,∂lnϕ∂Pi)/sum(Ei)
-    end
-    return ∂lnϕ∂Pi, V
+    w = ion_compositions(wrapper,z)
+    ∂lnϕi,_ = ∂lnϕ∂P(wrapper.model,p,T,w,cache;vol)
+    S = salt_mat(model)
+    return transpose(S)*∂lnϕi, vol
 end
-
 
 function ∂lnϕ∂T(wrapper::MeanIonicApproach, p, T, z=SA[1.], cache = ∂lnϕ_cache(wrapper,p,T,z,Val{true}());
             phase=:unknown,
@@ -188,13 +332,10 @@ function ∂lnϕ∂T(wrapper::MeanIonicApproach, p, T, z=SA[1.], cache = ∂lnϕ
             threaded = true,
             vol = volume(wrapper,p,T,z;phase,vol0,threaded))
 
-    ∂lnϕ∂Ti = ∂lnϕ∂T(wrapper.model,p,T,w,cache;phase,vol0,threaded,vol)
-    E = eachrow(wrapper.salt.E)
-    for i in eachindex(∂lnϕ∂Ti)
-        Ei = E[i]
-        ∂lnϕ∂Ti[i] = dot(Ei,∂lnϕ∂Ti)/sum(Ei)
-    end
-    return ∂lnϕ∂Ti, V
+    w = ion_compositions(wrapper,z)
+    ∂lnϕi,_ = ∂lnϕ∂T(wrapper.model,p,T,w,cache;phase,vol0,threaded,vol)
+    S = salt_mat(model)
+    return transpose(S)*∂lnϕi, vol
 end
 
 export MeanIonicApproach
