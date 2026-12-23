@@ -46,14 +46,21 @@ function MeanIonicApproach(model::ESElectrolyteModel;salts = nothing)
     return MeanIonicApproach(components,model,salt)
 end
 
-function PT_property(model::MeanIonicApproach,p,T,z,phase,threaded,vol0,f::F,vol::V) where {F,V}
+function PT_property(model::ESElectrolyteModel,p,T,z,phase,threaded,vol0,f::F,vol::V) where {F,V}
     w = ion_compositions(model,z)
     PT_property(model.model,p,T,w,phase,threaded,vol0,f,vol)
 end
 
-function VT_pressure(model::MeanIonicApproach,V,T,z)
+function VT_pressure(model::ESElectrolyteModel,V,T,z)
     w = ion_compositions(model,z)
     return VT_pressure(model.model,V,T,w)
+end
+
+function identify_phase(model::ESElectrolyteModel, p::Number, T, z=SA[1.]; vol0=nothing, vol = nothing)
+    w = ion_compositions(model,z)
+    es_model = model.model
+    _vol = vol === nothing || isnan(vol) ? volume(es_model,p,T,w;vol0) : vol
+    return identify_phase(es_model,p,T,w;vol)
 end
 
 #=
@@ -93,6 +100,16 @@ end
 salt_mat(model::MeanIonicApproach) = salt_mat(model.salt)
 
 mw(model::MeanIonicApproach) = transpose(salt_mat(model))*mw(model.model)
+
+function a_res(model::MeanIonicApproach,V,T,w)
+    x = ion_compositions(model,w)
+    Δmix = (sum(xlogx,x) - sum(xlogx,w))/sum(w)
+    return a_res(model.model,V,T,x) + Δmix
+end
+
+lb_volume(model::MeanIonicApproach,T,z) = lb_volume(model,T,ion_compositions(model,z))
+
+T_scale(model::MeanIonicApproach,z) = T_scale(model,ion_compositions(model,z))
 
 #=
 lnϕ interface of MeanIonicApproach. With x = S*y (columns of S add to one):
@@ -336,6 +353,11 @@ function ∂lnϕ∂T(wrapper::MeanIonicApproach, p, T, z=SA[1.], cache = ∂lnϕ
     ∂lnϕi,_ = ∂lnϕ∂T(wrapper.model,p,T,w,cache;phase,vol0,threaded,vol)
     S = salt_mat(model)
     return transpose(S)*∂lnϕi, vol
+end
+
+function modified_gibbs(model::MeanIonicApproach,p,T,w,phase,vol)
+    x = ion_compositions(model,w)
+    return modified_gibbs(model.model,p,T,x,phase,vol)
 end
 
 export MeanIonicApproach

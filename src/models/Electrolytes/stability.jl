@@ -65,8 +65,6 @@ function __tpd_ss_update!(w,model::ISElectrolyteModel,d,z,lnϕw,phasew)
     return S,tpd,K_norm
 end
 
-supports_tpd_second_order(model::ESElectrolyteModel) = false
-
 function tpd_ss_ψ(ψ,K,Z)
     res = zero(Base.promote_eltype(ψ,K,Z))
     for i in eachindex(K)
