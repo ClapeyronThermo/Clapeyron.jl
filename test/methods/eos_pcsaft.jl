@@ -68,7 +68,9 @@
     end
     @printline
     @testset "Single component - equilibrium properties" begin
-        @test Clapeyron.saturation_pressure(system, T)[1] ≈ 7972.550405922014 rtol = 1E-6
+        s1 = Clapeyron.saturation_pressure(system, T)
+        @test s1[1] ≈ 7972.550405922014 rtol = 1E-6
+        @test Clapeyron.saturation_liquid_density(system,T) ≈ 1/s1[2] rtol = 1E-6
         @test Clapeyron.saturation_temperature(system, p)[1] ≈ 351.32529505096164 rtol = 1E-6
         @test Clapeyron.saturation_temperature(system, p, 350.)[1] ≈ 351.32529505096164 rtol = 1E-6
         @test Clapeyron.enthalpy_vap(system, T) ≈ 41712.78521121877 rtol = 1E-6

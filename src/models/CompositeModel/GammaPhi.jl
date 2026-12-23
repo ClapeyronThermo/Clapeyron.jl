@@ -97,17 +97,17 @@ function __tpflash_cache_model(model::GammaPhi,p,T,z,equilibrium)
     PTFlashWrapper(model,p,T,z,equilibrium)
 end
 
-function tpd_input_composition(wrapper::PTFlashWrapper{<:GammaPhi},p,T,z,lle,cache = tpd_cache(wrapper,p,T,z,di))
-    d_l,d_v,_,_,_,_ = cache
+function tpd_input_composition(wrapper::PTFlashWrapper{<:GammaPhi},p,T,z,lle,cache = TPDCache(wrapper,p,T,z))
+    d_l,d_v = cache.scratch[1],cache.scratch[2]
     n = sum(z)
     logsumz = log(n)
-    d,vl = tpd_lnϕ_and_v!(last(cache),wrapper,p,T,z,nothing,false,:liquid)
+    d,vl = tpd_lnϕ_and_v!(cache.phi_cache,wrapper,p,T,z,nothing,false,:liquid)
     d_l .= d
     d_l .+= log.(z) .- logsumz
 
     lle && return copy(d_l),:liquid,vl
 
-    d,vv = tpd_lnϕ_and_v!(last(cache),wrapper,p,T,z,nothing,false,:vapour)
+    d,vv = tpd_lnϕ_and_v!(cache.phi_cache,wrapper,p,T,z,nothing,false,:vapour)
     d_v .= d
     d_v .+= log.(z) .- logsumz
     gr_l = dot(z,d_l)
@@ -119,27 +119,28 @@ function tpd_input_composition(wrapper::PTFlashWrapper{<:GammaPhi},p,T,z,lle,cac
     end
 end
 
-function tpd_lnϕ_and_v!(cache,wrapper::PTFlashWrapper,p,T,w,vol0,liquid_overpressure = false,phase = :l,_vol = nothing)
+function tpd_lnϕ_and_v!(cache,wrapper::PTFlashWrapper,p,T,w,vol0,first_iter = false,phase = :l,_vol = nothing)
     model = wrapper.model
     if is_liquid(phase)
         γmodel = __γ_unwrap(model)
         #=
         If the model is not an activity model, then PTFlashWrapper is wrapping
         a normal helmholtz model, we just return lnϕ.
+        The liquid from activity coefficients has no volume root: it is never evaluated at an elevated pressure.
         =#
         if γmodel isa ActivityModel
             logγx = lnγ(γmodel,p,T,w,cache)
             v = zero(eltype(logγx))
-            return logγx,v,true
+            return logγx,v,false
         elseif is_vle(wrapper.equilibrium)
             logγx,v = __lnγ_sat(wrapper,p,T,w,cache)
-            return logγx,v,true
+            return logγx,v,false
         end
     end
     if is_vapour(phase) && is_lle(wrapper.equilibrium) && any(isnan,wrapper.fug) && !isnan(T)
         update_temperature!(wrapper,primalval(T))
     end
-    fxy,v,overpressure = tpd_lnϕ_and_v!(cache,gas_model(model),p,T,w,vol0,liquid_overpressure,phase,_vol)
+    fxy,v,overpressure = tpd_lnϕ_and_v!(cache,gas_model(model),p,T,w,vol0,first_iter,phase,_vol)
     is_vapour(phase) && tpd_delta_d_vapour!(fxy,wrapper,p,T)
 
     return fxy,v,overpressure

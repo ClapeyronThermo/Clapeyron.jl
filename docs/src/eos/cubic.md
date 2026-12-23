@@ -166,7 +166,6 @@ Clapeyron.MC3PRAlpha
 Clapeyron.translation
 Clapeyron.NoTranslation
 Clapeyron.ConstantTranslation
-Clapeyron.ClausiusTranslation
 Clapeyron.PenelouxTranslation
 Clapeyron.RackettTranslation
 Clapeyron.TVTPRTranslation

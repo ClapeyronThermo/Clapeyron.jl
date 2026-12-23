@@ -47,7 +47,7 @@ Clapeyron.AntoineEqSat
     The following methods are provided by the companion package `MLThermoProperties`.
 
 ```@docs ;canonical = false
-MLThermoProperties.GRAPPA
+Main.MLThermoProperties.GRAPPA
 ```
 
 # Liquid Volume Correlations
@@ -83,7 +83,7 @@ EoSVirial2
 # Solid Models
 
 Solid models provide simple approximations to the excess chemical potential in the solid phase.
-Intended to be used in conjunction with a liquid model within a [CompositeModel](@ref).
+Intended to be used in conjunction with a liquid model within a [`CompositeModel`](@ref).
 
 ```@docs
 SolidHfus

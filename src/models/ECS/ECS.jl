@@ -49,7 +49,7 @@ function shape_factors end
     inverse_shape_factors(scaling_model,reference_model,T0,z)
 
 returns `f`,`h` scaling factors, used by subtypes of [`CorrespondingStatesModel`](@ref). 
-`T` is the temperature used by the reference model. To calculate the shape factors at a scaled temperature (`T = T0*f`), use [`scaling_factors`](@ref)
+`T` is the temperature used by the reference model. To calculate the shape factors at a scaled temperature (`T = T0*f`), use [`shape_factors`](@ref)
 """
 function inverse_shape_factors end
 

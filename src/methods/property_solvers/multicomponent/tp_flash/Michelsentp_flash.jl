@@ -307,8 +307,7 @@ function tp_flash_michelsen(model_full::EoSModel, p, T, z_full, method = Michels
             Kmin,Kmax = extrema(RR)
             if Kmax < 1 #only try LLE if the VLE K0 suggests only liquid phase
                 verbose && @info "VLE correlation failed, trying LLE initial point."
-                tpd_cache0 = similar(K),similar(K),similar(K),similar(K),Ref(_0),dlnϕ_cache
-                K_lle = K0_lle_init(model,p,T,z,tpd_cache0;reduced)
+                K_lle = K0_lle_init(model,p,T,z,TPDCache(model,p,T,z,dlnϕ_cache);reduced)
                 if any(!isone,K_lle) #only use LLE result if actually exists
                     K .= K_lle
                     phasey = :liquid
@@ -321,8 +320,7 @@ function tp_flash_michelsen(model_full::EoSModel, p, T, z_full, method = Michels
        # volx,voly = NaN*_1,NaN*_1
     else
         verbose && @info "K0 calculated via LLE initial point (tpd)"
-        tpd_cache1 = similar(K),similar(K),similar(K),similar(K),Ref(_0),dlnϕ_cache
-        K .= K0_lle_init(model,p,T,z,tpd_cache1;reduced)
+        K .= K0_lle_init(model,p,T,z,TPDCache(model,p,T,z,dlnϕ_cache);reduced)
         lnK .= log.(K)
         phasey = :liquid
         phases = (:liquid,:liquid)

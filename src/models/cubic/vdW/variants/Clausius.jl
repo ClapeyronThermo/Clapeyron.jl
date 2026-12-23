@@ -15,10 +15,10 @@ end
 """
     Clausius(components;
     idealmodel = BasicIdeal,
-    alpha = NoAlpha,
+    alpha = ClausiusAlpha,
     mixing = vdW1fRule,
     activity = nothing,
-    translation = ClausiusTranslation,
+    translation = NoTranslation,
     userlocations = String[],
     ideal_userlocations = String[],
     alpha_userlocations = String[],

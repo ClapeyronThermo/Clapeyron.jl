@@ -59,3 +59,19 @@ end
     @test_throws ArgumentError Clapeyron.VT0.properties(model, none)
     @test_throws ArgumentError Clapeyron.VT0.properties(model, solid)
 end
+
+@testset "VT fugacity coefficient without a pressure input" begin
+    V, T = 1e-3, 350.0
+    for (model, z) in (
+        (PR("methane"), [1.0]),
+        (PR(["methane", "butane"]), [0.5, 0.5]),
+        (SRK(["methane", "butane"]), [0.6, 1.4]),
+    )
+        p = pressure(model, V, T, z)
+        RT = Clapeyron.Rgas(model) * T
+        φ = exp.(Clapeyron.VT_chemical_potential_res(model, V, T, z) ./ RT) ./ (p * V / (sum(z) * RT))
+        cache = Clapeyron.∂lnϕ_cache(model, p, T, z, Val{false}())
+        @test Clapeyron.VT_fugacity_coefficient(model, V, T, z) ≈ φ
+        @test Clapeyron.VT_fugacity_coefficient!(cache, model, V, T, z) ≈ φ
+    end
+end

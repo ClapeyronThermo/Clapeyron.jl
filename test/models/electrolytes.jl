@@ -21,7 +21,23 @@
     @testset "Schreckenberg" begin
         system = Schreckenberg(["water"],["sodium","chloride"])
         @test Clapeyron.dielectric_constant(system, 1.8e-5 , T, w, Z) ≈ 77.9800485493879 rtol = 1e-6
-    end 
+    end
+
+    @testset "TPolyRSP" begin
+        system = TPolyRSP(["water","methanol"],["sodium","chloride"])
+        @test Clapeyron.dielectric_constant(system, V, T, [0.5,0.4,0.05,0.05], [0,0,1,-1]) ≈ 57.93779889532148 rtol = 1e-6
+        vol = """
+        Clapeyron Database File,,
+        TPolyRSP Like Parameters,,
+        species,vol
+        water,1.0
+        methanol,2.0
+        """
+        system = TPolyRSP(["water","methanol"],["sodium","chloride"]; userlocations = [vol])
+        @test Clapeyron.dielectric_constant(system, V, T, [0.5,0.4,0.05,0.05], [0,0,1,-1]) ≈ 50.12615599709853 rtol = 1e-6
+        @test_throws ArgumentError TPolyRSP(["water","methanol"],["sodium","chloride"]; userlocations = [replace(vol, "methanol,2.0\n" => "")])
+        @test_throws ArgumentError TPolyRSP(["water","hexane"],["sodium","chloride"])
+    end
 
     @testset "ePCSAFT" begin
         system = ePCSAFT(["water"],["sodium","chloride"])

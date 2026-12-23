@@ -302,6 +302,7 @@ include("models/Electrolytes/RSP/ConstRSP.jl")
 include("models/Electrolytes/RSP/ZuoFurst.jl")
 include("models/Electrolytes/RSP/Schreckenberg.jl")
 include("models/Electrolytes/RSP/LinMixRSP.jl")
+include("models/Electrolytes/RSP/TPolyRSP.jl")
 
 include("models/Electrolytes/Ion/Born.jl")
 include("models/Electrolytes/Ion/DH.jl")
