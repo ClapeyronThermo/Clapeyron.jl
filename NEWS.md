@@ -10,6 +10,7 @@
 
 ## Bug fixes
 
+- `VT_fugacity_coefficient`: fix bug introduced in last release.
 - `tpd`: `di` is used as the tangent plane (it was overwritten by the plane of the feed).
 - `tpd`: the second-order stage evaluates the objective and its gradient at the current point, and returns the values and volumes of the returned compositions.
 - `tpd` and `Clapeyron.∂lnϕ_cache` work with `BigFloat` inputs.
