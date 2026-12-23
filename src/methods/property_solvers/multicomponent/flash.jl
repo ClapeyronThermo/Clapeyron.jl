@@ -156,10 +156,16 @@ end
 
 #constructor for single phase
 function FlashResult(model::EoSModel,p::Number,T::Number,z;phase = :unknown)
-    ∑z = sum(z)
+    _∑z = sum(z)
+    v = if length(z) == 1
+        volume(model,p,T;phase = phase)*one(_∑z)
+    else
+        volume(model,p,T,z;phase = phase)/_∑z
+    end
+    ∑z = _∑z*one(v)
     comps = [z ./ ∑z]
-    volumes = [volume(model,p,T,z;phase = phase)/∑z]
-    β = [∑z*one(eltype(volumes))]
+    volumes = [v]
+    β = [∑z]
     vapour_phase_index = if is_liquid(phase)
         -1
     elseif is_vapour(phase)

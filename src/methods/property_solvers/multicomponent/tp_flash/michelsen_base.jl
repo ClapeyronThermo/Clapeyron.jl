@@ -361,8 +361,13 @@ function pt_flash_x0(model,p,T,n,method = GeneralizedXYFlash(),non_inx = FillArr
     lle = is_liquid(phasex) && is_liquid(phasey)
     vapour_idx = lle ? -1 : 2
     data = FlashData(p,T,zero(T),vapour_idx)
+    resize!(K,2)
+    resize!(lnK,2)
+    volumes,fractions = K,lnK
+    volumes .= (volx,voly)
+    fractions .= (βl,βv)
     #has_a_res(model) && is_liquid(VT_identify_phase(model,voly,T,y)) && (voly = Rgas(model)*T/p)
-    r = FlashResult(SA[x,y],SA[βl,βv],SA[volx,voly],data)
+    r = FlashResult([x,y],fractions,volumes,data)
     return r
 end
 

@@ -871,12 +871,12 @@ end
 function px_flash_pure(model,p,x,z,spec::F,T0 = nothing,verbose = false) where F
     T,new_phase,data = Tproperty_pure(model,p,x,z,spec,:unknown,T0,verbose)
     βv,vl,vv = data
-    ∑z = sum(z)
-    x1 = SVector(1.0*one(∑z))
+    ∑z = sum(z)*one(vv)*1.0
+    x1 = z isa Number ? SA[one(∑z)] : one.(z) .* one(∑z)
     TT = Base.promote_eltype(model,p,x,z)
 
     if is_liquid(new_phase) || is_vapour(new_phase)
-        return FlashResult(model,p,T,SA[∑z*one(p)*one(T)],phase = new_phase)
+        return FlashResult(model,p,T,x1,phase = new_phase)
     end
 
     if new_phase == :eq
@@ -912,12 +912,12 @@ end
 function tx_flash_pure(model,T,x,z,spec::F,P0 = nothing,verbose = false) where F
     p,new_phase,data = Pproperty_pure(model,T,x,z,spec,:unknown,P0,verbose)
     βv,vl,vv = data
-    ∑z = sum(z)
-    x1 = SA[1.0*one(∑z)]
+    ∑z = sum(z)*one(vv)*1.0
+    x1 = z isa Number ? SA[one(∑z)] : one.(z) .* one(∑z)
     TT = Base.promote_eltype(model,T,x,z)
 
     if is_liquid(new_phase) || is_vapour(new_phase)
-        return FlashResult(model,p,T,SA[∑z*one(p)*one(T)],phase = new_phase)
+        return FlashResult(model,p,T,x1,phase = new_phase)
     end
 
     if new_phase == :eq
@@ -937,18 +937,18 @@ function qflash_pure(model,spec::F,x,βv,z) where F
     else
         throw(ArgumentError("invalid specification for qflash_pure: $spec"))
     end
-    ∑z = sum(z)
-    x1 = SA[1.0]
+    ∑z = sum(z)*one(vv)*1.0
+    x1 = z isa Number ? SA[one(∑z)] : one.(z) .* one(∑z)
 
     #over critical point, or bad input
     if !isfinite(βv) || !isfinite(p) || !isfinite(T)
         return FlashResultInvalid(x1,βv)
     elseif isone(primalval(βv))
         g,_ = modified_gibbs(model,p,T,x1,:vapour,vv)
-        return FlashResult([x1],[∑z*oneunit(vv)],[vv],FlashData(p,T,g,1))
+        return FlashResult([x1],[∑z],[vv],FlashData(p,T,g,1))
     elseif iszero(primalval(βv))
         g,_ = modified_gibbs(model,p,T,x1,:liquid,vl)
-        return FlashResult([x1],[∑z*oneunit(vv)],[vl],FlashData(p,T,g,-1))
+        return FlashResult([x1],[∑z],[vl],FlashData(p,T,g,-1))
     elseif βv < 0 || βv > 1
         throw(error("invalid specification of vapour fraction, it must be between 0 and 1."))
     else

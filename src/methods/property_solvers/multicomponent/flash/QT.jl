@@ -109,8 +109,7 @@ function qt_flash(model,β,_T,_z,method::FlashMethod)
     check_arraysize(model,z)
 
     if z isa SingleComp || length(model) == 1
-        z1 = SVector(z[1])
-        result1 = qflash_pure(model,temperature,T,β,z1)
+        result1 = qflash_pure(model,temperature,T,β,z)
         return result1
     end
 

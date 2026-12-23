@@ -123,8 +123,7 @@ function qp_flash(model,β,_p,_z,method::FlashMethod)
         method_r,z_r = method,z
     end
     if length(model_r) == 1
-        z1r = SVector(z_r[1])
-        result1r = qflash_pure(model_r,pressure,p,β,z1r)
+        result1r = qflash_pure(model_r,pressure,p,β,z_r)
         return index_expansion(result1r,idx_r)
     end
 

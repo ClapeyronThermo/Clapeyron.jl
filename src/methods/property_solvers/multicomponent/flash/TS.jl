@@ -30,9 +30,8 @@ function ts_flash(model,_T,_s,_z,method::FlashMethod)
     check_arraysize(model,z)
     
     if z isa SingleComp || length(model) == 1
-        z1 = SVector(z[1])
         P0 = hasfield(typeof(method),:p0) ? method.p0 : nothing
-        result1r = tx_flash_pure(model,T,s,z1,entropy,P0,get_verbosity(method))
+        result1r = tx_flash_pure(model,T,s,z,entropy,P0,get_verbosity(method))
         return result1r
     end
     
@@ -46,9 +45,8 @@ function ts_flash(model,_T,_s,_z,method::FlashMethod)
     end
 
     if length(model_r) == 1
-        z1r = SVector(z_r[1])
         P0 = hasfield(typeof(method),:p0) ? method.p0 : nothing
-        result1 = tx_flash_pure(model_r,T,s,z1r,entropy,P0,get_verbosity(method))
+        result1 = tx_flash_pure(model_r,T,s,z_r,entropy,P0,get_verbosity(method))
         return index_expansion(result1,idx_r)
     end
 
