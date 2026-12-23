@@ -71,7 +71,7 @@ default_ignore_missing_singleparams(::Type{BMAlpha}) = ["Vc"]
     return α
 end
 
-@inline α_m_BM(model::RKModel,::BMAlphaModel,i) = (0.480,1.547,-0.176)
+@inline α_m_BM(model::RKModel,::BMAlphaModel,i) = (0.480,1.574,-0.176)
 @inline α_m_BM(model::PRModel,::BMAlphaModel,i) = (0.37464,1.54226,-0.26992)
 @inline α_m_BM(model::vdWModel,::BMAlphaModel,i) = (0.4998,1.5928,0.19563,0.025)
 α_m_BM(model::DeltaCubicModel,::BMAlphaModel,i) = α_m_leibovici(model,i)

@@ -14,7 +14,10 @@ Only two phases are supported. If `K0` is `nothing`, it will be calculated via t
 - `K_tol`: tolerance to stop the calculation.
 - `ss_iters`: number of Successive Substitution iterations to perform.
 - `nacc`: accelerate successive substitution method every nacc steps. Should be an integer bigger than 3. Set to 0 for no acceleration.
-- `second_order`: whether to solve the Gibbs energy minimization using the analytical hessian or not.
+- `second_order`: method used to minimize the Gibbs energy when successive substitution has not converged after
+  `ss_iters` iterations: a quasi-Newton (BFGS) method if `false` (default), Newton's method in the mole numbers of both
+  phases if `true`. Newton's method evaluates second derivatives of the model in every iteration, and also converges
+  when a component is present in a phase in trace amounts.
 - `noncondensables`: arrays with names (strings) of components non allowed on the liquid phase. In the case of LLE equilibria, corresponds to the `x` phase.
 - `nonvolatiles`: arrays with names (strings) of components non allowed on the vapour phase. In the case of LLE equilibria, corresponds to the `y` phase.
 - `flash_result::FlashResult`: can be provided instead of `x0`,`y0` and `vol0` for initial guesses.
@@ -48,6 +51,17 @@ This value is still useful, but some care is needed while handling this result. 
 1.  "trivial" result: No separation could be done, and the flash procedure converged to the trivial result `K .= 1`.
     The phase is still identified (so the active phase can still be identified as liquid or vapour), no incipient phase could be found.
     In this case, `all(isone,K) == true`.
+
+# Extended help
+
+## Newton's method (`second_order = true`)
+
+The Gibbs energy of the two phases is minimized in the mole numbers of both phases [1, 2]. For each component, the amount in the phase that holds most of it follows from the material balance [1, 3], so the amount of a component that is a trace in a phase is a variable itself, not the difference of two nearly equal amounts. Each Newton step uses a modified Cholesky factorization of the hessian, which gives a descent direction where the hessian is not positive definite, and a backtracking line search on the Gibbs energy. The method converges when the largest difference of `ln f̂ᵢ` between the phases is below `K_tol`; otherwise, the result is built from its last iterate, after at most 100 steps. With `ss_iters = 0`, it starts from the Rachford-Rice split of the initial K-values. With `noncondensables` or `nonvolatiles`, Newton's method works in the vapour mole numbers instead.
+
+## References
+1. Michelsen, M.L. (1982). The isothermal flash problem. Part II. Phase-split calculation. Fluid Phase Equilibria, 9(1), 21-40. [doi:10.1016/0378-3812(82)85002-4](https://doi.org/10.1016/0378-3812(82)85002-4)
+2. Michelsen, M.L., & Mollerup, J.M. (2007). Thermodynamic Models: Fundamentals & Computational Aspects (2nd ed.), chapter 11. Tie-Line Publications.
+3. Hammer, M. (2025). Thermodynamic equilibrium algorithms - Reimplemented in a new framework. Thermopack memo. <https://github.com/thermotools/thermopack/blob/main/docs/memo/flash/flash.pdf>
 """
 struct MichelsenTPFlash{T} <: TPFlashMethod
     equilibrium::Symbol
@@ -436,33 +450,43 @@ function tp_flash_michelsen(model_full::EoSModel, p, T, z_full, method = Michels
     if error_lnK > K_tol && it == itss && status == RREq && use_opt_solver
         verbose && @info "$error(lnK) > $K_tol, solving via non-linear system"
 
-        nx = similar(K)
-        ny = similar(K)
-        ny_var0 = y[in_equilibria] * β
-        update_nxy!(nx,ny,ny_var0,z,non_inx,non_iny)
-        in_eq = (in_equilibria,non_inx,non_iny)
-        caches = (nx,ny,vcache,dlnϕ_cache,in_eq,phases)
-        flash_obj = michelsen_optimization_obj(model,p,T,z,caches)
-        ub = similar(ny_var0)
-        ub .= @view z[in_equilibria]
-        lb = similar(ny_var0)
-        lb .= 0
-        opt_options = OptimizationOptions(f_abstol = 0.0,f_reltol = 0.0,g_reltol = K_tol,g_abstol = 1e-8,maxiter = 100)
-        if second_order
-            sol = Solvers.optimize(flash_obj, ny_var0, LineSearch(Newton2(ny_var0),Solvers.BoundedLineSearch(lb,ub)),opt_options)
+        if second_order && all(in_equilibria)
+            #Newton's method in the mole numbers of both phases. Without successive substitution, it starts from the
+            #Rachford-Rice split of the initial K-values (with x0 and y0, the K-values of one update from them).
+            it == 0 && update_rr!(x,y,RR,β_result)
+            S = sum(z)
+            vols = TT[something(volx,NaN),something(voly,NaN)]
+            multiphase_newton!(model,p,T,z,[x,y],[(1 - β)*S,β*S],vols,collect(phases);g_abstol = K_tol,verbose)
+            vcache[] = (vols[1],vols[2])
         else
-            sol = Solvers.optimize(flash_obj, ny_var0, LineSearch(Solvers.BFGS(),Solvers.BoundedLineSearch(lb,ub,0.75,Static(1.0))),opt_options)
+            nx = similar(K)
+            ny = similar(K)
+            ny_var0 = y[in_equilibria] * β
+            update_nxy!(nx,ny,ny_var0,z,non_inx,non_iny)
+            in_eq = (in_equilibria,non_inx,non_iny)
+            caches = (nx,ny,vcache,dlnϕ_cache,in_eq,phases)
+            flash_obj = michelsen_optimization_obj(model,p,T,z,caches)
+            ub = similar(ny_var0)
+            ub .= @view z[in_equilibria]
+            lb = similar(ny_var0)
+            lb .= 0
+            opt_options = OptimizationOptions(f_abstol = 0.0,f_reltol = 0.0,g_reltol = K_tol,g_abstol = 1e-8,maxiter = 100)
+            if second_order
+                sol = Solvers.optimize(flash_obj, ny_var0, LineSearch(Newton2(ny_var0),Solvers.BoundedLineSearch(lb,ub)),opt_options)
+            else
+                sol = Solvers.optimize(flash_obj, ny_var0, LineSearch(Solvers.BFGS(),Solvers.BoundedLineSearch(lb,ub,0.75,Static(1.0))),opt_options)
+            end
+            #= TODO: do something with the values of the optimization procedure
+            if abs(sol.info.fx) <= 4*eps(eltype(K))
+
+            elseif sol.info.fx > sol.info.f0 + 4*eps(eltype(K))
+
+            end =#
+            ny_var = Solvers.x_sol(sol)
+            update_nxy!(nx,ny,ny_var,z,non_inx,non_iny)
+            x .= nx ./ sum(nx)
+            y .= ny ./ sum(ny)
         end
-        #= TODO: do something with the values of the optimization procedure
-        if abs(sol.info.fx) <= 4*eps(eltype(K))
-
-        elseif sol.info.fx > sol.info.f0 + 4*eps(eltype(K))
-
-        end =#
-        ny_var = Solvers.x_sol(sol)
-        update_nxy!(nx,ny,ny_var,z,non_inx,non_iny)
-        x .= nx ./ sum(nx)
-        y .= ny ./ sum(ny)
         K .= y ./ x
         β_result = rachfordrice(RR; verbose, K_tol)
         β = β_result.V

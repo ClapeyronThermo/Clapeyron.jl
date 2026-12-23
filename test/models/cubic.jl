@@ -58,7 +58,13 @@
 
         @testset "RK w/ BMAlpha" begin
             system = RK(["ethane","undecane"];alpha = BMAlpha)
-            @test Clapeyron.a_res(system, V, T, z) ≈ -1.2569334957019538 rtol = 1e-6
+            @test Clapeyron.a_res(system, V, T, z) ≈ -1.2637036330429092 rtol = 1e-6
+
+            #below Tc, this is the Soave (1972) alpha: m = 0.480 + 1.574ω - 0.176ω^2
+            crit = (;Tc = [500.0], Pc = [3.0e6], Mw = [100.0], acentricfactor = [0.5])
+            pure = RK(["a"];alpha = BMAlpha,userlocations = crit,alpha_userlocations = crit)
+            m = 0.480 + 1.574*0.5 - 0.176*0.5^2
+            @test Clapeyron.α_function(pure, V, 350.0, z1)[1] ≈ (1 + m*(1 - sqrt(0.7)))^2 rtol = 1e-12
         end
 
         @testset "RK w/ PenelouxTranslation" begin
@@ -123,7 +129,15 @@
 
         @testset "PR78" begin
             system = PR78(["ethane","undecane"])
-            @test Clapeyron.a_res(system, V, T, z) ≈ -1.246271020258271 rtol = 1e-6
+            @test Clapeyron.a_res(system, V, T, z) ≈ -1.2480164309343982 rtol = 1e-6
+
+            #Robinson and Peng (1978), ω > 0.491: m = 0.379642 + 1.48503ω - 0.164423ω^2 + 0.016666ω^3
+            crit = (;Tc = [700.0], Pc = [1.5e6], Mw = [300.0], acentricfactor = [1.0])
+            heavy = PR78(["heavy"];userlocations = crit)
+            m = 0.379642 + 1.48503 - 0.164423 + 0.016666
+            @test Clapeyron.α_function(heavy, V, 490.0, z1)[1] ≈ (1 + m*(1 - sqrt(0.7)))^2 rtol = 1e-12
+            #definition of the acentric factor: psat/pc = 10^(-1 - ω) at Tr = 0.7
+            @test saturation_pressure(heavy, 490.0)[1]/1.5e6 ≈ 0.01 rtol = 1e-3
         end
 
         @testset "VTPR" begin
