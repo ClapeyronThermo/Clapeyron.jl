@@ -40,23 +40,23 @@ end
 salt_compositions(m::Union{ISElectrolyteIdealWrapper,MeanIonicApproach},z) = salt_compositions(m.salt,z) 
 ion_compositions(m::Union{ISElectrolyteIdealWrapper,MeanIonicApproach},z) = ion_compositions(m.salt,z) 
 
-function MeanIonicApproach(model::ESElectrolyteModel;salts = nothing)
+function MeanIonicApproach(model::ISElectrolyteModel;salts = nothing)
     salt = SaltParam(model,salts)
     components = salt.implicit_components
     return MeanIonicApproach(components,model,salt)
 end
 
-function PT_property(model::ESElectrolyteModel,p,T,z,phase,threaded,vol0,f::F,vol::V) where {F,V}
+function PT_property(model::ISElectrolyteModel,p,T,z,phase,threaded,vol0,f::F,vol::V) where {F,V}
     w = ion_compositions(model,z)
     PT_property(model.model,p,T,w,phase,threaded,vol0,f,vol)
 end
 
-function VT_pressure(model::ESElectrolyteModel,V,T,z)
+function VT_pressure(model::ISElectrolyteModel,V,T,z)
     w = ion_compositions(model,z)
     return VT_pressure(model.model,V,T,w)
 end
 
-function identify_phase(model::ESElectrolyteModel, p::Number, T, z=SA[1.]; vol0=nothing, vol = nothing)
+function identify_phase(model::ISElectrolyteModel, p::Number, T, z=SA[1.]; vol0=nothing, vol = nothing)
     w = ion_compositions(model,z)
     es_model = model.model
     _vol = vol === nothing || isnan(vol) ? volume(es_model,p,T,w;vol0) : vol
