@@ -876,7 +876,9 @@ function px_flash_pure(model,p,x,z,spec::F,T0 = nothing,verbose = false) where F
     TT = Base.promote_eltype(model,p,x,z)
 
     if is_liquid(new_phase) || is_vapour(new_phase)
-        return FlashResult(model,p,T,x1,phase = new_phase)
+        _1ph_res = FlashResult(model,p,T,x1,phase = new_phase)
+        _1ph_res.fractions[1] = ∑z
+        return _1ph_res
     end
 
     if new_phase == :eq
@@ -917,7 +919,9 @@ function tx_flash_pure(model,T,x,z,spec::F,P0 = nothing,verbose = false) where F
     TT = Base.promote_eltype(model,T,x,z)
 
     if is_liquid(new_phase) || is_vapour(new_phase)
-        return FlashResult(model,p,T,x1,phase = new_phase)
+        _1ph_res = FlashResult(model,p,T,x1,phase = new_phase)
+        _1ph_res.fractions[1] = ∑z
+        return _1ph_res
     end
 
     if new_phase == :eq
