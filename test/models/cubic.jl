@@ -58,7 +58,13 @@
 
         @testset "RK w/ BMAlpha" begin
             system = RK(["ethane","undecane"];alpha = BMAlpha)
-            @test Clapeyron.a_res(system, V, T, z) ≈ -1.2569334957019538 rtol = 1e-6
+            @test Clapeyron.a_res(system, V, T, z) ≈ -1.2637036330429092 rtol = 1e-6
+
+            #below Tc, this is the Soave (1972) alpha: m = 0.480 + 1.574ω - 0.176ω^2
+            crit = (;Tc = [500.0], Pc = [3.0e6], Mw = [100.0], acentricfactor = [0.5])
+            pure = RK(["a"];alpha = BMAlpha,userlocations = crit,alpha_userlocations = crit)
+            m = 0.480 + 1.574*0.5 - 0.176*0.5^2
+            @test Clapeyron.α_function(pure, V, 350.0, z1)[1] ≈ (1 + m*(1 - sqrt(0.7)))^2 rtol = 1e-12
         end
 
         @testset "RK w/ PenelouxTranslation" begin
