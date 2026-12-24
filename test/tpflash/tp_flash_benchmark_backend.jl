@@ -19,9 +19,10 @@ Backend optimization hook for the TP-flash benchmark.
 Returns `(best_u, best_y)` for the provided scalar objective.
 
 Supported backends:
-- `:rdex`  -> `Clapeyron.Solvers.RDEx` (ask–tell, supports stagnation early stop)
-- `:sass`  -> `Clapeyron.Solvers.SASS` (ask–tell, supports stagnation early stop)
-- `:bbo`   -> `BlackBoxOptim.bboptimize` (batch optimizer, uses `MaxFuncEvals`)
+
+  - `:rdex`  -> `Clapeyron.Solvers.RDEx` (ask–tell, supports stagnation early stop)
+  - `:sass`  -> `Clapeyron.Solvers.SASS` (ask–tell, supports stagnation early stop)
+  - `:bbo`   -> `BlackBoxOptim.bboptimize` (batch optimizer, uses `MaxFuncEvals`)
 
 This indirection exists because (per project workflow) switching metaheuristics is
 done by hacking source code. Edit this file if you want to change the mapping
@@ -38,7 +39,7 @@ function tpflash_optimize(
     time_limit::Float64,
     stagnation_evals::Int,
     stagnation_tol::Float64,
-    verbose::Bool=false,
+    verbose::Bool = false,
 )
     if backend == :sass
         algo = Clapeyron.Solvers.SASS(population_size, fe_max, lb, ub; seed, stagnation_evals, stagnation_tol)
@@ -58,16 +59,16 @@ function tpflash_optimize(
 
         res = BlackBoxOptim.bboptimize(
             objective;
-            SearchRange=ranges,
-            NumDimensions=length(lb),
-            MaxFuncEvals=fe_max,
-            MaxTime=max_time,
-            PopulationSize=population_size,
-            RandomSeed=seed,
-            TraceMode=verbose ? :verbose : :silent,
+            SearchRange = ranges,
+            NumDimensions = length(lb),
+            MaxFuncEvals = fe_max,
+            MaxTime = max_time,
+            PopulationSize = population_size,
+            RandomSeed = seed,
+            TraceMode = verbose ? :verbose : :silent,
             # Best-effort mapping of stagnation controls (not strictly equivalent to RDEx):
-            MaxStepsWithoutProgress=stagnation_evals > 0 ? stagnation_evals : 0,
-            MinDeltaFitnessTolerance=stagnation_tol,
+            MaxStepsWithoutProgress = stagnation_evals > 0 ? stagnation_evals : 0,
+            MinDeltaFitnessTolerance = stagnation_tol,
         )
         return BlackBoxOptim.best_candidate(res), Float64(BlackBoxOptim.best_fitness(res))
     else

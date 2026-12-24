@@ -8,7 +8,7 @@ function get_population!(x::AbstractMatrix, lb::AbstractVector, ub::AbstractVect
     return x
 end
 
-get_population(dims::Tuple{Int,Int}, lb::AbstractVector, ub::AbstractVector, rng::AbstractRNG = Random.GLOBAL_RNG) =
+get_population(dims::Tuple{Int, Int}, lb::AbstractVector, ub::AbstractVector, rng::AbstractRNG = Random.GLOBAL_RNG) =
     get_population!(Matrix{Float64}(undef, dims...), lb, ub, rng)
 
 function confine!(s::AbstractMatrix{T}, x::AbstractMatrix{T}, lb::AbstractVector{T},
