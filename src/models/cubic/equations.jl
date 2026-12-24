@@ -906,6 +906,15 @@ function tp_flash_fast_K0!(K,model::CubicModel,p,T,z)
     end
 end
 
+#the composition derivatives of ln φ of a cubic are cheap: fewer successive substitution steps, then Newton's method.
+#Not for splits with noncondensables or nonvolatiles, whose Newton stage is another method.
+function init_preferred_method(method::typeof(tp_flash),model::CubicModel,kwargs)
+    eos_method = invoke(init_preferred_method,Tuple{typeof(tp_flash),EoSModel,Any},method,model,kwargs)
+    eos_method isa MichelsenTPFlash || return eos_method
+    (haskey(kwargs,:noncondensables) || haskey(kwargs,:nonvolatiles)) && return eos_method
+    return MichelsenTPFlash(;merge((ss_iters = 15,second_order = true),kwargs)...)
+end
+
 function vdw_tv_mix(Tc,Vc,z)
     Tm = zero(first(Tc)+first(Vc))
     Vm = zero(eltype(Vc))

@@ -96,12 +96,13 @@
 
     @testset "MichelsenTPFlash, second_order = true" begin
         #PR butane/water: without successive substitution, the Newton stage starts from the Rachford-Rice split of the
-        #Wilson K-values and converges to the split of the default method
+        #Wilson K-values (stability = false: by default the stability test decides this state, and the split starts from
+        #its stationary point) and converges to the split of the default method
         model = PR(["butane", "water"])
         Clapeyron.set_k!(model, symk(2, [(1,2) => 0.48]))
         local p, T, z = 1e5, 300.0, [0.5, 0.5]
         ref = Clapeyron.tp_flash2(model, p, T, z, MichelsenTPFlash())
-        r = Clapeyron.tp_flash2(model, p, T, z, MichelsenTPFlash(second_order = true, ss_iters = 0))
+        r = Clapeyron.tp_flash2(model, p, T, z, MichelsenTPFlash(second_order = true, ss_iters = 0, stability = false))
         (x, y), (vx, vy) = r.compositions, r.volumes
         lnfx = log.(x .* fugacity_coefficient(model, p, T, x; phase = :liquid, vol0 = vx))
         lnfy = log.(y .* fugacity_coefficient(model, p, T, y; phase = :vapour, vol0 = vy))
@@ -109,7 +110,7 @@
         @test r.data.g ≈ ref.data.g rtol = 1e-10
         @test r.fractions ≈ ref.fractions rtol = 1e-7
         #the stage converges to K_tol, not to a fixed tolerance: about 3e-12, the rounding level of this state
-        r = Clapeyron.tp_flash2(model, p, T, z, MichelsenTPFlash(second_order = true, ss_iters = 0, K_tol = 1e-12))
+        r = Clapeyron.tp_flash2(model, p, T, z, MichelsenTPFlash(second_order = true, ss_iters = 0, stability = false, K_tol = 1e-12))
         (x, y), (vx, vy) = r.compositions, r.volumes
         lnfx = log.(x .* fugacity_coefficient(model, p, T, x; phase = :liquid, vol0 = vx))
         lnfy = log.(y .* fugacity_coefficient(model, p, T, y; phase = :vapour, vol0 = vy))
