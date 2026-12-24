@@ -68,7 +68,7 @@ function equilibrium_conditions(model::ReactiveAqModel,F,p,T,n0,ξ,ν,Keq)
         μref[iprod_chrg] = chemical_potential(model.eosmodel,p,T,zref)[iprod_chrg]
 
         # 3. Neutral species
-        ineutral = findall(x->model.eosmodel.charge[x] == 0,1:nspecies)
+        ineutral = findall(x->ν[x,i]!=0 && model.eosmodel.charge[x] == 0,1:nspecies)
         for j in ineutral
             zref = ones(nspecies).*1e-30
             zref[j] = 0.01801528*abs(ν[j,i])
@@ -80,7 +80,8 @@ function equilibrium_conditions(model::ReactiveAqModel,F,p,T,n0,ξ,ν,Keq)
 
         a = exp.((μmix .- μref)./R̄./T)
 
-        F[i] = sum(log.(a).*ν[:,i]) - log(Keq[i])
+        #species with ν = 0 can have log(a) = ±Inf, so they have to be skipped
+        F[i] = sum(ν[j,i]*log(a[j]) for j in 1:nspecies if ν[j,i] != 0) - log(Keq[i])
     end
     return F
 end

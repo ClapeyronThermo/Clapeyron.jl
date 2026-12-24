@@ -15,9 +15,18 @@ end
 
 function equilibrium_conditions(model::ReactiveModel,F,p,T,n0,ξ,ν,Keq,μ_ref)
     n = n0+ν*ξ
-    a = activity_impl(model.eosmodel,p,T,n,μ_ref,:unknown,:unknown,true,nothing)
+    a = reactive_activity(model.eosmodel,p,T,n,μ_ref)
     F[1:end] = sum(log.(a).*ν,dims=1) - log.(Keq)
     return F
+end
+
+function reactive_activity(model,p,T,n,μ_ref)
+    γmodel = __γ_unwrap(model)
+    if γmodel isa ActivityModel
+        #activity models define γ relative to the pure liquid, no reference potential is needed.
+        return activity_coefficient(γmodel,p,T,n) .* n ./ sum(n)
+    end
+    return activity_impl(model,p,T,n,μ_ref,:unknown,:unknown,true,nothing)
 end
 
 function x0_equilibrium_conditions(model::ReactiveEoSModel,p,T,n0)
