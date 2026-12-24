@@ -106,8 +106,6 @@ function lnϕ(model::EoSModel, p, T, z=SA[1.],cache = nothing;
             lnϕ_vec = similar(z,TT)
         end
 
-        is_idealmodel(model) && return (fill!(lnϕ_vec,0.0),vol)
-
         μ_res = VT_chemical_potential_res!(lnϕ_vec, model, vol, T, z)
         if ismutable(μ_res)
             lnϕ_out = μ_res
@@ -169,8 +167,7 @@ end
 
 #ideal models: ψ_res = 0, so μ_res, p_res, H and ∂(p_res/RT)/∂T are zero. nH is the size of H.
 function __rhovec_hessian_ideal(nc, T, rhovec, cache, nH)
-    TT = Base.promote_eltype(model, T, rhovec)
-    nc = length(model)
+    TT = Base.promote_eltype(T, rhovec)
     if cache === nothing
         μ_res = zeros(TT, nc)
         H = zeros(TT,(nH, nH))
@@ -334,7 +331,7 @@ function ∂lnϕ∂n∂P(model::EoSModel, p, T, z=SA[1.], cache = ∂lnϕ_cache(
         end
     end
 
-    nc = length(cache.scratch)
+    nc = length(z)
     if cache === nothing
         rhovec = z ./ vol
     else
@@ -369,7 +366,7 @@ function ∂lnϕ∂P(model::EoSModel, p, T, z=SA[1.], cache = ∂lnϕ_cache(mode
         end
     end
 
-    nc = length(cache.scratch)
+    nc = length(z)
     RT = Rgas(model)*T
     pᵣ(x) = pressure_res(model, 1.0, T, @view(x[1:nc]))/RT
     ρt = sum(z)/vol
@@ -410,7 +407,7 @@ function ∂lnϕ∂T(model::EoSModel, p, T, z=SA[1.], cache = ∂lnϕ_cache(mode
     
     if is_idealmodel(model)
         if cache isa ∂lnϕCache
-            return fill!(cache.∂lnϕ∂P, 0), vol
+            return fill!(cache.∂lnϕ∂T, 0), vol
         else
             TT = Base.promote_eltype(model, p, T, z)
             nz = length(z)
@@ -419,9 +416,6 @@ function ∂lnϕ∂T(model::EoSModel, p, T, z=SA[1.], cache = ∂lnϕ_cache(mode
     end
 
     if cache === nothing
-        if is_idealmodel(model)
-            
-        end
         rhovec = z ./ vol
     else
         nz = length(z)
@@ -590,7 +584,6 @@ function lnf(model, V, T, z,cache = nothing)
     logZp = log(V/RT/n)
     nc = length(z)
     if cache isa ∂lnϕCache
-        lnf = cache.lnϕ
         if nc == 1
             lnf1,p = VT_lnf_pure(model,V,T)
             lnf[1] = lnf1

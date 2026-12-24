@@ -60,7 +60,7 @@ function identify_phase(model::ISElectrolyteModel, p::Number, T, z=SA[1.]; vol0=
     w = ion_compositions(model,z)
     es_model = model.model
     _vol = vol === nothing || isnan(vol) ? volume(es_model,p,T,w;vol0) : vol
-    return identify_phase(es_model,p,T,w;vol)
+    return identify_phase(es_model,p,T,w;vol = _vol)
 end
 
 #=
@@ -101,16 +101,17 @@ salt_mat(model::MeanIonicApproach) = salt_mat(model.salt)
 
 mw(model::MeanIonicApproach) = transpose(salt_mat(model))*mw(model.model)
 
+#=
 function a_res(model::MeanIonicApproach,V,T,w)
     x = ion_compositions(model,w)
     Δmix = (sum(xlogx,x) - sum(xlogx,w))/sum(w)
     return a_res(model.model,V,T,x) + Δmix
 end
 
-lb_volume(model::MeanIonicApproach,T,z) = lb_volume(model,T,ion_compositions(model,z))
+lb_volume(model::MeanIonicApproach,T,z) = lb_volume(model.model,T,ion_compositions(model,z))
 
-T_scale(model::MeanIonicApproach,z) = T_scale(model,ion_compositions(model,z))
-
+T_scale(model::MeanIonicApproach,z) = T_scale(model.model,ion_compositions(model,z))
+=#
 #=
 lnϕ interface of MeanIonicApproach. With x = S*y (columns of S add to one):
  
@@ -179,37 +180,25 @@ function lnϕ(model::MeanIonicApproach, p, T, z=SA[1.], cache = nothing;
             vol0=nothing,
             threaded = true,
             vol = volume(model,p,T,z;phase,vol0,threaded))
-    
-    ns = length(z)
 
-    if cache isa isa ∂lnϕCache
-        tmp0 = vec(cache.result.derivs[2])
-        tmp = @view tmp0[1:ns]
-        x = to_ion!(tmp,model.salt,z)
+    ns = length(z)
+    if cache isa ∂lnϕCache
+        x = @view cache.∂lnϕ∂P[1:length(model.model)]
+        to_ion!(x,model.salt,z)
+        ion_cache = cache
+        out = @view cache.scratch[1:ns]
     else
         x = to_ion(model.salt,z)
+        ion_cache = nothing
+        out = cache isa AbstractVector ? cache : zeros(Base.promote_eltype(model.model,p,T,z,vol),ns)
     end
 
-    ion_cache = cache isa ∂lnϕCache ? cache : nothing
     lnϕx,_ = lnϕ(model.model,p,T,x,ion_cache;vol)
-    TT = Base.promote_eltype(model.model,p,T,z)
-
-    out = if cache isa AbstractVector
-        @view cache[1:ns]
-    elseif cache isa ∂lnϕCache
-        @view cache.scratch[1:ns]
-    else
-        zeros(TT,ns)
-    end
-    
-    salt_lnϕ!(out,salt_mat(model),lnϕx,x,z), vol
-    if cache isa ∂lnϕCache 
-        lnϕz = @view lnϕx[1:ns]
-        lnϕz .= out
-    else
-        lnϕz = out
-    end
-    return lnϕz
+    salt_lnϕ!(out,salt_mat(model),lnϕx,x,z)
+    cache isa ∂lnϕCache || return out,vol
+    lnϕz = @view lnϕx[1:ns]
+    lnϕz .= out
+    return lnϕz,vol
 end
 
 function ∂lnϕ∂n∂P(model::MeanIonicApproach, p, T, z=SA[1.], cache = ∂lnϕ_cache(model,p,T,z,Val{false}());
@@ -282,25 +271,25 @@ function modified_∂lnϕ∂n(model::MeanIonicApproach, p, T, z, cache; phase = 
 end
 
 function tpd_lnϕ_and_v!(cache,wrapper::MeanIonicApproach,p,T,w,vol0,first_iter = false,phase = :liquid,_vol = nothing)
-    w = ion_compositions(model,z)
-    lnϕw,v,first_iter = tpd_lnϕ_and_v!(cache,wrapper.model,p,T,w,vol0,first_iter,phase,_vol)
-
-    ns = length(z)
-    if cache === nothing
-        out = similar(lnϕw,ns)
+    if cache isa ∂lnϕCache
+        x = @view cache.∂lnϕ∂P[1:length(wrapper.model)]
+        to_ion!(x,wrapper.salt,w)
     else
-        tmp0 = vec(cache.result.derivs[2])
-        out = @view tmp0[1:ns]
+        x = to_ion(wrapper.salt,w)
     end
+    lnϕx,v,first_iter = tpd_lnϕ_and_v!(cache,wrapper.model,p,T,x,vol0,first_iter,phase,_vol)
 
-    salt_lnϕ!(out,salt_mat(model),lnϕw,w,z)
-    if cache isa ∂lnϕCache 
-        lnϕz = @view lnϕx[1:ns]
-        lnϕz .= out
+    ns = length(w)
+    if cache isa ∂lnϕCache
+        out = @view cache.scratch[1:ns]
+        salt_lnϕ!(out,salt_mat(wrapper),lnϕx,x,w)
+        lnϕw = @view lnϕx[1:ns]
+        lnϕw .= out
     else
-        lnϕz = out
+        lnϕw = similar(lnϕx,ns)
+        salt_lnϕ!(lnϕw,salt_mat(wrapper),lnϕx,x,w)
     end
-    return lnϕz,v,first_iter
+    return lnϕw,v,first_iter
 end
 
 function modified_lnϕ(wrapper::MeanIonicApproach, p, T, z, cache; phase = :unknown, vol0 = nothing)
@@ -310,9 +299,7 @@ end
 
 function tpd_input_composition(wrapper::MeanIonicApproach,p,T,z,lle,cache = TPDCache(wrapper,p,T,z))
     d_l,d_v,Hϕ = cache.scratch[1],cache.scratch[2],cache.phi_cache
-    w = ion_compositions(wrapper,z)
-    n = sum(w)
-    logsumz = log(n)
+    logsumz = log(sum(z))
     d,vl = tpd_lnϕ_and_v!(Hϕ,wrapper,p,T,z,nothing,false,:liquid)
     d_l .= d
     d_l .+= log.(z) .- logsumz
@@ -339,7 +326,7 @@ function ∂lnϕ∂P(wrapper::MeanIonicApproach, p, T, z=SA[1.], cache = ∂lnϕ
 
     w = ion_compositions(wrapper,z)
     ∂lnϕi,_ = ∂lnϕ∂P(wrapper.model,p,T,w,cache;vol)
-    S = salt_mat(model)
+    S = salt_mat(wrapper)
     return transpose(S)*∂lnϕi, vol
 end
 
@@ -351,13 +338,91 @@ function ∂lnϕ∂T(wrapper::MeanIonicApproach, p, T, z=SA[1.], cache = ∂lnϕ
 
     w = ion_compositions(wrapper,z)
     ∂lnϕi,_ = ∂lnϕ∂T(wrapper.model,p,T,w,cache;phase,vol0,threaded,vol)
-    S = salt_mat(model)
+    S = salt_mat(wrapper)
     return transpose(S)*∂lnϕi, vol
 end
 
 function modified_gibbs(model::MeanIonicApproach,p,T,w,phase,vol)
     x = ion_compositions(model,w)
     return modified_gibbs(model.model,p,T,x,phase,vol)
+end
+
+#=
+Salt basis versions of the isochoric derivatives, with ρx = S*ρy:
+
+    μ_y = Sᵀ(μ_x + log.(ρx)) - log.(ρy)
+    H_y = Sᵀ H_x S + Sᵀ diag(1/ρx) S - diag(1/ρy)
+
+p_res and ∂p_res/∂T are those of the ion model.
+=#
+
+#ρ can be a view of cache.aux, which the ion model overwrites: ρy is a copy of it
+function salt_densities(model::MeanIonicApproach,T,ρ,cache)
+    ns = length(ρ)
+    if cache isa ∂lnϕCache
+        ρy = @view cache.scratch[1:ns]
+        ρy .= ρ
+        ρx = @view cache.∂lnϕ∂P[1:length(model.model)]
+        to_ion!(ρx,model.salt,ρy)
+        tmp = @view vec(cache.∂lnϕ∂n)[1:ns]
+    else
+        ρy = collect(ρ)
+        ρx = to_ion(model.salt,ρy)
+        tmp = similar(ρx,Base.promote_eltype(model.model,T,ρx),ns)
+    end
+    return ρy,ρx,tmp
+end
+
+restore_aux!(cache::∂lnϕCache,ρy) = (cache.aux[1:length(ρy)] .= ρy)
+restore_aux!(cache,ρy) = nothing
+
+#μ <- salt-basis chemical potential, stored in the first entries of μ
+function salt_μ!(μx,S,ρx,ρy,tmp)
+    salt_lnϕ!(tmp,S,μx,ρx,ρy)
+    μy = @view μx[1:length(ρy)]
+    μy .= tmp
+    return μy
+end
+
+function rhovec_gradient(model::MeanIonicApproach, T, ρ, cache)
+    ρy,ρx,tmp = salt_densities(model,T,ρ,cache)
+    ion_cache = cache isa ∂lnϕCache ? cache : nothing
+    μx,p_res = rhovec_gradient(model.model,T,ρx,ion_cache)
+    μy = salt_μ!(μx,salt_mat(model),ρx,ρy,tmp)
+    restore_aux!(cache,ρy)
+    if cache isa AbstractVector
+        cache .= μy
+        return cache,p_res
+    end
+    return μy,p_res
+end
+
+function rhovec_hessian(model::MeanIonicApproach, T, ρ, cache)
+    ρy,ρx,tmp = salt_densities(model,T,ρ,cache)
+    μx,p_res,Hx,dpdT = rhovec_hessian(model.model,T,ρx,cache)
+    S = salt_mat(model)
+    ni = length(ρx)
+    μy = salt_μ!(μx,S,ρx,ρy,tmp)
+    Hy = salt_∂lnϕ∂n!(@view(Hx[1:ni,1:ni]),S,ρx,ρy,tmp)
+    restore_aux!(cache,ρy)
+    return μy,p_res,Hy,dpdT
+end
+
+function rhovec_T_hessian(model::MeanIonicApproach, T, ρ, cache)
+    ρy,ρx,tmp = salt_densities(model,T,ρ,cache)
+    μx,p_res,Hx,dpdT = rhovec_T_hessian(model.model,T,ρx,cache)
+    S = salt_mat(model)
+    ni,ns = length(ρx),length(ρy)
+    μy = salt_μ!(μx,S,ρx,ρy,tmp)
+    salt_∂lnϕ∂n!(@view(Hx[1:ni,1:ni]),S,ρx,ρy,tmp)
+    #move the temperature row and column next to the salt block
+    mul!(tmp,transpose(S),@view(Hx[1:ni,ni+1]))
+    HTT = Hx[ni+1,ni+1]
+    Hx[1:ns,ns+1] .= tmp
+    Hx[ns+1,1:ns] .= tmp
+    Hx[ns+1,ns+1] = HTT
+    restore_aux!(cache,ρy)
+    return μy,p_res,@view(Hx[1:ns+1,1:ns+1]),dpdT
 end
 
 export MeanIonicApproach
