@@ -1,145 +1,80 @@
-include("tr_subproblem/TRS.jl")
+#=
+Dense trust-region Newton minimiser with simple bounds, for small problems whose Hessian can be indefinite.
 
-function trustregion_model(x, g, h)
-    n = size(x)[1]
-    hx = Vector{Float64}(undef,n)
-    hx = h*x
-    m = dot(x,g) + 0.5*dot(x,hx)
-    return -m
+    x,f,pg,converged,iters = tr_minimize!(fgh!,x,lb,ub;gtol,maxiter,Δ0,Δmax,fstop)
+
+fgh!(g,H,x) returns f(x), and fills the gradient g and the Hessian H if they are not nothing. The points where it returns
+a non-finite value are outside of the domain: the trust region is reduced until the step stays inside.
+
+- a variable at a bound whose gradient points outwards is fixed. The step of the others is the solution of the
+  trust-region subproblem of NLSolvers.NWI (Nocedal & Wright (2006), algorithm 4.3, including the "hard case").
+- only the steps that lower f are accepted. When the predicted decrease is below the rounding level of f, a step
+  is accepted instead if it lowers the projected gradient.
+- pg = ‖x - P(x - g)‖∞ is the convergence measure, so that a minimum on a bound also converges.
+- the search ends early if f < fstop.
+=#
+function tr_projected_gradient(x,g,lb,ub)
+    pg = zero(eltype(x))
+    for i in eachindex(x)
+        pg = max(pg,abs(x[i] - clamp(x[i] - g[i],lb[i],ub[i])))
+        isfinite(g[i]) || return oftype(pg,Inf)
+    end
+    return pg
 end
 
-function delta_Nocedal(func::Function, proj::Function, cnst::Function, d, dmin, dmax, x, f, g, h, verbose)
-    c1 = 0.25
-    c2 = 0.75
-    c3 = 0.25
-    c4 = 2.00
-    
-    n = size(x)[1]
-    xp = Vector{Float64}(undef,n)
-    
-    X,info = Solvers.TRS.trs_small(h, g, d, compute_local=true)
-    s = X[1:n]
-    
-	use_backtracking = false
-	if use_backtracking
-		tau = 1.0
-		outside = cnst(x, s)
-		# our step is deemed to big to be feasible
-		# we try to back track but if the step is to big we may not even take one as for example we are close to a bound
-		# hence we try to tack a small step and the projection function will help us stay feasible
-		while outside
-			tau *= 0.5
-			s .*= tau
-			outside = cnst(x, s)
-			if tau < sqrt(dmin)
-				step_found = false
-				break
-			end
-		end
-	else
-		outside = cnst(x, s)
-		# our step is deemed to big to be feasible
-		# we try to reduce trust region but if the step is to big we may not even take one as for example we are close to a bound
-		# hence we try to tack a small step and the projection function will help us stay feasible
-		while outside
-		    d *= 0.5
-            X,info = Solvers.TRS.trs_small(h, g, d, compute_local=true)
-            s = X[1:n]
-			outside = cnst(x, s)
-			if d < sqrt(dmin)
-				step_found = false
-				break
-			end
-		end
-	end
-    
-    step = norm(s,2)
-    
-    xp = x .+ s
-    xp = proj(xp)
-    fp = func(xp)
-    m = trustregion_model(s, g, h)
-    rho = (f - fp) / abs(m)
-    
-    if rho < c1
-        d = c3*d
-    end
-    
-    # we use step >= d here as exactstep approaches d from above
-    if rho > c2 && step >= d
-        d = c4*d
-    end
-    
-    # seems we may land on a saddle point accepting the point allows as to move away and start again
-    # we accept the step even if rho <= 0.0. This causes d to approach dmin and exit if we are the best we can do
-    
-    x = xp
-    f = fp
-    
-    d = max(d, dmin)
-    d = min(d, dmax)
-    
-    return d,x,f
+function tr_minimize!(fgh!::F,x::AbstractVector{T},lb = fill(T(-Inf),length(x)),ub = fill(T(Inf),length(x));
+    gtol = sqrt(eps(T)),maxiter = 100,Δ0 = T(0.5),Δmax = T(10),fstop = T(-Inf)) where {F,T}
 
-end
-
-function trustregion_Dennis_Schnabel(	func::Function,
-										grad::Function,
-										hess::Function,
-										proj::Function,
-										cnst::Function,x,max_iters,tol,verbose)
-    dmin = tol
-    dmax = 0.5
-    n = size(x)[1]
-    check = false
-    g = Vector{Float64}(undef,n)
-    s = Vector{Float64}(undef,n)
-    p = Vector{Float64}(undef,n)
-    h = Matrix{Float64}(undef, n, n)
-    
-    x = proj(x)
-    f = func(x)
-    g = grad(x)
-    h = hess(x)
-    h = (h + h')/2.0
-    
-    d = dmax
-    iter = 0
-    p = x
-    s = -g
- 
-    p = p .- g
-    p = p .- x
-    error = norm(p, Inf)
-
-    while error > tol
-        iter += 1
-        d,x,f = delta_Nocedal(func::Function, proj::Function, cnst::Function, d, dmin, dmax, x, f, g, h,verbose)
-        if verbose
-        	println("Iteration: $(iter) d = $(d), x = $(x), f = $(f)")
+    n = length(x)
+    x .= clamp.(x,lb,ub)
+    g,gt,xt = similar(x),similar(x),similar(x)
+    H,Ht = zeros(T,n,n),zeros(T,n,n)
+    f = fgh!(g,H,x)
+    pg = isfinite(f) ? tr_projected_gradient(x,g,lb,ub) : T(Inf)
+    isfinite(pg) && all(isfinite,H) || return (;x,f = T(NaN),pg = T(Inf),converged = false,iters = 0)
+    Δ = T(Δ0)
+    iters = 0
+    subproblem = NLSolvers.NWI()
+    while pg > gtol && iters < maxiter && f >= fstop
+        iters += 1
+        free = [i for i in 1:n if !((x[i] <= lb[i] && g[i] > 0) || (x[i] >= ub[i] && g[i] < 0))]
+        isempty(free) && break
+        gf = g[free]
+        Hf = H[free,free]
+        s = subproblem(gf,copy(Hf),Δ,similar(gf),nothing,nothing).p
+        all(isfinite,s) || break
+        xt .= x
+        for (k,i) in pairs(free)
+            xt[i] = clamp(x[i] + s[k],lb[i],ub[i])
+            s[k] = xt[i] - x[i]
         end
-        if d == dmin
-			if error < sqrt(eps(Float64))
-				# maybe best we can do
-				break
-			end
-	    	check = true
-	    	break
+        snorm = norm(s)
+        iszero(snorm) && break
+        predicted = -(dot(gf,s) + dot(s,Hf,s)/2)
+        noise = 64*eps(T)*(1 + abs(f))
+        ft = fgh!(nothing,nothing,xt)
+        accepted = isfinite(ft) && ft < f && predicted > 0
+        ρ = accepted ? (f - ft)/predicted : zero(T)
+        near = isfinite(ft) && abs(predicted) <= noise && ft <= f + noise
+        if accepted || near
+            fgh!(gt,Ht,xt)
+            pgt = tr_projected_gradient(xt,gt,lb,ub)
+            ok = isfinite(pgt) && all(isfinite,Ht)
+            accepted = ok && (near ? pgt < pg : true)
+            near && accepted && (ρ = one(T))
+            if accepted
+                x .= xt
+                g,gt = gt,g
+                H,Ht = Ht,H
+                f,pg = ft,pgt
+            end
         end
-        g = grad(x)
-        h = hess(x)
-        h = (h + h')/2.0
-        p = x
-        p = p .- g
-        p = p .- x
-        error = norm(p,Inf)
-        if verbose
-        	println("Iteration: $(iter) / $(max_iters) error = $(error)")
+        if !accepted || ρ < 0.25
+            Δ = snorm/4
+        elseif ρ > 0.75 && snorm >= 0.8*Δ
+            Δ = min(2*Δ,T(Δmax))
         end
-        if iter >= max_iters
-            check = true
-            break
-        end  
+        Δ <= eps(T)*(1 + norm(x)) && break
     end
-    return x,f,iter,error,check
+    return (;x,f,pg,converged = pg <= gtol,iters)
 end

@@ -1,1705 +1,626 @@
-using HiGHS
-
 """
-    HELDTPFlash(;   max_HELD_iters::Int = 0
-    				max_trust_region_iters::Int = 0
-    				tol::Float64 = HELD_tol/10
-    				HELD_tol::Float64 = sqrt(eps)
-					add_pure_guess = true
-    				add_anti_pure_guess = true
-    				add_pure_component = [0]
-    				add_random_guess = false
-    				add_all_guess = false
-    				verbose = true)
+    HELDTPFlash(;max_HELD_iters = 50, max_trust_region_iters = 100, tol = 1e-8, HELD_tol = 1e-6, dual_tol = 1e-2,
+                 distinct_tol = 1e-3, random_starts = nothing, seed = 1, verbose = false)
 
+Method to solve the non-reactive, multicomponent, multiphase flash problem with the HELD algorithm (Helmholtz free energy
+Lagrangian dual) [1-3], and its extension to strong electrolytes, HELD2.0 [4].
+
+The number of phases does not need to be known, and no initial guess is necessary. The model needs a residual Helmholtz
+energy (cubics, SAFT, empiric models, and electrolyte models with explicit ions). For activity models, use
+[`MultiPhaseTPFlash`](@ref) or [`CEMFlash`](@ref).
+
+If no solution satisfies the equilibrium conditions, a warning is printed and the result is filled with `NaN`.
+
+## Keyword arguments
+- `max_HELD_iters`: maximum number of iterations of the dual problem.
+- `max_trust_region_iters`: maximum number of iterations of each local minimisation.
+- `tol`: tolerance on the gradient of the local minimisations.
+- `HELD_tol`: tolerance on the reduced Gibbs energy, and on the differences of `ln f̂ᵢ` between the phases.
+- `dual_tol`: gap between the bounds of the dual problem below which the candidate phases are refined.
+- `distinct_tol`: two points whose mole fractions and reduced densities differ by less than this value are the same candidate phase.
+- `random_starts`: number of random initial points of the global searches. By default, twice the number of components.
+- `seed`: seed of the random initial points. The method is deterministic.
+- `verbose`: if `true`, prints the progress of the method.
+
+# Extended help
+
+1. **Stability.** The tangent plane distance of the feed is minimised in composition and volume from several initial points. If no negative value is found, the feed is stable.
+2. **Dual problem.** The outer problem is the linear program of the lower envelope of the points found so far. It gives an upper bound `UBD` of the Gibbs energy and the multipliers `μ`. The inner problem minimises `A + pV - μ⋅n` from several initial points, and all its minima below the current plane are added to the set.
+3. **Refinement.** The active points of the linear program are the candidate phases, their Gibbs energy is minimised under the mole balance. The refined phases are added to the set, and the method ends when the inner problem finds nothing below their common tangent plane. Otherwise it goes back to step 2.
+
+The inner problem is written in the amounts `Wᵢ` and the volume, with the variables `αᵢ = 2√Wᵢ` and `ln V`. This is the unconstrained form of the tangent plane distance of Michelsen: it has the same minima as the function in mole fractions, and it does not need a lower bound for the trace components.
+
+With ions, one of them is eliminated with the electroneutrality condition, as in [4]. The compositions are normalised with the amount of the remaining species, instead of the factors `1 - zᵢ/z_E` of [4], which are zero for an ion with the charge of the eliminated one.
+
+The initial points are deterministic (previous minima, pure components, the compositions of [1]) or random. As any multistart search, they do not guarantee that the global minimum is found.
+
+## References
+1. Pereira, F.E., Jackson, G., Galindo, A., & Adjiman, C.S. (2010). A duality-based optimisation approach for the reliable solution of (P,T) phase equilibrium in volume-composition space. Fluid Phase Equilibria, 299(1), 1-23.
+2. Pereira, F.E., Jackson, G., Galindo, A., & Adjiman, C.S. (2012). The HELD algorithm for multicomponent, multiphase equilibrium calculations with generic equations of state. Computers & Chemical Engineering, 36, 99-118.
+3. Pereira, F.E., Galindo, A., Jackson, G., & Adjiman, C.S. (2014). On the impact of using volume as an independent variable for the solution of P-T fluid-phase equilibrium with equations of state. Computers & Chemical Engineering.
+4. Perdomo, F.A., et al. (2025). Phase stability criteria and fluid-phase equilibria in strong-electrolyte systems. Computers & Chemical Engineering, 194, 108977.
 """
 Base.@kwdef struct HELDTPFlash <: TPFlashMethod
-    max_HELD_iters::Int = 0
-    max_trust_region_iters::Int = 0
-    tol::Float64 = 0.1*sqrt(eps(Float64))
-    HELD_tol::Float64 = sqrt(eps(Float64))
-	add_pure_guess::Bool = true
-    add_anti_pure_guess::Bool = true
-    add_pure_component::Vector{Bool} = Vector{Bool}(undef,0)
-    add_random_guess::Bool = false
-    add_all_guess::Bool = false
+    max_HELD_iters::Int = 50
+    max_trust_region_iters::Int = 100
+    tol::Float64 = 1e-8
+    HELD_tol::Float64 = 1e-6
+    dual_tol::Float64 = 1e-2
+    distinct_tol::Float64 = 1e-3
+    random_starts::Union{Int,Nothing} = nothing
+    seed::Int = 1
     verbose::Bool = false
 end
 
-function tp_flash_impl(model::EoSModel, p, T, n, method::HELDTPFlash)
-	z₀ = n
-	sumz₀ = sum(z₀)
-	z₀ ./= sumz₀
-	if method.max_HELD_iters == 0
-		max_HELD_iters = 100*length(n)
-	else
-		max_HELD_iters = method.max_HELD_iters
-	end
-	if method.max_trust_region_iters == 0
-		max_trust_region_iters = 2000*length(n)
-	else
-		max_trust_region_iters = method.max_trust_region_iters
-	end
-	tol = method.tol
-	HELD_tol = method.HELD_tol
-	if length(method.add_pure_component) == 0 || length(method.add_pure_component) !== length(n)
-		add_pure_component = fill(true,length(n))
-	else
-		add_pure_component = method.add_pure_component
-	end
-	add_pure_guess = method.add_pure_guess
-	add_anti_pure_guess = method.add_anti_pure_guess
-	add_random_guess = method.add_random_guess
-	add_all_guess = method.add_all_guess
-	verbose = method.verbose
-	if verbose == true
-		println("HELD  - Setup:")
-		println("HELD  - trust region tolerence = $(tol)")
-		println("HELD  - HELD tolerence = $(HELD_tol)")
-		println("HELD  - add_pure_guess = $(add_pure_guess)")
-		println("HELD  - add_anti_pure_guess = $(add_anti_pure_guess)")
-		println("HELD  - add_pure_component = $(add_pure_component)")
-		println("HELD  - add_random_guess = $(add_random_guess)")
-		println("HELD  - add_all_guess = $(add_all_guess)")
-	end
-	beta,xp,vp,Gsol = HELD_impl(model,p,T,z₀,max_HELD_iters,max_trust_region_iters,tol,HELD_tol,add_pure_guess,add_anti_pure_guess,add_pure_component,add_random_guess,add_all_guess,verbose)
-    return FlashResult(xp,beta,vp,FlashData(p,T,Gsol))
+#none of the options depends on the components
+index_reduction(method::HELDTPFlash,idx::AbstractVector) = method
+
+#=
+Problem data. y are the independent amounts: all the components, or all but the eliminated ion. n = B*y.
+The reduced energy of a phase, with the same reference as modified_gibbs, is
+
+    Φ(n,V) = Aʳ(n,V)/RT + Σ nᵢ (ln(nᵢRT/pV) - 1) + pV/RT
+
+Its derivatives are ln xᵢ + ln φᵢ when V is the volume at p.
+=#
+struct HELDProblem{M,C}
+    model::M
+    p::Float64
+    T::Float64
+    RT::Float64
+    B::Matrix{Float64}
+    keep::Vector{Int}
+    y::Vector{Float64} #normalised feed
+    cache::C #∂lnϕ_cache
+    grad::Vector{Float64}
+    maxiter::Int
+    tol::Float64
 end
 
-# new HELD
-
-function ConstraintsHELD(x,lb,ub,lbrho,ubrho,s)
-    n = size(x)[1]
-	xp = Vector{Base.promote_eltype(x,lb,ub,s)}(undef,n)
-	
-    outside = false
-
-    for i=1:n
-        xp[i] = x[i] + s[i]
-    end
-    for i = 1:n-1
-       if xp[i] > ub
-	    	outside = true
-	    end
-		if xp[i] < lb
-	    	outside = true
-		end
-    end
-	if xp[n] > ubrho
-	    outside = true
-	end
-	if xp[n] < lbrho
-	    outside = true
-	end
-
-    return outside
-
+struct HELDPoint
+    y::Vector{Float64} #normalised
+    v::Float64 #volume per unit of y
+    g::Float64 #Φ per unit of y
+    η::Float64 #reduced density, lb_volume/V
 end
 
-function ConstraintsGibbs(x,np,n₀,lb,ub,lbrho,ubrho,s)
-    n = size(x)[1]
-	xs = Vector{Base.promote_eltype(x)}(undef,n)
-	
-    outside = false
+const HELD_WMIN = 1e-200 #smallest amount used in an evaluation
 
-    for i=1:n
-        xs[i] = x[i] + s[i]
+function HELDProblem(model,p,T,z,method)
+    nc = length(z)
+    charged = is_electrolyte(model) && any(!iszero,component_charges(model))
+    if charged
+        Z = component_charges(model)
+        abs(dot(z,Z)) <= 1e-8*dot(z,abs.(Z)) || throw(ArgumentError("HELDTPFlash: the feed is not electroneutral"))
+        E = argmax(i -> (abs(Z[i]),z[i]),1:nc)
+        keep = deleteat!(collect(1:nc),E)
+        B = zeros(nc,nc - 1)
+        for (k,i) in pairs(keep)
+            B[i,k] = 1
+            B[E,k] = -Z[i]/Z[E]
+        end
+    else
+        keep = collect(1:nc)
+        B = Matrix{Float64}(LinearAlgebra.I,nc,nc)
     end
-
-	nc = length(n₀)
-	beta = Vector{eltype(x)}(undef,0)
-	xp = Vector{Vector{eltype(x)}}(undef,0)
-    rhop = Vector{eltype(x)}(undef,0)
-    ix = 0
-    for ip=1:np-1
-    	ix += 1
-    	push!(beta,xs[ix])
-    	xc = Vector{eltype(x)}(undef,0)
-    	for ic = 1:nc-1
-    		ix += 1
-    		push!(xc,xs[ix])
-    	end
-    	push!(xc,1.0 - sum(xc[1:nc-1]))
-    	push!(xp,xc)
-    	ix += 1
-    	push!(rhop,xs[ix])
-    end
-    ix += 1
-    push!(rhop,xs[ix])
-    push!(beta,1.0 - sum(beta[1:np-1]))
-    xc = Vector{eltype(x)}(undef,0)
-    for ic = 1:nc
-    	sum_moles = 0.0
-    	for ip = 1:np-1
-    		sum_moles += beta[ip]*xp[ip][ic]
-    	end
-    	push!(xc,(n₀[ic] - sum_moles)/beta[np])
-    end
-	push!(xp,xc)
-
-	for ip = 1:np
-		if beta[ip] < lb
-	    	outside = true
-		end
-		if beta[ip] > ub
-	    	outside = true
-		end
-		for ic = 1:length(xp[ip])
-			if xp[ip][ic] < lb
-	    		outside = true
-			end
-			if xp[ip][ic] > ub
-	    		outside = true
-			end
-		end
-		if rhop[ip] < lbrho
-	    	outside = true
-		end
-		if rhop[ip] > ubrho
-	    	outside = true
-		end
-	end
-
-    return outside
-
+    y = Float64.(z[keep])
+    s = sum(y)
+    cache = ∂lnϕ_cache(model,Float64(p),Float64(T),Float64.(z),Val{false}())
+    return HELDProblem(model,Float64(p),Float64(T),Float64(Rgas(model)*T),B,keep,y ./ s,cache,zeros(nc + 1),
+                    method.max_trust_region_iters,method.tol)
 end
 
-function ProjectionHELD(x,lb,ub,lbrho,ubrho)
-    n = size(x)[1]
-    p = Vector{Base.promote_eltype(x)}(undef,n)
-    xp = Vector{Base.promote_eltype(x)}(undef,n)
-    for i = 1:n-1
-		p[i] = x[i]
-		if p[i] < lb
-	    	p[i] = lb
-		end
-		if p[i] > ub
-	    	p[i] = ub
-		end
-		xp[i] = p[i]
+held_ions(prob::HELDProblem) = size(prob.B,1) != size(prob.B,2)
+
+#Φ, and its derivatives in (y,ln V) if g and H are given
+function held_energy!(g,H,prob::HELDProblem,y,lnV)
+    B,p,RT = prob.B,prob.p,prob.RT
+    N,nc = length(y),size(B,1)
+    V = exp(lnV)
+    n = B*y
+    (isfinite(V) && V > 0 && all(>=(0),n)) || return NaN
+    V > lb_volume(prob.model,prob.T,n) || return NaN
+    if g === nothing
+        Φ = eos_res(prob.model,V,prob.T,n)/RT
+    else
+        #derivatives of Aʳ/RT = V Ψ(ρ), ρ = n/V
+        ρ = n ./ V
+        μr,pr,∂²Ψ,_ = __μpr_hess(prob.model,prob.T,ρ,prob.cache)
+        ∂²Ψρ = ∂²Ψ*ρ
+        Φ = V*(dot(μr,ρ) - pr)
+        S = sum(n)
+        d = prob.grad
+        for i in 1:nc
+            d[i] = μr[i] + log(max(n[i],HELD_WMIN)*RT/(p*V))
+        end
+        d[end] = p/RT - S/V - pr
+        for k in 1:N
+            g[k] = dot(@view(B[:,k]),@view(d[1:nc]))
+        end
+        g[N+1] = V*d[end]
+        for l in 1:N, k in 1:N
+            h = 0.0
+            for i in 1:nc, j in 1:nc
+                (iszero(B[i,k]) || iszero(B[j,l])) && continue
+                hij = ∂²Ψ[i,j]/V
+                i == j && (hij += 1/max(n[i],HELD_WMIN))
+                h += B[i,k]*B[j,l]*hij
+            end
+            H[k,l] = h
+        end
+        for k in 1:N
+            h = 0.0
+            for i in 1:nc
+                h -= B[i,k]*(∂²Ψρ[i] + 1)/V
+            end
+            H[k,N+1] = H[N+1,k] = V*h
+        end
+        H[N+1,N+1] = V*dot(ρ,∂²Ψρ) + S + V*d[end]
     end
-    sumxp = sum(xp[1:n-1])
-    xp[n] = 1.0-sumxp
-    if xp[n] < lb
-    	xp[n] = lb
+    for i in 1:nc
+        n[i] > 0 && (Φ += n[i]*(log(n[i]*RT/(p*V)) - 1))
     end
-    if xp[n] > ub
-    	xp[n] = ub
-    end
-    sumxp = sum(xp[1:n])
-    xp ./= sumxp
-    for i = 1:n-1
-    	p[i] = xp[i]
-    end
-    p[n] = x[n]
-    if p[n] < lbrho
-		p[n] = lbrho
-	end
-	if p[n] > ubrho
-	    p[n] = ubrho
-	end
-    return p
-end
-
-function Projection(x,lb,ub)
-    n = size(x)[1]
-    p = Vector{Base.promote_eltype(x)}(undef,n)
-    for i = 1:n
-		p[i] = x[i]
-		if p[i] < lb
-	    	p[i] = lb
-		end
-		if p[i] > ub
-	    	p[i] = ub
-		end 
-    end
-    return p
-end
-
-function ProjectionGibbs(x,np,n₀,lb,ub,lbrho,ubrho)
-	n = size(x)[1]
-    p = Vector{Base.promote_eltype(x)}(undef,0)
-	nc = length(n₀)
-	beta = Vector{eltype(x)}(undef,0)
-	xp = Vector{Vector{eltype(x)}}(undef,0)
-    rhop = Vector{eltype(x)}(undef,0)
-
-#	println("ProjectionGibbs x  = $(x)")
-
-    ix = 0
-    for ip=1:np-1
-    	ix += 1
-    	push!(beta,x[ix])
-    	xc = Vector{eltype(x)}(undef,0)
-    	for ic = 1:nc-1
-    		ix += 1
-    		push!(xc,x[ix])
-    	end
-    	push!(xc,1.0 - sum(xc[1:nc-1]))
-    	push!(xp,xc)
-    	ix += 1
-    	push!(rhop,x[ix])
-    end
-    ix += 1
-    push!(rhop,x[ix])
-    push!(beta,1.0 - sum(beta[1:np-1]))
-    xc = Vector{eltype(x)}(undef,0)
-    for ic = 1:nc
-    	sum_moles = 0.0
-    	for ip = 1:np-1
-    		sum_moles += beta[ip]*xp[ip][ic]
-    	end
-    	push!(xc,(n₀[ic] - sum_moles)/beta[np])
-    end
-	push!(xp,xc)
-
-	outside = false
-	# check bounds
-	for ip = 1:np
-		if beta[ip] < lb
-	    	beta[ip] = lb
-			outside = true
-		end
-		if beta[ip] > ub
-	    	beta[ip] = ub
-			outside = true
-		end
-		for ic = 1:nc
-			if xp[ip][ic] < lb
-	    		xp[ip][ic] = lb
-				outside = true
-			end
-			if xp[ip][ic] > ub
-	    		xp[ip][ic] = ub
-				outside = true
-			end
-		end
-		if rhop[ip] < lbrho
-	    	rhop[ip] = lbrho
-			outside = true
-		end
-		if rhop[ip] > ubrho
-	    	rhop[ip] = ubrho
-			outside = true
-		end
-	end
-
-#	println("ProjectionGibbs outside  = $(outside)")
-#	println("ProjectionGibbs beta  = $(beta)")
-#	println("ProjectionGibbs xp  = $(xp)")
-#	println("ProjectionGibbs rhop  = $(rhop)")
-
-	if outside
-		# normalise after bounds check
-		sumbeta = sum(beta)
-		beta ./= sumbeta
-		for ip = 1:np
-			sumxp = sum(xp[ip])
-			xp[ip] ./= sumxp
-		end
-
-		# normalise overall for consisitent solution
-		phasemoles = Vector{Vector{Float64}}(undef,0)
-		for ic = 1:nc-1			
-			summoles = 0.0
-			for ip = 1:np
-				summoles += xp[ip][ic] * beta[ip]
-			end
-			mole = Vector{Float64}(undef,0)
-			for ip = 1:np
-				push!(mole, xp[ip][ic] * beta[ip] * n₀[ic] / summoles)
-			end
-			push!(phasemoles, mole)
-		end
-					
-		summoles = 0.0
-		for ip = 1:np
-			x_nc = 1.0 - sum(xp[ip][1:nc-1])
-			summoles += x_nc * beta[ip]
-		end
-		mole = Vector{Float64}(undef,0)
-		for ip = 1:np
-			x_nc = 1.0 - sum(xp[ip][1:nc-1])
-			push!(mole, x_nc * beta[ip] * n₀[nc] / summoles)
-		end
-		push!(phasemoles, mole)
-
-		for ip = 1:np
-			beta[ip] = 0.0
-			for ic = 1:nc
-				beta[ip] += phasemoles[ic][ip]
-			end
-		end
-
-		for ip = 1:np
-			for ic = 1:nc-1
-				xp[ip][ic] = phasemoles[ic][ip] / beta[ip]
-			end
-		end
-
-		for ip = 1:np
-			xp[ip][nc] = rhop[ip]
-		end
-
-		for ip = 1:length(xp)-1
-			push!(p,beta[ip])
-			for ic = 1:nc
-				push!(p,xp[ip][ic])
-			end
-		end
-		push!(p,xp[np][nc])
-
-#		println("ProjectionGibbs p  = $(p)")
-
-		return p
-	else
-		return x
-	end
-end
-
-function HELD_func_rho(model,p,T,x₀,vref,rho)
-    v = vref/rho
-    A = eos(model,v,T,x₀)
-    f = (A + p*v)/R̄/T
-    return f
-end
-
-function HELD_func_p(model,p₀,T,x₀,vref,rho)
-    v = vref/rho
-	p,dpdV = p∂p∂V(model,v,T,x₀)
-    return p₀ - p
-end
-
-function HELD_func_dpdV(model,T,x₀,vref,rho)
-    v = vref/rho
-	p,dpdV = p∂p∂V(model,v,T,x₀)
-    return dpdV
+    return Φ + p*V/RT
 end
 
 #=
-function HELD_volume1(model,p,T,x₀,vref,rho)
-	G(x) = HELD_func_rho(model,p,T,[x,1.0-x],vref,rho) + 5.474135924873183*(0.95 - x)
-    dG(x) = Solvers.derivative(G,x)
-	ddG(x) = Solvers.derivative(dG,x)
-    return G(x₀), dG(x₀), ddG(x₀)
-end
+Inner problem at the multipliers μ: with W the amounts and S = ΣW,
 
-function HELD_volume2(model,p,T,x₀,vref,rho)
-	G(x) = HELD_func_rho(model,p,T,x₀,vref,x)
-	dG(x) = HELD_func_p(model,p,T,x₀,vref,x)
-	ddG(x) = HELD_func_dpdV(model,T,x₀,vref,x)
-    return G(rho), dG(rho), ddG(rho)
-end
+    F(α,ln V) = Φ(W,V) - μ⋅W + S ln S - S + 1,  αᵢ = 2√Wᵢ
 
-function HELD_volume(model,p,T,x₀)
-	pure = split_pure_model(model)
-	crit = crit_pure.(pure)
-	vref = 0.0
-	for i = 1:length(x₀)
-    	Tc,pc,vc = crit[i]
-    	vref += x₀[i]*vc
-	end
-	v₀ = HELD_density(model,p,T,x₀,vref)
-	return vref/v₀
-end
+At a stationary point, the distance of the phase to the plane μ is D = -ln S, and F = 1 - S.
 =#
-
-function HELD_density(model,p,T,x₀,vref)
-
-	G(x) = HELD_func_rho(model,p,T,x₀,vref,x)
-	dG(x) = HELD_func_p(model,p,T,x₀,vref,x)
-	ddG(x) = HELD_func_dpdV(model,T,x₀,vref,x)
-	
-	# calculate rho_ideal
-	rho_ideal = vref/(R̄*T/p)
-	rho_min = 1.0e-6
-	rho_max = 15.0
-
-	drho = rho_ideal/2.0
-	if drho < rho_min
-		rho_min = drho
-		drho = 2.0*rho_min
-	else
-		drho = (rho_min + rho_ideal)/2.0
-	end
-
-	rho1 = rho_min
-	rho2 = rho1+drho
-	if abs(dG(rho2)) < sqrt(eps(Float64))
-		rho2 += drho
-	end
-
-	rho_bracket = Vector{Vector{Float64}}(undef,0)
-	while rho2 <= rho_max
-		if ddG(rho1)*ddG(rho2) < 0.0
-			push!(rho_bracket,[rho1,rho2])
-		end
-		if rho1 >= 0.01
-			drho = 0.01
-		end
-		rho1=rho2
-		rho2=rho1+drho
-		if abs(ddG(rho2)) < sqrt(eps(Float64))
-			rho2 += drho
-		end
-	end
-
-#	println("rho_bracket  = $(rho_bracket)")
-
-	rho_spinodial = Vector{Float64}(undef,0)
-	for ib = eachindex(rho_bracket)
-		ans = Roots.find_zero(ddG, rho_bracket[ib])
-		for ia = eachindex(ans)
-			push!(rho_spinodial,ans[ia])
-		end
-	end
-
-	rho_sp_low = rho_min
-	rho_sp_high = rho_max
-
-	if length(rho_spinodial) > 1
-		rho_sp_low = rho_spinodial[1]
-		rho_sp_high = rho_spinodial[end]
-	end
-
-#	println("rho_spinodial  = $(rho_spinodial)")
-#	println("rho_sp_low  = $(rho_sp_low)")
-#	println("rho_sp_high  = $(rho_sp_high)")
-
-	drho = rho_ideal/2.0
-	if drho < rho_min
-		rho_min = drho
-		drho = 2.0*rho_min
-	else
-		drho = (rho_min + rho_ideal)/2.0
-	end
-
-	rho1 = rho_min
-	rho2 = rho1+drho
-	if abs(dG(rho2)) < sqrt(eps(Float64))
-		rho2 += drho
-	end
-
-	rho_bracket = Vector{Vector{Float64}}(undef,0)
-	while rho2 <= rho_max
-		if dG(rho1)*dG(rho2) < 0.0
-			push!(rho_bracket,[rho1,rho2])
-		end
-		if rho1 >= 0.01
-			drho = 0.01
-		end
-		rho1=rho2
-		rho2=rho1+drho
-		if abs(dG(rho2)) < sqrt(eps(Float64))
-			rho2 += drho
-		end
-	end
-
-#	println("rho_bracket  = $(rho_bracket)")
-
-	rho_found = Vector{Float64}(undef,0)
-	for ib = eachindex(rho_bracket)
-		ans = Roots.find_zero(dG, rho_bracket[ib])
-		for ia = eachindex(ans)
-			stab = ddG(ans[ia])
-		#	if stab > 0.0
-			if stab < 0.0
-				push!(rho_found,ans[ia])
-			end
-		end
-	end
-
-#	println("rho_found  = $(rho_found)")
-
-	rho_stable_set = Vector{Float64}(undef,0)
-	if length(rho_found) > 1
-		if length(rho_spinodial) > 1
-			if rho_found[1] < rho_sp_low
-				push!(rho_stable_set,rho_found[1])
-			end
-			if rho_found[end] > rho_sp_high
-				push!(rho_stable_set,rho_found[end])
-			end
-		else
-			push!(rho_stable_set,rho_found[1])
-		#	push!(rho_stable_set,rho_found[end])
-		end
-	else
-		push!(rho_stable_set,rho_found[1])
-	end
-
-#	println("rho_stable_set  = $(rho_stable_set)")
-
-	rho_stable = rho_stable_set[1]
-	if length(rho_stable_set) > 1
-		if G(rho_stable_set[end]) < G(rho_stable)
-			rho_stable = rho_stable_set[end]
-		end
-	end
-
-	return rho_stable
-
+function held_inner(prob::HELDProblem,μ)
+    N = length(μ)
+    W = zeros(N)
+    function fgh!(g,H,u)
+        for i in 1:N
+            W[i] = max(u[i]*u[i]/4,HELD_WMIN)
+        end
+        S = sum(W)
+        F = held_energy!(g,H,prob,W,u[N+1]) - dot(μ,W) + S*log(S) - S + 1
+        g === nothing && return F
+        for i in 1:N
+            g[i] += log(S) - μ[i]
+        end
+        for j in 1:N, i in 1:N
+            H[i,j] = sqrt(W[i])*sqrt(W[j])*(H[i,j] + 1/S)
+        end
+        for i in 1:N
+            H[i,i] += g[i]/2
+            H[i,N+1] *= sqrt(W[i])
+            H[N+1,i] = H[i,N+1]
+            g[i] *= sqrt(W[i])
+        end
+        return F
+    end
+    return fgh!
 end
 
-function HELD_func(model,p,T,n₀,v₀,x,λ)
-    nc = length(n₀)
-    xₙ = append!(deepcopy(x[1:nc-1]),1.0 - sum(x[1:nc-1]))
-    v = v₀/x[end]
-    A = eos(model,v,T,xₙ)
-    f = (A + p*v)/R̄/T + ∑(λ.*(n₀[1:nc-1] .- xₙ[1:nc-1]))
-    return f
+#point of composition y with the volume root at p of the given phase; nothing if there is none
+function held_point(prob::HELDProblem,y,phase = :unknown)
+    n = prob.B*y
+    all(>=(0),n) || return nothing
+    v = volume(prob.model,prob.p,prob.T,n;phase)
+    (isfinite(v) && v > 0) || return nothing
+    return held_point_v(prob,y,Float64(v))
 end
 
-function Gibbs_func(model,p,T,n₀,v₀,np,x)
-	nc = length(n₀)
-	beta = Vector{eltype(x)}(undef,0)
-	xp = Vector{Vector{eltype(x)}}(undef,0)
-    vp = Vector{eltype(x)}(undef,0)
-    ix = 0
-    for ip=1:np-1
-    	ix += 1
-    	push!(beta,deepcopy(x[ix]))
-    	xc = Vector{eltype(x)}(undef,0)
-    	for ic = 1:nc-1
-    		ix += 1
-    		push!(xc,deepcopy(x[ix]))
-    	end
-    	push!(xc,1.0 - sum(xc[1:nc-1]))
-    	push!(xp,xc)
-    	ix += 1
-    	push!(vp,deepcopy(x[ix]))
-    end
-    ix += 1
-    push!(vp,deepcopy(x[ix]))
-    push!(beta,1.0 - sum(beta[1:np-1]))
-    xc = Vector{eltype(x)}(undef,0)
-    for ic = 1:nc
-    	sum_moles = 0.0
-    	for ip = 1:np-1
-    		sum_moles += beta[ip]*xp[ip][ic]
-    	end
-    	push!(xc,(n₀[ic] - sum_moles)/beta[np])
-    end
-	push!(xp,xc)
-    f = 0.0
-    for ip=1:np
-    	v = v₀/vp[ip]
-	   	f += beta[ip]*(eos(model,v,T,xp[ip]) + p*v)/R̄/T
-    end
-    return f
+function held_point_v(prob::HELDProblem,y,v)
+    g = held_energy!(nothing,nothing,prob,y,log(v))
+    isfinite(g) || return nothing
+    return HELDPoint(collect(Float64,y),v,g,lb_volume(prob.model,prob.T,prob.B*y)/v)
 end
 
-function initial_compositions(model,p,T,z,add_pure_guess,add_anti_pure_guess,add_pure_component,add_random_guess,add_all_guess)
-	n = length(z)
-    
-	#=
-	lb = zeros(n)
-    ub = ones(n)
-    for i=1:n
-        lb[i] += eps(Float64)*100.0
-        ub[i] -= eps(Float64)*100.0
-    end
-	=#
-
-	lb = eps(Float64)*1e2
-	ub = 1.0 - lb
-	
-    xp = Vector{Vector{Float64}}(undef,0)
-           
-    # Wilson k-values
-    K = wilson_k_values(model,p,T)
-    # vapour liquid like estimates
-    xvap = fill(1.,n)
-    xvap = z.*K
-    sumxvap = sum(xvap)
-    xvap ./= sumxvap
-    xvap = Projection(xvap,lb,ub)
-    sumxvap = sum(xvap)
-    xvap ./= sumxvap
-    push!(xp,xvap)
-    xliq = fill(1.,n)
-    xliq = z./K
-    sumxliq = sum(xliq)
-    xliq ./= sumxliq
-    xliq = Projection(xliq,lb,ub)
-    sumxliq = sum(xliq)
-    xliq ./= sumxliq
-    push!(xp,xliq)
-
-   # Wilson k-values to power 1/3 for close to critical point
-    Kn = K.^(1/3)
-    xvap = z.*Kn
-    sumxvap = sum(xvap)
-    xvap ./= sumxvap
-    xvap = Projection(xvap,lb,ub)
-    sumxvap = sum(xvap)
-    xvap ./= sumxvap
-    push!(xp,xvap)
-    xliq = z./Kn
-    sumxliq = sum(xliq)
-    xliq ./= sumxliq
-    xliq = Projection(xliq,lb,ub)
-    sumxliq = sum(xliq)
-    xliq ./= sumxliq
-    push!(xp,xliq)
-
-   # Wilson k-values to power 3 for leaner vapour and richer liquid
-    Kn = K.^3
-    xvap = z.*Kn
-    sumxvap = sum(xvap)
-    xvap ./= sumxvap
-    xvap = Projection(xvap,lb,ub)
-    sumxvap = sum(xvap)
-    xvap ./= sumxvap
-    push!(xp,xvap)
-    xliq = z./Kn
-    sumxliq = sum(xliq)
-    xliq ./= sumxliq
-    xliq = Projection(xliq,lb,ub)
-    sumxliq = sum(xliq)
-    xliq ./= sumxliq
-    push!(xp,xliq)
-    
-    if add_pure_guess || add_all_guess
-  		# pure generation
-    	k = 1000.0 - (n-1)
-    	for i in 1:n
-    		if add_pure_component[i] == true
-        		xi = fill(1.,n)
-        		xi[i] = k
-        		sumxi = sum(xi)
-        		xi ./= sumxi
-        		push!(xp,xi)
-        	end
-    	end
-    end
-    
-    if add_anti_pure_guess || add_all_guess
-    	# anti pure generation
-    	k = 1000.0 - (n-1)
-    	for i in 1:n
-    		if add_pure_component[i] == true
-        		xi = z
-        		xi[i] = z[i]/k
-        		sumxi = sum(xi)
-        		xi ./= sumxi
-        		xi = Projection(xi,lb,ub)
-    			sumxi = sum(xi)
-    			xi ./= sumxi
-        		push!(xp,xi)
-        		# anti pure Wilson
-        		K = wilson_k_values(model,p,T)
-    			# vapour liquid like estimates
-    			xvap = fill(1.,n)
-    			xvap = xi.*K
-    			sumxvap = sum(xvap)
-    			xvap ./= sumxvap
-    			xvap = Projection(xvap,lb,ub)
-    			sumxvap = sum(xvap)
-    			xvap ./= sumxvap
-    			push!(xp,xvap)
-    			xliq = fill(1.,n)
-    			xliq = xi./K
-    			sumxliq = sum(xliq)
-    			xliq ./= sumxliq
-    			xliq = Projection(xliq,lb,ub)
-    			sumxliq = sum(xliq)
-    			xliq ./= sumxliq
-    			push!(xp,xliq)
-    		end
-    	end
-    end
-    
-    if add_random_guess || add_all_guess
-    	# some random guesses
-    	for ir = 1:n
-        	xr = fill(0.,n)
-    		for i = 1:n
-    			xr[i] = 1.0e-6 + (1.0 - 2e-6)*rand()
-    		end
-    		sumxr = sum(xr)
-    		xr ./= sumxr
-    		push!(xp,xr)
-   		end
-    end
-    
-    return xp
-    
+#local minimum of the inner problem from the point x0, nothing if the search failed
+function held_minimize(prob::HELDProblem,μ,x0::HELDPoint)
+    u = vcat(2 .* sqrt.(max.(x0.y,1e-12)),log(x0.v))
+    res = Solvers.tr_minimize!(held_inner(prob,μ),u;gtol = prob.tol,maxiter = prob.maxiter)
+    isfinite(res.f) || return nothing
+    W = max.(abs2.(@view(u[1:end-1])) ./ 4,HELD_WMIN)
+    S = sum(W)
+    return held_point_v(prob,W ./ S,exp(u[end])/S)
 end
 
-function Pereira_compositions(model,p,T,z)
-    
-	n = length(z)
+held_distance(x::HELDPoint,μ) = x.g - dot(x.y,μ)
 
-	#=
-    lb = zeros(n)
-    ub = ones(n)
-    for i=1:n
-        lb[i] += eps(Float64)*100.0
-        ub[i] -= eps(Float64)*100.0
-    end
-	=#
-
-	lb = eps(Float64)*1e2
-	ub = 1.0 - lb
-	
-    xp = Vector{Vector{Float64}}(undef,0)
-	d = Vector{Float64}(undef,0)
-
-	use_full_dset = false
-	if use_full_dset
-		nd = 2.0^(n-1)
-		Dd = 1.0/nd
-		dd = 0.0
-		for id = 1:nd-1
-			dd += Dd
-			push!(d,dd)
-		end
-	else
-		push!(d,0.5)
-	end
-    
-	for id in eachindex(d)
-		for i = 1:n-1
-			x̂ = fill(0.0,n)
-			x̄ = fill(0.0,n)
-			for j = 1:n
-				if (j == i)
-					x̂[j] = d[id]*z[i]
-					x̄[j] = z[i] + d[id]*(1.0 - z[i])
-				else
-					x̂[j] = (1.0 - d[id]*z[i])/(n-1)
-					x̄[j] = (1.0 - (z[i] + d[id]*(1.0 - z[i])))/(n-1)
-				end
-			end
-			x̂ = Projection(x̂,lb,ub)
-			sumx̂ = sum(x̂)
-			x̂ ./= sumx̂
-			push!(xp,x̂)
-			x̄ = Projection(x̄,lb,ub)
-			sumx̄ = sum(x̄)
-			x̄ ./= sumx̄
-			push!(xp,x̄)
-		end
-	end
-
-    return xp
-    
+function held_same(a::HELDPoint,b::HELDPoint,tol)
+    return abs(a.η - b.η) < tol && dnorm(a.y,b.y,Inf) < tol
 end
 
-function HELD_impl(model,p,T,z₀,
-	max_HELD_iters,
-	max_trust_region_iters,
-	tol,
-	HELD_tol,
-	add_pure_guess,
-	add_anti_pure_guess,
-	add_pure_component,
-	add_random_guess,
-	add_all_guess,
-	verbose)
-	
-	# z₀ must sum to one, i.e. it is a mole fraction vector
-    nc = length(z₀)
-  # calculate reference volume based on Kays rule and vc[i] and scale to give water a vref/v ~ 1
-	
-	# this is expensive for SAFT eos
-    pure = split_pure_model(model)
-    crit = crit_pure.(pure)
-    vref = 0.0
-    for i= 1:nc
-    	Tc,pc,vc = crit[i]
-    	vref += z₀[i]*vc
+#initial compositions around the feed (Pereira et al. (2010), eq. 47), pure components, and random ones
+function held_initial_compositions(prob::HELDProblem,method,rng)
+    y0,N = prob.y,length(prob.y)
+    ions = [k for k in 1:N if count(!iszero,@view(prob.B[:,k])) > 1]
+    ys = Vector{Float64}[]
+    for i in 1:N
+        i in ions && continue
+        push!(ys,z_pure!(zeros(N),i))
+        w = fill(0.01/N,N)
+        w[i] += 0.99
+        push!(ys,w)
     end
-	
-
-#	vref = 3.35*lb_volume(model,T,z₀)
-#	println("HELD Step 1 - vref = $(vref) vref_crit = $(vref_crit)")
-
- 	ρ₀ = HELD_density(model,p,T,z₀,vref)
-	v₀ = vref/ρ₀
-    μ₀ = VT_chemical_potential(model,v₀,T,z₀)
-    λ₀ = (μ₀[1:nc-1] .- μ₀[nc])/R̄/T
- 
-	ρ₀ = HELD_density(model,p,T,z₀,vref)
-    G(x) = HELD_func(model,p,T,z₀,vref,x,λ₀)
-    G_g(x) = Solvers.gradient(G,x)
-    G_h(x) = Solvers.hessian(G,x)
-
-	#=
-    lb = zeros(nc)
-    ub = ones(nc)
-    for i=1:nc
-        lb[i] += eps(Float64)*100.0
-        ub[i] -= eps(Float64)*100.0
+    if N > 1
+        for i in 1:N-1, up in (false,true)
+            push!(ys,z_pereira!(zeros(N),y0,i,up))
+        end
     end
-    ub[nc] = 15.0
-	=#
-
-	lb = eps(Float64)*1e2
-	ub = 1.0 - lb
-	lbrho = 1.0e-6
-	ubrho = 15.0
-    projHELD(x) = ProjectionHELD(x,lb,ub,lbrho,ubrho)
-	cnstHELD(x,s) = ConstraintsHELD(x,lb,ub,lbrho,ubrho,s)
- 	x₀ = append!(deepcopy(z₀[1:nc-1]),ρ₀)
-    G₀ = G(x₀)
-    if verbose == true
-    		println("HELD Step 1 - Initialisation:")
-    		println("HELD Step 1 - UBDⱽ = $(G₀)")
-    		println("HELD Step 1 - λ₀ = $(λ₀)")
+    for i in 1:N, k in (0.5,1.5) #these always enclose the feed
+        w = copy(y0)
+        w[i] *= k
+        push!(ys,w ./ sum(w))
     end
-    xi = initial_compositions(model,p,T,z₀,add_pure_guess,add_anti_pure_guess,add_pure_component,add_random_guess,add_all_guess)
-    fmins = Vector{Float64}(undef,0)
-    xmins = Vector{Vector{Float64}}(undef,0)
-    for ix = 1:length(xi)
-		ρi = HELD_density(model,p,T,xi[ix],vref)
-		xρi = append!(deepcopy(xi[ix][1:nc-1]),ρi)
-    	xmin,fmin,iter,error,check = Solvers.trustregion_Dennis_Schnabel(G, G_g, G_h, projHELD,cnstHELD, xρi, max_trust_region_iters, tol, false)
-    
-	#	if verbose == true
-    #    	println("HELD Step 3 - IPₓᵥ solve, fmin = $(fmin) error = $(error) iter = $(iter)")
-	#		println("HELD Step 3 - IPₓᵥ solve, xmin = $(xmin) check = $(check)")
-    #	end 
-    	
-		# we add fmin < G₀ as we are searching for instability
-    	if fmin < G₀ && check == false
-    		push!(fmins,fmin)
-    		push!(xmins,xmin)
-    	end
+    if !isempty(ions) #more and less salt at the same proportions
+        for k in (1e-6,0.1,3.0)
+            w = copy(y0)
+            w[ions] .*= k
+            push!(ys,w ./ sum(w))
+        end
     end
-    
-    fmins_unique, xmins_unique, stable = HELD_clean_local_solutions(G₀, x₀, fmins, xmins, tol, verbose)
-
-	#=
-	# with the unique solution ensure the rho solution is correct based on rho solver this needs a fmin update
-	xu = zeros(nc)
-	for iu = 1:length(xmins_unique)
-		sumx = 0.0
-		for ix = 1:nc-1
-			xu[ix] = xmins_unique[iu][ix]
-			sumx += xu[ix]
-		end
-		xu[nc] = 1.0 - sumx
-		ρu = HELD_density(model,p,T,xu,vref)
-		xmins_unique[iu][nc] = ρu
-		fmins_unique[iu] = G(xmins_unique[iu])
-	end
-	=#
-
-    if verbose == true
-    		println("HELD Step 1 - Phase stability check completed: $(length(fmins_unique)) unique solutions found")
+    nr = method.random_starts === nothing ? 2*N : method.random_starts
+    for _ in 1:nr
+        w = Solvers.Random.randexp(rng,N)
+        w[ions] .*= y0[ions]
+        push!(ys,w ./ sum(w))
     end
-    if stable
-        # return starting solution as it is stable
-        if verbose == true
-        	println("HELD Step 1 - Fluid is stable")
-    	end
-    	if verbose == true
-			println("HELD Step 6 - Complete")
-			println("HELD Step 6 - Phase found 1")
-			println("HELD Step 6 - Phase moles:")
-			println("HELD Step 6 - Phase beta(1) = 1")
-			println("HELD Step 6 - Phase mole fraction:")
-			println("HELD Step 6 - Phase x(1) = $(z₀)")
-			println("HELD Step 6 - Phase volumes:")
-			println("HELD Step 6 - Phase volume(1) = $(v₀)")
-			println("HELD Step 6 - Minimum Gibbs Energy = $(G₀)")
-    	end
-    	return  [1.0], [z₀], [v₀], G₀
+    return filter!(y -> all(>=(0),prob.B*y),ys)
+end
+
+function held_initial_points(prob::HELDProblem,ys)
+    points = HELDPoint[]
+    for y in ys, phase in (:liquid,:vapour)
+        x = held_point(prob,y,phase)
+        x === nothing && continue
+        any(xi -> held_same(xi,x,1e-6),points) || push!(points,x)
+    end
+    return points
+end
+
+#=
+Outer problem: the lower envelope of the points at the feed composition. The unit vectors have to be columns of the linear
+program. Those without a point get a high cost: they are never part of the solution, because the feed is also a column.
+=#
+function held_outer(prob::HELDProblem,M::Vector{HELDPoint})
+    N = length(prob.y)
+    cost = 1e3 + 10*maximum(x -> abs(x.g),M)
+    X = hcat(Matrix{Float64}(LinearAlgebra.I,N,N),(x.y for x in M)...)
+    G = vcat(fill(cost,N),[x.g for x in M])
+    env,perm = Solvers.lower_envelope(X,G,zeros(Int8,length(G)))
+    ws = Solvers.EnvelopeWorkspace(env)
+    Solvers.envelope_reset!(ws,env,prob.y)
+    Solvers.envelope_lp!(ws,env,prob.y)
+    active = Tuple{Int,Float64}[]
+    for j in 1:N
+        k = perm[ws.B[j]] - N
+        k > 0 && ws.λ[j] > 1e-10 && push!(active,(k,ws.λ[j]))
+    end
+    return dot(prob.y,ws.μ),copy(ws.μ),active
+end
+
+#active points of the outer problem, with the points of the same phase merged
+function held_candidates(prob::HELDProblem,M,active,tol)
+    phases,β = HELDPoint[],Float64[]
+    for (k,λ) in sort(active,by = last,rev = true)
+        x = M[k]
+        j = findfirst(xj -> held_same(xj,x,tol),phases)
+        if j === nothing
+            push!(phases,x)
+            push!(β,λ)
+        else
+            βj = β[j] + λ
+            y = (β[j] .* phases[j].y .+ λ .* x.y) ./ βj
+            xj = held_point_v(prob,y,(β[j]*phases[j].v + λ*x.v)/βj)
+            phases[j] = xj === nothing ? phases[j] : xj
+            β[j] = βj
+        end
+    end
+    return phases,β
+end
+
+#=
+Total Gibbs energy of the phases in the amounts and volumes, with the mole balance eliminated in the phase M[i] that
+holds most of each component. Variables: αᵢₖ = 2√yᵢₖ, k ≠ M[i], and ln Vₖ.
+=#
+function held_minimize_total(prob::HELDProblem,phases,β)
+    N,F = length(prob.y),length(phases)
+    Y = reduce(hcat,[max.(β[k] .* phases[k].y,HELD_WMIN) for k in 1:F])
+    for i in 1:N
+        Y[i,:] .*= prob.y[i]/sum(@view(Y[i,:]))
+    end
+    lnV = [log(phases[k].v*sum(@view(Y[:,k]))) for k in 1:F]
+    gk,Hk = [zeros(N+1) for _ in 1:F],[zeros(N+1,N+1) for _ in 1:F]
+    for _ in 1:5
+        M = [argmax(@view(Y[i,:])) for i in 1:N]
+        vars = [(i,k) for i in 1:N for k in 1:F if k != M[i]]
+        nv = length(vars)
+        Yt = copy(Y)
+        function amounts!(u)
+            for (a,(i,k)) in pairs(vars)
+                Yt[i,k] = max(u[a]*u[a]/4,HELD_WMIN)
+            end
+            for i in 1:N
+                Yt[i,M[i]] = prob.y[i] - sum(Yt[i,k] for k in 1:F if k != M[i];init = 0.0)
+            end
+            return Yt
+        end
+        function fgh!(g,H,u)
+            amounts!(u)
+            all(>(0),Yt) || return NaN
+            G = 0.0
+            for k in 1:F
+                G += held_energy!(g === nothing ? nothing : gk[k],Hk[k],prob,@view(Yt[:,k]),u[nv+k])
+            end
+            (g === nothing || !isfinite(G)) && return G
+            H .= 0
+            for (a,(i,k)) in pairs(vars)
+                m,sa = M[i],sqrt(Yt[i,k])
+                di = gk[k][i] - gk[m][i]
+                g[a] = sa*di
+                for (b,(j,l)) in pairs(vars)
+                    mj,h = M[j],0.0
+                    k == l && (h += Hk[k][i,j])
+                    k == mj && (h -= Hk[k][i,j])
+                    m == l && (h -= Hk[m][i,j])
+                    m == mj && (h += Hk[m][i,j])
+                    H[a,b] = sa*sqrt(Yt[j,l])*h
+                end
+                H[a,a] += di/2
+                H[a,nv+k] += sa*Hk[k][i,N+1]
+                H[a,nv+m] -= sa*Hk[m][i,N+1]
+                H[nv+k,a],H[nv+m,a] = H[a,nv+k],H[a,nv+m]
+            end
+            for k in 1:F
+                g[nv+k] = gk[k][N+1]
+                H[nv+k,nv+k] = Hk[k][N+1,N+1]
+            end
+            return G
+        end
+        u = vcat([2*sqrt(Y[i,k]) for (i,k) in vars],lnV)
+        res = Solvers.tr_minimize!(fgh!,u;gtol = prob.tol,maxiter = prob.maxiter)
+        isfinite(res.f) || return nothing
+        Y .= amounts!(u)
+        lnV .= @view(u[nv+1:end])
+        #a different phase can now hold most of a component: the balance is closed again
+        [argmax(@view(Y[i,:])) for i in 1:N] == M && break
+    end
+    βnew = vec(sum(Y,dims = 1))
+    points = Union{HELDPoint,Nothing}[held_point_v(prob,Y[:,k] ./ βnew[k],exp(lnV[k])/βnew[k]) for k in 1:F]
+    any(isnothing,points) && return nothing
+    return HELDPoint[x for x in points],βnew
+end
+
+#ln f̂ (for ions, the combinations with the eliminated one) of a point
+function held_lnf(prob::HELDProblem,x::HELDPoint)
+    N = length(x.y)
+    g,H = zeros(N+1),zeros(N+1,N+1)
+    held_energy!(g,H,prob,x.y,log(x.v))
+    return g[1:N]
+end
+
+#=
+A trace component (or salt) does not change the other fugacities, but its own gradient vanishes with its amount and the
+minimisation can stop before it is converged. It is solved in log space, from the fugacity in the phase that holds most.
+=#
+function held_refine_traces!(prob::HELDProblem,phases,β)
+    N,F = length(prob.y),length(phases)
+    for _ in 1:20
+        lnf = [held_lnf(prob,x) for x in phases]
+        err = 0.0
+        for k in 1:F
+            y,changed = copy(phases[k].y),false
+            for i in 1:N
+                y[i] < 1e-6 || continue
+                m = argmax(j -> β[j]*phases[j].y[i],1:F)
+                m == k && continue
+                Δ = lnf[m][i] - lnf[k][i]
+                isfinite(Δ) || continue
+                b = @view prob.B[:,i]
+                ν = 0.0 #d ln f̂ᵢ/d ln yᵢ of an ideal solution, with the eliminated ion as another trace
+                for j in eachindex(b)
+                    ν += iszero(b[j]) ? 0.0 : abs(b[j])
+                end
+                y[i] = max(exp(log(y[i]) + clamp(Δ/ν,-50,50)),HELD_WMIN)
+                y[i] > HELD_WMIN && (err = max(err,abs(Δ)))
+                changed = true
+            end
+            changed || continue
+            x = held_point_v(prob,y ./ sum(y),phases[k].v)
+            x === nothing || (phases[k] = x)
+        end
+        err < 1e-9 && break
+    end
+    return phases
+end
+
+function held_lnf_error(prob::HELDProblem,phases)
+    lnf = [held_lnf(prob,x) for x in phases]
+    err = 0.0
+    for i in eachindex(prob.y)
+        #amounts at the floor of the evaluation are zero for any practical purpose
+        vals = [lnf[k][i] for k in eachindex(phases) if phases[k].y[i] > 10*HELD_WMIN]
+        length(vals) > 1 && (err = max(err,maximum(vals) - minimum(vals)))
+    end
+    return err
+end
+
+#=
+Refinement of the candidate phases. Returns (phases,β) in equilibrium, or nothing.
+A flat phase can be described by several distant points of the linear program: there are more candidates than phases, and
+the refinement is singular. If it fails, it is tried again with the closest candidates merged, or without the smallest one.
+The result is only a proposal, held_solve checks its tangent plane.
+=#
+function held_refine(prob::HELDProblem,phases0,β0,method)
+    phases,β = phases0,β0
+    while length(phases) > 1
+        refined = held_refine_step(prob,phases,β,method)
+        refined === nothing || return refined
+        phases,β = held_reduce(prob,phases,β)
+    end
+    return nothing
+end
+
+function held_reduce(prob::HELDProblem,phases,β)
+    F = length(phases)
+    dist(k,l) = max(abs(phases[k].η - phases[l].η),dnorm(phases[k].y,phases[l].y,Inf))
+    pairs_kl = [(k,l) for l in 2:F for k in 1:l-1]
+    d,j = findmin(kl -> dist(kl...),pairs_kl)
+    k,l = pairs_kl[j]
+    phases,β = copy(phases),copy(β)
+    if d < 0.1
+        βk = β[k] + β[l]
+        x = held_point_v(prob,(β[k] .* phases[k].y .+ β[l] .* phases[l].y) ./ βk,(β[k]*phases[k].v + β[l]*phases[l].v)/βk)
+        x === nothing || (phases[k] = x)
+        β[k] = βk
     else
-        # return unique solutions, these need to be added to M and are good initial guesses for phases
-        if verbose == true
-            println("HELD Step 1 - Fluid is unstable, search for phases begins")
-            println("HELD Step 1 - Initialise set ℳ used for OPₓᵥ , and ℳguess used for local minimisations in IPₓᵥ")
-    	end
-    	
-        # for cutting plane we are working on the Gibbs surface so λ is zero
-        λi = fill(0.,nc-1)
-        Gi(x) = HELD_func(model,p,T,z₀,vref,x,λi)
-        
-        # set up inital ℳ used for OPₓᵥ
-        # ℳi is [xi[1:nc-1], Vref/Vi, Gi]
-    	ℳ = Vector{Vector{Float64}}(undef,0)
-		xm = Pereira_compositions(model,p,T,z₀)
-		# set up initial ℳ set
-		# add initial guesses and the newly found minimums from first iteration stability check
-		for im = 1:length(xm)
-			ρm = HELD_density(model,p,T,xm[im],vref)
-		#	xρm = append!(deepcopy(xm[im][1:nc-1]),ρm)
-    	#	xρGim = append!(deepcopy(xρm),Gi(xρm))
-			xρm = append!(xm[im][1:nc-1],ρm)
-    		xρGim = append!(xρm,Gi(xρm))
-    		push!(ℳ,xρGim)
-    	end
-		for ii = 1:length(xi)
-			ρi = HELD_density(model,p,T,xi[ii],vref)
-		#	xρi = append!(deepcopy(xi[ii][1:nc-1]),ρi)
-    	#	xρGii = append!(deepcopy(xρi),Gi(xρi))
-			xρi = append!(xi[ii][1:nc-1],ρi)
-    		xρGii = append!(xρi,Gi(xρi))
-    		push!(ℳ,xρGii)
-    	end
-		for i = 1:length(fmins_unique)
-		#	xminsGi_unique = append!(deepcopy(xmins_unique[i]),Gi(xmins_unique[i]))
-			xminsGi_unique = append!(xmins_unique[i],Gi(xmins_unique[i]))
-			push!(ℳ,xminsGi_unique)
-		end
-
-        # set up inital ℳguess used for local minimisations in IPₓᵥ
-        # ℳguessi is [xi[1:nc-1], Vref/Vi, Gi]
-		ℳguess = Vector{Vector{Float64}}(undef,0)
-		for ii = 1:length(xi)
-			ρi = HELD_density(model,p,T,xi[ii],vref)
-		#	xρi = append!(deepcopy(xi[ii][1:nc-1]),ρi)
-		#	xρGii = append!(deepcopy(xρi),Gi(xρi))
-			xρi = append!(xi[ii][1:nc-1],ρi)
-			xρGii = append!(xρi,Gi(xρi))
-    		push!(ℳguess,xρGii)
-    	end
-		for i = 1:length(fmins_unique)
-		#	xminsGi_unique = append!(deepcopy(xmins_unique[i]),Gi(xmins_unique[i]))
-			xminsGi_unique = append!(xmins_unique[i],Gi(xmins_unique[i]))
-			push!(ℳguess,xminsGi_unique)
-		end
-		
-		n_unique_previous = length(fmins_unique)
-
-		# now we have our first ℳ we can solve the cutting plane problem to get new λ
-		# with new λ we can solve the local minimisation to get new unique minimums to add to ℳ
-    	
-    	UBDⱽ =  G₀
-    	LBDⱽ = -Inf
-
-	#	λnorm = norm(λ₀,Inf)
-	#	λmax = 2.2*λnorm
-	    λmax = Inf
-	#	λᴸ = fill(-λmax,nc-1)
-	#	λᵁ = fill( λmax,nc-1)
-
-		limit_λs_by_bounds = false
-    	
-    	use_global_solution = false
-
-    	λStalling_count = 0
-
-    	np = 1
-    	HELD_complete = false
-    	xHELD = Vector{Float64}(undef,0)
-    	
-    	for k = 1:max_HELD_iters
-
-        	if verbose == true
-        		println("HELD Step 2 - iteration $(k)")
-            	println("HELD Step 2 - Solve OPₓᵥ for new λˢ")
-    		end
-    		
-			#=
-			# JuMP interface
-    		OPₓᵥ = Model(HiGHS.Optimizer)
-    		set_optimizer_attribute(OPₓᵥ, "log_to_console", false)
-    		set_optimizer_attribute(OPₓᵥ, "output_flag", false)
-    
-    		@variable(OPₓᵥ, v)
-    		@variable(OPₓᵥ, λ[1:nc-1])
-    
-    		@constraint(OPₓᵥ,v <= UBDⱽ)
-    		#v <= Gi + ∑(λi*(n-xi))
-    		@constraint(OPₓᵥ,[i ∈ 1:length(ℳ)],v <= ℳ[i][nc+1]+sum(λ.*(z₀[1:nc-1] .- ℳ[i][1:nc-1])))
-
-			if limit_λs_by_bounds
-    			# λᴸ <= λ <= λᵁ 
-    			@constraint(OPₓᵥ,[i ∈ 1:nc-1],λᴸ[i] <= λ[i] <= λᵁ[i])
-			end
-
-    		@objective(OPₓᵥ, Max, v)
-			use_ipm = false
-			if use_ipm
-    			ipm_tol = max(tol, 1.0e-10)
-    			set_attribute(OPₓᵥ, "solver", "ipm")    		
-    			set_attribute(OPₓᵥ, "ipm_optimality_tolerance", ipm_tol)
-			else
-				simplex_tol = max(tol, 1.0e-10)
-	   			set_attribute(OPₓᵥ, "solver", "simplex")
-				set_attribute(OPₓᵥ, "dual_feasibility_tolerance", simplex_tol)
-				set_attribute(OPₓᵥ, "primal_feasibility_tolerance", simplex_tol)
-				set_attribute(OPₓᵥ, "dual_residual_tolerance", simplex_tol)
-				set_attribute(OPₓᵥ, "primal_residual_tolerance", simplex_tol)
-			end
-    		optimize!(OPₓᵥ)
-    		λˢ = JuMP.value.(λ)
-
-    		UBDⱽ  = JuMP.value.(v)
-			=#
-
-			# C API interface to HiGHs - JuMP not required
-			OPₓᵥ = Highs_create()
-			Highs_setBoolOptionValue(OPₓᵥ, "log_to_console", false)
-			Highs_setBoolOptionValue(OPₓᵥ, "output_flag", false)
-			use_ipm = false
-			if use_ipm
-				Highs_setStringOptionValue(OPₓᵥ, "solver", "ipm")
-				ipm_tol = max(tol, 1.0e-12)
-				Highs_setDoubleOptionValue(OPₓᵥ, "ipm_optimality_tolerance", ipm_tol)
-			else
-				Highs_setStringOptionValue(OPₓᵥ, "solver", "simplex")
-				simplex_tol = max(tol, 1.0e-10)
-				Highs_setDoubleOptionValue(OPₓᵥ, "dual_feasibility_tolerance", simplex_tol)
-				Highs_setDoubleOptionValue(OPₓᵥ, "primal_feasibility_tolerance", simplex_tol)
-				Highs_setDoubleOptionValue(OPₓᵥ, "dual_residual_tolerance", simplex_tol)
-				Highs_setDoubleOptionValue(OPₓᵥ, "primal_residual_tolerance", simplex_tol)
-			end
-			Highs_addCol(OPₓᵥ, 1.0, -Inf, Inf, 0, C_NULL, C_NULL)
-			for iλ = 1:nc-1
-				if limit_λs_by_bounds
-					Highs_addCol(OPₓᵥ, 0.0, -λmax, λmax, 0, C_NULL, C_NULL)
-				else
-					Highs_addCol(OPₓᵥ, 0.0, -Inf, Inf, 0, C_NULL, C_NULL)
-				end
-			end
-			Highs_changeObjectiveSense(OPₓᵥ, kHighsObjSenseMaximize)
-			for iℳ = 1:length(ℳ)
-				row_index = Vector{Cint}(undef,0)
-				row_value = Vector{Cdouble}(undef,0)
-				push!(row_index,0)
-				push!(row_value, 1.0)
-				for irow = 1:nc-1
-					push!(row_index,irow)
-					push!(row_value, ℳ[iℳ][irow] - z₀[irow] )
-				end
-				Highs_addRow(OPₓᵥ, -Inf, ℳ[iℳ][nc+1], nc, row_index, row_value)
-			end
-			Highs_run(OPₓᵥ)
-			sol = zeros(Cdouble, nc)
-			Highs_getSolution(OPₓᵥ, sol, C_NULL, C_NULL, C_NULL)
-			UBDⱽ = sol[1]
-			λˢ = sol[2:nc]
-			Highs_destroy(OPₓᵥ)
-
-			λnorm = norm(λˢ,Inf)
-			if k == 1
-				λmax = 1.3*λnorm
-				limit_λs_by_bounds = true
-				if verbose == true
-					println("HELD Step 3 - λ bounds added to OPₓᵥ")
-				end
-			end
-
-			if k > nc && limit_λs_by_bounds
-				filter = 0.1
-				λmax  = filter*1.05*λnorm + (1.0 - filter)*λmax
-			end
-
-			if k > 2*nc && limit_λs_by_bounds
-				limit_λs_by_bounds = false
-				if verbose == true
-					println("HELD Step 3 - λ bounds removed from OPₓᵥ")
-				end
-			end
-
-		#	λᴸ = fill(-λmax,nc-1)
-		#	λᵁ = fill( λmax,nc-1)
-
-			if verbose == true
-    			println("HELD Step 2 - Update UBDⱽ and λˢ from OPₓᵥ: UBDⱽ = $(UBDⱽ)")
-        		println("HELD Step 2 - λˢ = $(λˢ)")
-				println("HELD Step 2 - λnorm = $(λnorm) λmax = $(λmax)")
-    		end
-    		
-    		Dλ = λˢ .- λ₀
-			λStalling = false
-    		if norm(Dλ,Inf) < HELD_tol
-    		    if verbose == true
-        			println("HELD Step 2 - λˢ has stalled use random inital guesses to provide a chance to converge")
-    			end
-				λStalling = true
-				λStalling_count += 1
-    		else
-    			λStalling = false
-    			λ₀ = λˢ 
-    		end
-
-    	    if verbose == true
-        		println("HELD Step 3 - IPₓᵥ solve, generate cutting plane with λˢ")
-    		end
-    		Gˢ(x) = HELD_func(model,p,T,z₀,vref,x,λˢ)
-    		Gˢ_g(x) = Solvers.gradient(Gˢ, x)
-    		Gˢ_h(x) = Solvers.hessian(Gˢ, x)
-    		
-    		fmins = Vector{Float64}(undef,0)
-    		xmins = Vector{Vector{Float64}}(undef,0)
-    			
-    		for ix = 1:length(ℳguess)
-    			xmin,fmin,iter,error,check = Solvers.trustregion_Dennis_Schnabel(Gˢ, Gˢ_g, Gˢ_h, projHELD, cnstHELD, ℳguess[ix][1:nc], max_trust_region_iters, tol, false)
-    			
-   			#	if verbose == true
-        	#		println("HELD Step 3 - IPₓᵥ solve, fmin = $(fmin) error = $(error) iter = $(iter)")
-			#		println("HELD Step 3 - IPₓᵥ solve, xmin = $(xmin)")
- 	  		#	end
-				
-				if fmin <= UBDⱽ  && check == false
-					push!(fmins,fmin)
-					push!(xmins,xmin)
-				end
-
-    		end
-		
-			fmins_unique, xmins_unique, stable = HELD_clean_local_solutions(UBDⱽ, x₀, fmins, xmins, tol, verbose)
-			
-			if length(fmins_unique) < 1 || λStalling
-				use_global_solution = true
-			else
-				use_global_solution = false
-			end
-			
-			if verbose == true
-        		println("HELD Step 3 - IPₓᵥ solve, $(length(fmins_unique)) unique solutions found")
-			#	println("HELD Step 3 - IPₓᵥ solve, xmin = $(xmins_unique)")
-    		end
-    		
-    		ℒ = Vector{Vector{Float64}}(undef,0)
-    		if length(fmins_unique) > 0
-	
-				#=
-				# with the unique solution ensure the rho solution is correct based on rho solver this needs a fmin update
-				xu = zeros(nc)
-				for iu = 1:length(xmins_unique)
-					sumx = 0.0
-					for ix = 1:nc-1
-						xu[ix] = xmins_unique[iu][ix]
-						sumx += xu[ix]
-					end
-					xu[nc] = 1.0 - sumx
-					ρu = HELD_density(model,p,T,xu,vref)
-					xmins_unique[iu][nc] = ρu
-					fmins_unique[iu] = Gˢ(xmins_unique[iu])
-				end
-				=#
-				
-				# find lowest minimum of returned set.
-				LBDⱽ = fmins_unique[1]
-				iLBDⱽ = 1
-				for i = 2:length(fmins_unique)
-					if fmins_unique[i] < LBDⱽ
-				    	LBDⱽ = fmins_unique[i]
-				    	iLBDⱽ = i
-					end 
-				end
-				
-				# sometimes the are more than one solution that can be added
-				for i = 1:length(fmins_unique)
-					if abs(fmins_unique[i] - fmins_unique[iLBDⱽ]) < tol
-						push!(ℒ,xmins_unique[i])
-					end
-				end
-				
-				if verbose == true
-        			println("HELD Step 3 - ℒ set contains $(length(ℒ)) items")
-  				end
-				
-			end
-			
-			solution_found = true
-			if use_global_solution
-    			if verbose == true
-        			println("HELD Step 3 - IPₓᵥ Global solution required")
-  				end
-				iter_rand_max = 10*nc*nc
-				for iter_rand = 1:iter_rand_max
-					xr = fill(0.,nc)
-    				for i = 1:nc
-    						xr[i] = 1.0e-6 + (1.0 - 2e-6)*rand()
-    				end
-    				sumxr = sum(xr)
-    				xr ./= sumxr
-    				xr = Projection(xr,lb,ub)
-    				sumxr = sum(xr)
-    				xr ./= sumxr
-					ρr = HELD_density(model,p,T,xr,vref)
-					xρr = append!(deepcopy(xr[1:nc-1]),ρr)
-					xρGr = append!(deepcopy(xρr),Gi(xρr))
-    				xmin,fmin,iter,error,check = Solvers.trustregion_Dennis_Schnabel(Gˢ, Gˢ_g, Gˢ_h, projHELD, cnstHELD,  xρGr[1:nc], max_trust_region_iters, tol, false)
-    				
-#    				if verbose == true
-#        				println("HELD Step 3 - IPₓᵥ solve, fmin = $(fmin) error = $(error) iter = $(iter)")
-#    				end
-
-					if fmin <= UBDⱽ  && check == false
-    					push!(fmins,fmin)
-    					push!(xmins,xmin)
-    				end
-				end
-				
-				fmins_unique, xmins_unique, stable = HELD_clean_local_solutions(UBDⱽ, x₀, fmins, xmins, tol, verbose)
-
-				if length(fmins_unique) > 0
-
-					#=
-					# with the unique solution ensure the rho solution is correct based on rho solver this needs a fmin update
-					xu = zeros(nc)
-					for iu = 1:length(xmins_unique)
-						sumx = 0.0
-						for ix = 1:nc-1
-							xu[ix] = xmins_unique[iu][ix]
-							sumx += xu[ix]
-						end
-						xu[nc] = 1.0 - sumx
-						ρu = HELD_density(model,p,T,xu,vref)
-						xmins_unique[iu][nc] = ρu
-						fmins_unique[iu] = Gˢ(xmins_unique[iu])
-					end
-					=#
-					
-					# find lowest minimum of returned set.
-					LBDⱽ = fmins_unique[1]
-					iLBDⱽ = 1
-					for i = 2:length(fmins_unique)
-						if fmins_unique[i] < LBDⱽ
-				    		LBDⱽ = fmins_unique[i]
-				    		iLBDⱽ = i
-						end 
-					end
-					
-					# sometimes the are more than one solution that can be added
-					for i = 1:length(fmins_unique)
-						if abs(fmins_unique[i] - fmins_unique[iLBDⱽ]) < tol
-							push!(ℒ,xmins_unique[i])
-						end
-					end
-				
-					if verbose == true
-        				println("HELD Step 3 - Global solution - ℒ set contains $(length(ℒ)) items")
-  					end
-  					
-				else
-					solution_found = false
-				end	
-    		end
-    		
-    		if !solution_found || λStalling_count > 3
-    			# return starting solution as we have no phases to add to the solution so this is the best we can do
-        		if verbose == true
-        			println("HELD Step 1 - Global solution failed, its wise to check this solution")
-    			end
-    			if verbose == true
-					println("HELD Step 6 - Complete")
-					println("HELD Step 6 - Phase found 1")
-					println("HELD Step 6 - Phase moles:")
-					println("HELD Step 6 - Phase beta(1) = 1")
-					println("HELD Step 6 - Phase mole fraction:")
-					println("HELD Step 6 - Phase x(1) = $(z₀)")
-					println("HELD Step 6 - Phase volumes:")
-					println("HELD Step 6 - Phase volume(1) = $(v₀)")
-					println("HELD Step 6 - Minimum Gibbs Energy = $(G₀)")
-    			end
-    			return  [1.0], [z₀], [v₀], G₀
-    		end
-				
-			error = UBDⱽ - LBDⱽ 
-			
-			if verbose == true
-        		println("HELD Step 3 - Update LBDⱽ from IPₓᵥ: LBDⱽ = $(LBDⱽ)")
-        		println("HELD Step 3 - UBDⱽ - LBDⱽ = $(error) and tol = $(HELD_tol)")
-    		end
-			
-			bphase = Vector{Float64}(undef,length(xmins_unique[1]))
-			beta = Vector{Float64}(undef,length(xmins_unique))
-			aphase = Matrix{Float64}(undef, length(xmins_unique[1]), length(xmins_unique))
-			betaerror = 1.0
-			if length(xmins_unique) > 1 
-				for ib = 1:length(xmins_unique)
-					sumx = 0.0
-					for ia = 1:length(xmins_unique[1])-1
-						aphase[ia,ib] = xmins_unique[ib][ia]
-						sumx += aphase[ia,ib]
-					end
-					aphase[length(xmins_unique[1]),ib] = 1.0 - sumx
-				end
-				for ia = 1:length(xmins_unique[1])
-					bphase[ia] = z₀[ia]
-				end
-				beta = aphase\bphase
-				sumbeta = 0.0
-				for ib = 1:length(xmins_unique)
-					sumbeta += beta[ib]
-				end
-				betaerror = abs(1.0 - sumbeta)
-				if verbose == true
-        			println("HELD Step 3 - Test phase mole balance: error = $(betaerror) and tol =  $(sqrt(HELD_tol))")
-        			println("HELD Step 3 - Phases found: np = $(length(beta))")
-    			end
-			end
-			
-			if verbose == true
-        		println("HELD Step 3 - Test overall convergence:")
-    		end
-			
-			np = length(beta)
-			sumbeta = sum(beta[1:np-1])
-			if sumbeta > ub
-				for ip = 1:np-1
-					beta[ip] /= sumbeta
-					beta[ip] *= ub
-				end
-			end
-			sumbeta = sum(beta[1:np-1])
-			beta[np] = 1.0 - sumbeta
-			if error < HELD_tol && betaerror < sqrt(HELD_tol)
-		#	if error < HELD_tol
-
-				if verbose == true
-				    println("HELD Step 4 - Error within tolerences on UBDⱽ - LBDⱽ and phase mole balance")
-        			println("HELD Step 4 - solution accepted")
-    			end
-
-	   			# normalise the solution before we do the Gibbs minimisation step.
-	   			# its essential that xHELD moles balances and is a feasible solution
-	
-	   			phasemoles = Vector{Vector{Float64}}(undef,0)
-	   			for ic = 1:nc-1			
-					summoles = 0.0
-					for ip = 1:np
-						summoles += xmins_unique[ip][ic] * beta[ip]
-					end
-					mole = Vector{Float64}(undef,0)
-					for ip = 1:np
-						push!(mole, xmins_unique[ip][ic] * beta[ip] * z₀[ic] / summoles)
-					end
-					push!(phasemoles, mole)
-				end
-				
-				summoles = 0.0
-				for ip = 1:np
-					x_nc = 1.0 - sum(xmins_unique[ip][1:nc-1])
-					summoles += x_nc * beta[ip]
-				end
-				mole = Vector{Float64}(undef,0)
-				for ip = 1:np
-				    x_nc = 1.0 - sum(xmins_unique[ip][1:nc-1])
-					push!(mole, x_nc * beta[ip] * z₀[nc] / summoles)
-				end
-				push!(phasemoles, mole)
-
-				for ip = 1:np
-					beta[ip] = 0.0
-					for ic = 1:nc
-						beta[ip] += phasemoles[ic][ip]
-					end
-				end
-
-				for ip = 1:np
-					for ic = 1:nc-1
-						xmins_unique[ip][ic] = phasemoles[ic][ip] / beta[ip]
-					end
-				end
-				# end of normalisation
-
-				#=
-				# with the unique solution ensure the rho solution is correct based on rho solver
-				xu = zeros(nc)
-				for iu = 1:np
-					sumx = 0.0
-					for ix = 1:nc-1
-						xu[ix] = xmins_unique[iu][ix]
-						sumx += xu[ix]
-					end
-					xu[nc] = 1.0 - sumx
-					ρu = HELD_density(model,p,T,xu,vref)
-					xmins_unique[iu][nc] = ρu
-				end
-				=#
-				
-	   			for ip = 1:np-1
-    				push!(xHELD,beta[ip])
-    				for ic = 1:nc
-    					push!(xHELD,xmins_unique[ip][ic])
-    				end
-    			end
-    			push!(xHELD,xmins_unique[np][nc])
-
-    			HELD_complete = true
-				break
-			end
-    		
-    		if verbose == true
-				println("HELD Step 3 - Add new (x,V)s: ℒs to the ℳ set and all current minimums to the ℳguess set")
-    		end
-
-			use_only_lowest_min = false
-			if error > 0.001 && !use_only_lowest_min
-				# add latest minimums to ℳguess
-				for i = 1:length(fmins_unique)
-					xminsGi_unique = append!(deepcopy(xmins_unique[i]),Gi(xmins_unique[i]))
-					push!(ℳ,xminsGi_unique)
-				end
-			else
-				# add lowest minimum to ℳ set
-				for i = 1:length(ℒ)
-					ℒGi = append!(deepcopy(ℒ[i]),Gi(ℒ[i]))
-					push!(ℳ,ℒGi)
-				end
-			end
-
-			# add minimums to ℳguess set
-			# remove previous minimums from ℳguess only if number found is less than or equal to previous
-			# this keeps the maximum number found in the set
-			if length(fmins_unique) <= n_unique_previous
-    			deleteat!(ℳguess, (length(ℳguess) - (n_unique_previous-1)):length(ℳguess))
-    		end
-    		# add latest minimums to ℳguess
-    		for i = 1:length(fmins_unique)
-				xminsGi_unique = append!(deepcopy(xmins_unique[i]),Gi(xmins_unique[i]))
-				push!(ℳguess,xminsGi_unique)
-			end
-
-			n_unique_previous = length(fmins_unique)
-			
-			if verbose == true
-        		println("HELD Step 3 - Overall convergence not satisfied return to step 2")
-    		end
-			   	
-    	end
-    	
-    	if !HELD_complete
-    	# we made it here without a HELD solution just return single phase and warn 	
-    		if verbose == true
-				println("HELD Step 5 - No solutions found")
-				println("HELD Step 5 - Warning: fluid is being flagged as stable: try increasing max HELD iterations if this is a large component set problem")
-				println("HELD Step 5 - Phase found 1")
-				println("HELD Step 5 - Phase moles:")
-				println("HELD Step 5 - Phase beta(1) = 1")
-				println("HELD Step 5 - Phase mole fraction:")
-				println("HELD Step 5 - Phase x(1) = $(z₀)")
-				println("HELD Step 5 - Phase volumes:")
-				println("HELD Step 5 - Phase volume(1) = $(v₀)")
-				println("HELD Step 5 - Minimum Gibbs Energy = $(G₀)")
-    		end
-    		return  [1.0], [z₀], [v₀], G₀
-    	else
-    		# we made it here with a HELD solution use Gibbs Energy Minimisation to polish the solution this normally takes 2 to 3 iterations as we are close to the solution.
-			if verbose == true
-				println("HELD Step 5 - Start Gibbs Energy Minimisation:")
-			end
-			
-			# xsol contains all the phases xgibbs works on np-1 phases and completes the missing phase via the mole balance.
-			# to be sure we must make xgibbs feasible, no negatives and no greater than 1 values.
-			
-			Gibbs(x) = Gibbs_func(model,p,T,z₀,vref,np,x)
-			Gibbs_g(x) = Solvers.gradient(Gibbs, x)
-			Gibbs_h(x) = Solvers.hessian(Gibbs, x)
-
-			#=
-			lb = Vector{Float64}(undef,0)
-		   	for ip = 1:np-1
-				push!(lb,eps(Float64)*100.0)
-				for ic = 1:nc-1
-					push!(lb,eps(Float64)*100.0)
-				end
-				push!(lb,eps(Float64)*100.0)
-			end
-			push!(lb,eps(Float64)*100.0)
-			
-			ub = Vector{Float64}(undef,0)
-		   	for ip = 1:np-1
-				push!(ub,1.0 - eps(Float64)*100.0)
-				for ic = 1:nc-1
-					push!(ub,1.0 - eps(Float64)*100.0)
-				end
-				push!(ub,15.0)
-			end
-			push!(ub,15.0)
-			projGibbs(x) = Projection(x,lb,ub)
-			cnstGibbs(x,s) = Constraints(x,lb,ub,s)
-			=#
-
-			lb = eps(Float64)*1e2
-			ub = 1.0 - lb
-			lbrho = 1.0e-6
-			ubrho = 15.0
-			
-			projGibbs(x) = ProjectionGibbs(x,np,z₀,lb,ub,lbrho,ubrho)
-			cnstGibbs(x,s) = ConstraintsGibbs(x,np,z₀,lb,ub,lbrho,ubrho,s)
-			
-			xsol,Gsol,iter,error,check = Solvers.trustregion_Dennis_Schnabel(Gibbs, Gibbs_g, Gibbs_h, projGibbs, cnstGibbs, xHELD, max_trust_region_iters, tol, false)
-			
-			if verbose == true
-				println("HELD Step 5 - Gibbs Energy Minimisation: iterations taken = $(iter)")
-				println("HELD Step 5 - Gibbs Energy Minimisation: error = $(error) - tol = $(tol)")
-				if check
-					println("HELD Step 5 - Gibbs Energy Minimisation: did not converge to required tolerance")
-					if error < HELD_tol && iter < max_trust_region_iters
-						println("HELD Step 5 - Gibbs Energy Minimisation: solution accepted as this is less than HELD tolerence $(HELD_tol)")
-					else
-						println("HELD Step 5 - Gibbs Energy Minimisation: not converged")
-					end
-				else
-					println("HELD Step 5 - Gibbs Energy Minimisation: solution found")
-				end
-			end
-			
-			# unpack xsol using mole balance
-			beta = Vector{Float64}(undef,0)
-			xp = Vector{Vector{Float64}}(undef,0)
-			vp = Vector{Float64}(undef,0)
-			ix = 0
-			for ip=1:np-1
-				ix += 1
-				push!(beta,xsol[ix])
-				xc = Vector{Float64}(undef,0)
-				for ic = 1:nc-1
-					ix += 1
-					push!(xc,xsol[ix])
-				end
-				push!(xc,1.0 - sum(xc[1:nc-1]))
-				push!(xp,xc)
-				ix += 1
-				push!(vp,vref/xsol[ix])
-			end
-			ix += 1
-			# volume is now returned
-			push!(vp,vref/xsol[ix])
-			push!(beta,1.0 - sum(beta[1:np-1]))
-			xc = Vector{Float64}(undef,0)
-			for ic = 1:nc
-				sum_moles = 0.0
-				for ip = 1:np-1
-					sum_moles += beta[ip]*xp[ip][ic]
-				end
-				push!(xc,(z₀[ic] - sum_moles)/beta[np])
-			end
-			push!(xp,xc)
-			
-			if verbose == true
-				println("HELD Step 5 - Gibbs Energy Minimisation: Normalise final solution so it mole balances")
-			end
-			# normalise the solution before we finish.
-		   	phasemoles = Vector{Vector{Float64}}(undef,0)
-		   	for ic = 1:nc			
-				summoles = 0.0
-				for ip = 1:np
-					summoles += xp[ip][ic] * beta[ip]
-				end
-				mole = Vector{Float64}(undef,0)
-				for ip = 1:np
-					push!(mole, xp[ip][ic] * beta[ip] * z₀[ic] / summoles)
-				end
-				push!(phasemoles, mole)
-			end
-
-			for ip = 1:np
-				beta[ip] = 0.0
-				for ic = 1:nc
-					beta[ip] += phasemoles[ic][ip]
-				end
-			end
-
-			for ip = 1:np
-				for ic = 1:nc-1
-					xp[ip][ic] = phasemoles[ic][ip] / beta[ip];
-				end
-				ρp = HELD_density(model,p,T,xp[ip],vref)
-				vp[ip] = vref/ρp
-			end
-			# end of 
-			
-			ivpsort = sortperm(vp, rev = true)
-
-			betas = Vector{Float64}(undef,0)
-			for ip in eachindex(beta)
-				push!(betas,beta[ivpsort[ip]])
-			end
-
-			xps = Vector{Vector{Float64}}(undef,0)
-			for ip in eachindex(xp)
-				# undo sort
-				xs = Vector{Float64}(undef,length(xp[ivpsort[ip]]))
-				for i in eachindex(xp[ivpsort[ip]])
-					xs[i] = xp[ivpsort[ip]][i]
-				end 
-				push!(xps,xs)
-			end
-
-			vps = Vector{Float64}(undef,0)
-			for ip in eachindex(vp)
-				push!(vps,vp[ivpsort[ip]])
-			end
-			
-			if verbose == true
-				println("HELD Step 5 - Complete")
-				println("HELD Step 6 - Phases found $(length(betas))")
-				println("HELD Step 6 - Phase moles:")
-				for ip = 1:length(betas)
-					println("HELD Step 6 - Phase beta[$(ip)] = $(betas[ip])")
-				end
-				println("HELD Step 6 - Phase mole fraction:")
-				for ip = 1:length(betas)
-					println("HELD Step 6 - Phase x[$(ip)] = $(xps[ip])")
-				end
-				println("HELD Step 6 - Phase volumes:")
-				for ip = 1:length(betas)
-					println("HELD Step 6 - Phase volume[$(ip)] = $(vps[ip])")
-				end
-				println("HELD Step 6 - Minimum Gibbs Energy = $(Gsol)")
-			end
-			
-			return betas,xps,vps,Gsol
-			
-		end # Gibss Minimisation
-		
-    end # Search for phases
-    
+        l = argmin(β)
+    end
+    deleteat!(phases,l)
+    deleteat!(β,l)
+    β ./= sum(β)
+    return phases,β
 end
 
-function HELD_clean_local_solutions(G₀, x₀, fmins, xmins, tol, verbose)
-    iremove = fill(false,length(fmins))
-    iminfound = fill(false,length(fmins))
-    for ir = 1:length(fmins)    	
-    	if !iremove[ir] && !iminfound[ir]
-    	    imin = ir
-    		fmin = fmins[ir]
-    		for imins = 1:length(fmins)
-    			if !iremove[imins] && !iminfound[imins]
-        			if fmins[imins] < fmin
-        				imin = imins
-        			    fmin = fmins[imins]
-    				end
-    			end
-    		end
-			iminfound[imin] = true
-    		for imins = 1:length(fmins)
-    			if !iremove[imins] && !iminfound[imins]
-    				distances = xmins[imins] .- xmins[imin]
-    				distance = norm(distances, Inf)
-    				if distance < sqrt(tol)
-    					iremove[imins] = true
-    				end
-    			end
-    		end
-    	end
+#one refinement of a set of candidates. A phase whose amount vanishes is removed.
+function held_refine_step(prob::HELDProblem,phases0,β0,method)
+    phases,β = copy(phases0),copy(β0)
+    while length(phases) > 1
+        res = held_refine_newton(prob,phases,β,method)
+        if res === nothing
+            res = held_minimize_total(prob,phases,β)
+            res === nothing && return nothing
+            held_refine_traces!(prob,res...)
+        end
+        phases,β = res
+        #merge the phases that converged to the same point
+        keep = trues(length(β))
+        for k in eachindex(β), l in 1:k-1
+            if keep[k] && keep[l] && held_same(phases[k],phases[l],1e-5)
+                keep[k] = false
+                β[l] += β[k]
+            end
+        end
+        keep .&= β .> 1e-10
+        if all(keep)
+            err = held_lnf_error(prob,phases)
+            method.verbose && @info "[HELD] refinement: $(length(β)) phases, max|Δln f̂| = $err"
+            err <= method.HELD_tol || return nothing
+            balance = maximum(abs,sum(β[k] .* phases[k].y for k in eachindex(β)) .- prob.y)
+            return balance <= 1e-8 ? (phases,β) : nothing
+        end
+        phases,β = phases[keep],β[keep]
+        β ./= sum(β)
     end
-    # remove trival solutions
-    for imins = 1:length(fmins)
-    	if iminfound[imins]
-    		distances = xmins[imins] .- x₀
-    		distance = norm(distances, Inf)
-    		if distance < sqrt(tol)
-    			iminfound[imins] = false
-    		end
-    	end
+    return nothing #a single phase: the feed is unstable, some phase is missing
+end
+
+#neutral systems: Newton's method of gibbs_newton.jl
+function held_refine_newton(prob::HELDProblem,phases,β,method)
+    held_ions(prob) && return nothing
+    model,p,T = prob.model,prob.p,prob.T
+    comps = [max.(x.y,1e-300) for x in phases]
+    vols,β = [x.v for x in phases],copy(β)
+    labels = map(x -> is_vapour(identify_phase(model,p,T,x.y,vol = x.v)) ? :vapour : :liquid,phases)
+    out = multiphase_newton!(model,p,T,prob.y,comps,β,vols,labels;g_abstol = method.HELD_tol/100)
+    (out.converged && all(>(0),β)) || return nothing
+    points = [held_point_v(prob,comps[k],vols[k]) for k in eachindex(β)]
+    any(isnothing,points) && return nothing
+    return HELDPoint[x for x in points],β
+end
+
+#adds to M the minima below the plane μ, returns the lowest distance
+function held_search!(M,found,prob::HELDProblem,μ,starts,threshold,dtol)
+    dmin = 0.0
+    for x0 in starts
+        x = held_minimize(prob,μ,x0)
+        x === nothing && continue
+        d = held_distance(x,μ)
+        dmin = min(dmin,d)
+        #the minima above the plane are also valid points: they improve the next searches
+        any(xi -> held_same(xi,x,dtol),found) || push!(found,x)
+        d < -threshold && held_push!(M,(x,))
     end
-    fmins_unique = Vector{Float64}(undef,0)
-    xmins_unique = Vector{Vector{Float64}}(undef,0)
-    stable = true
-    for ir = 1:length(fmins)
-    	if iminfound[ir]
-    		if fmins[ir] < G₀
-    			stable = false
-    		end 
-    		push!(fmins_unique,fmins[ir])
-    		push!(xmins_unique,xmins[ir])
-    	end
+    return dmin
+end
+
+function tp_flash_impl(model::EoSModel,p,T,z,method::HELDTPFlash)
+    has_a_res(model) || throw(ArgumentError("HELDTPFlash requires a model with a residual Helmholtz energy. Use MultiPhaseTPFlash or CEMFlash instead."))
+    prob = HELDProblem(model,p,T,z,method)
+    result = held_solve(prob,method)
+    if result === nothing
+        @warn "HELDTPFlash did not converge at p = $p, T = $T"
+        return FlashResultInvalid(length(z),one(Base.promote_eltype(model,p,T,z)))
     end
-    return fmins_unique, xmins_unique, stable
+    phases,β = result
+    comps,fractions,volumes = Vector{Float64}[],Float64[],Float64[]
+    for (x,βk) in zip(phases,β)
+        n = prob.B*x.y
+        s = sum(n)
+        push!(comps,n ./ s)
+        push!(fractions,βk*s*sum(z)/(sum(prob.B*prob.y)))
+        push!(volumes,x.v/s)
+    end
+    vapour = findfirst(k -> is_vapour(identify_phase(model,p,T,comps[k],vol = volumes[k])),eachindex(comps))
+    return FlashResult(model,p,T,comps,fractions,volumes;vapour_phase_index = vapour === nothing ? -1 : vapour)
+end
+
+function held_solve(prob::HELDProblem,method::HELDTPFlash)
+    verbose,gtol,dtol = method.verbose,method.HELD_tol,method.distinct_tol
+    rng = Solvers.Random.MersenneTwister(method.seed)
+    feed = held_point(prob,prob.y)
+    feed === nothing && return nothing
+    starts = held_initial_points(prob,held_initial_compositions(prob,method,rng))
+
+    #stage I: stability of the feed
+    M = [feed]
+    found = HELDPoint[]
+    μ = held_lnf(prob,feed)
+    for x0 in starts
+        held_search!(M,found,prob,μ,(x0,),1e-9,dtol) < -1e-9 && break
+    end
+    verbose && @info "[HELD] stability: $(length(M) > 1 ? "unstable" : "stable") feed, g = $(feed.g)"
+    length(M) == 1 && return [feed],[1.0]
+
+    #stage II: dual problem
+    append!(M,starts)
+    for iter in 1:method.max_HELD_iters
+        UBD,μ,active = held_outer(prob,M)
+        nM = length(M)
+        dmin = held_search!(M,found,prob,μ,copy(found),gtol/10,dtol)
+        #the known minima give nothing new: global search
+        if dmin >= -method.dual_tol
+            dmin = min(dmin,held_search!(M,found,prob,μ,starts,gtol/10,dtol))
+        end
+        verbose && @info "[HELD] iteration $iter: UBD = $UBD, gap = $(-dmin), $(length(M)) points"
+        #stage III: refinement of the candidate phases
+        if dmin >= -method.dual_tol
+            phases,β = held_candidates(prob,M,active,dtol)
+            refined = held_refine(prob,phases,β,method)
+            if refined !== nothing
+                #=
+                With fewer phases than components the multipliers of the linear program are not unique. Those of the
+                refined phases are known: their common tangent plane. By weak duality, if no point is below it, the
+                refined phases are the global minimum.
+                =#
+                phases,β = refined
+                held_push!(M,phases)
+                μ = held_lnf(prob,phases[argmax(β)])
+                dmin = held_search!(M,found,prob,μ,vcat(found,phases),gtol,dtol)
+                dmin >= -gtol && (dmin = min(dmin,held_search!(M,found,prob,μ,starts,gtol,dtol)))
+                verbose && @info "[HELD] tangent plane of the refined phases: lowest distance = $dmin"
+                dmin >= -gtol && return refined
+            end
+        end
+        length(M) == nM && return nothing #no progress is possible
+    end
+    return nothing
+end
+
+#nearly equal columns make the basis of the linear program singular
+function held_push!(M,points)
+    for x in points
+        any(xi -> held_same(xi,x,1e-6),M) || push!(M,x)
+    end
+    return M
 end
 
 export HELDTPFlash
