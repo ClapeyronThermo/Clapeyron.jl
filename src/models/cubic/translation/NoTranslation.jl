@@ -11,7 +11,7 @@ None
 
 ## Description
 
-Default volume translation model for cubic models. it performs no translation:
+Default volume translation model for cubic models. It performs no translation:
 
 ```
 V = V₀ + mixing_rule(cᵢ)
@@ -32,4 +32,6 @@ function translation(model::CubicModel,V,T,z,translation_model::NoTranslation)
     return FillArrays.Zeros{Float64}(length(z))
 end
 
-recombine_translation!(model::CubicModel,translation_model::NoTranslation) = translation_model
+function translation2(model::CubicModel,V,T,z,translation_model::NoTranslation,a,b,α)
+    return 0.0
+end

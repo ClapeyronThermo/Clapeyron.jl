@@ -1,6 +1,3 @@
-
-
-struct ∂Tag end
 const ForwardDiffStatic = Base.get_extension(ForwardDiff,:ForwardDiffStaticArraysExt)
 recursive_fd_value(x::Number) = ForwardDiff.value(x)
 recursive_fd_value(x::Tuple) = recursive_fd_value.(x)
@@ -8,20 +5,14 @@ recursive_fd_value(x::AbstractArray) = recursive_fd_value.(x)
 
 recursive_fd_extract_derivative(T::TT,x::Number) where TT = ForwardDiff.extract_derivative(T,x)
 recursive_fd_extract_derivative(T::TT,x::Tuple) where TT = recursive_fd_extract_derivative.(T,x)
+recursive_fd_extract_derivative(T::TT,x::Tuple{}) where TT = x
+
 recursive_fd_extract_derivative(T::TT,x::AbstractArray) where TT = recursive_fd_extract_derivative.(T,x)
 
-@inline function derivative(f::F, x::R) where {F,R<:Real}
-    T = typeof(ForwardDiff.Tag(f, R))
-    return recursive_fd_extract_derivative(T, f(ForwardDiff.Dual{T}(x, one(x))))
-end
-
-@inline function derivative(f::F, x::R,check::Val{false}) where {F,R<:Real}
-    T = typeof(ForwardDiff.Tag(nothing,R))
-    return recursive_fd_value(T, f(ForwardDiff.Dual{T}(x, one(x))))
-end
-
-@inline function derivative(f::F, x::R,check::Val{true}) where {F,R<:Real}
-    return derivative(f,x)
+@inline function derivative(f::F, x::R, tag = f) where {F,R<:Real}
+    T = maketagtype(tag,R)
+    fx = f(ForwardDiff.Dual{T}(x, one(x)))
+    return recursive_fd_extract_derivative(T, fx)
 end
 
 @inline function gradient(f::F, x) where {F}
@@ -36,8 +27,8 @@ end
     return ForwardDiff.hessian(f,x)
 end
 
-@inline function gradient2(f::F, x1::R,x2::R) where {F,R<:Real}
-    T = typeof(ForwardDiff.Tag(f, R))
+@inline function gradient2(f::F, x1::R,x2::R,tag = f) where {F,R<:Real}
+    T = maketagtype(f,R)
     _1 = oneunit(R)
     _0 = zero(R)
     dual1 = ForwardDiff.Dual{T,R,2}(x1, ForwardDiff.Partials((_1,_0)))
@@ -47,18 +38,22 @@ end
     return SVector(∂out.values)
 end
 
-function gradient2(f::F,x1::R1,x2::R2) where{F,R1<:Real,R2<:Real}
+function gradient2(f::F,x1::R1,x2::R2,tag = f) where{F,R1<:Real,R2<:Real}
     y1,y2 = promote(x1,x2)
-    return gradient2(f,y1,y2)
+    return gradient2(f,y1,y2,tag)
+end
+
+function gradient2(f::F,t::NTuple{2,T},tag = f) where {F,T}
+    return gradient2(f,t[1],t[2],tag)
 end
 
 """
     f∂f(f,x)
 
-returns f and ∂f/∂x evaluated in `x`, using `ForwardDiff.jl`, `DiffResults.jl` and `StaticArrays.jl` to calculate everything in one pass.
+Returns f and ∂f/∂x evaluated in `x`, using `ForwardDiff.jl`, `DiffResults.jl` and `StaticArrays.jl` to calculate everything in one pass.
 """
-@inline function f∂f(f::F, x::R) where {F,R<:Real}
-    T = typeof(ForwardDiff.Tag(f, R))
+@inline function f∂f(f::F, x::R,tag = f) where {F,R<:Real}
+    T = maketagtype(tag,R)
     out = f(ForwardDiff.Dual{T,R,1}(x, ForwardDiff.Partials((oneunit(R),))))
     return recursive_fd_value(out),  recursive_fd_extract_derivative(T, out)
 end
@@ -69,13 +64,14 @@ f∂f(f::F) where F = Base.Fix1(f∂f,f)
 """
     f∂f∂2f(f,x)
 
-returns f,∂f/∂x,and ∂²f/∂²x and evaluated in `x`, using `ForwardDiff.jl`, `DiffResults.jl` and `StaticArrays.jl` to calculate everything in one pass.
+Returns f, ∂f/∂x and ∂²f/∂²x evaluated in `x` using `ForwardDiff.jl`, `DiffResults.jl` and `StaticArrays.jl` to calculate everything in one pass.
 """
-@inline function f∂f∂2f(f::F,x::R) where {F,R<:Real}
-    T = typeof(ForwardDiff.Tag(f, R))
+@inline function f∂f∂2f(f::F,x::R,tag = f) where {F,R<:Real}
+    T = maketagtype(tag,R)
     out = ForwardDiff.Dual{T,R,1}(x, ForwardDiff.Partials((oneunit(R),)))
     _f,_df = f∂f(f,out)
-    fx = ForwardDiff.value(_f)
+    fx = recursive_fd_value(_f)
+    dfx = recursive_fd_value(_df)
     dfx = ForwardDiff.partials(_f).values[1]
     d2fx = ForwardDiff.partials(_df).values[1]
     return (fx,dfx,d2fx)
@@ -86,15 +82,15 @@ f∂f∂2f(f::F) where F = Base.Fix1(f∂f∂2f,f)
 """
     fgradf2(f,x1,x2)
 
-returns f and ∇f(x),using `ForwardDiff.jl`
+Returns f and ∇f(x), using `ForwardDiff.jl`.
 """
-function fgradf2(f::F,x1::R1,x2::R2) where{F,R1<:Real,R2<:Real}
+function fgradf2(f::F,x1::R1,x2::R2,tag = f) where{F,R1<:Real,R2<:Real}
     y1,y2 = promote(x1,x2)
-    return fgradf2(f,y1,y2)
+    return fgradf2(f,y1,y2,tag)
 end
 
-@inline function fgradf2(f::F,x1::R,x2::R) where{F,R<:Real}
-    T = typeof(ForwardDiff.Tag(f, R))
+@inline function fgradf2(f::F,x1::R,x2::R,tag = f) where{F,R<:Real}
+    T = maketagtype(tag,R)
     _1 = oneunit(R)
     _0 = zero(R)
     dual1 = ForwardDiff.Dual{T,R,2}(x1, ForwardDiff.Partials((_1,_0)))
@@ -104,9 +100,18 @@ end
     return ForwardDiff.value(out),SVector(∂out.values)
 end
 
-#Manual implementation of an hyperdual.
-@inline function ∂2(f::F,x1::R,x2::R) where {F,R<:Real}
-    T = typeof(ForwardDiff.Tag(f, R))
+function fgradf2(f::F,t::NTuple{2,T},tag = f) where {F,T}
+    return fgradf2(f,t[1],t[2],tag)
+end
+
+function ∂2(f::F,x1::R1,x2::R2,tag = f) where{F,R1<:Real,R2<:Real}
+    y1,y2 = promote(x1,x2)
+    return ∂2(f,y1,y2,tag)
+end
+
+#Manual implementation of an hyperdual of a 1-variable function
+@inline function ∂2(f::F,x1::R,x2::R,tag = f) where {F,R<:Real}
+    T = maketagtype(tag,R)
     _1 = oneunit(R)
     _0 = zero(R)
     dual1 = ForwardDiff.Dual{T,R,2}(x1, ForwardDiff.Partials((_1,_0)))
@@ -121,9 +126,13 @@ end
     return (fx,df,d2f)
 end
 
+function ∂2(f::F,t::NTuple{2,T},tag = f) where {F,T}
+    return ∂2(f,t[1],t[2],tag)
+end
+
 #Manual implementation of an hyperdual.
-@inline function J2(f::F,x::SVector{2,R}) where {F,R<:Real}
-    T = typeof(ForwardDiff.Tag(f, R))
+@inline function J2(f::F,x::SVector{2,R},tag = f) where {F,R<:Real}
+    T = maketagtype(tag,R)
     _1 = oneunit(R)
     _0 = zero(R)
     x1,x2 = x
@@ -139,8 +148,8 @@ end
     return F̄,J
 end
 
-@inline function J3(f::FF,x::SVector{3,R}) where {FF,R<:Real}
-    T = typeof(ForwardDiff.Tag(f, R))
+@inline function J3(f::FF,x::SVector{3,R},tag = f) where {FF,R<:Real}
+    T = maketagtype(tag,R)
     _1 = oneunit(R)
     _0 = zero(R)
     x1,x2,x3 = x
@@ -158,43 +167,21 @@ end
     return Fx,Jx
 end
 
-function FJ_ad(f::F,x::SVector{3,R}) where {F,R<:Real}
-    return J3(f,x)
+function FJ_ad(f::F,x::SVector{3,R},tag = f) where {F,R<:Real}
+    return J3(f,x,tag)
 end
 
-function FJ_ad(f::F,x::SVector{2,R}) where {F,R<:Real}
-    return J2(f,x)
+function FJ_ad(f::F,x::SVector{2,R},tag = f) where {F,R<:Real}
+    return J2(f,x,tag)
 end
 
-function FJ_ad(f::F,x::X) where {F,X}
+function FJ_ad(f::F,x::X,tag = f) where {F,X}
     Jresult = DiffResults.JacobianResult(x)
     result = ForwardDiff.jacobian!(Jresult,f,x)
     Fx = DiffResults.value(result)
     Jx = DiffResults.jacobian(result)
     return Fx,Jx
 end
-
-function ∂2(f::F,x1::R1,x2::R2) where{F,R1<:Real,R2<:Real}
-    y1,y2 = promote(x1,x2)
-    return ∂2(f,y1,y2)
-end
-
-@inline function ∂J2(f::F,x1::R,x2::R) where {F,R<:Real}
-    T = typeof(ForwardDiff.Tag(f, R))
-    _1 = one(R)
-    _0 = zero(R)
-    dual1 = ForwardDiff.Dual{T,R,2}(x1, ForwardDiff.Partials((_1,_0)))
-    dual2 = ForwardDiff.Dual{T,R,2}(x2, ForwardDiff.Partials((_0,_1)))  
-    _f,_df = fgradf2(f,dual1,dual2)
-    fx = ForwardDiff.value(_f)
-    df1,df2 = _df[1],_df[2]
-    df = SVector(df1.value , df2.value)
-    d2fdx2, d2fdxdy = df1.partials.values
-          _, d2fdy2 = df2.partials.values
-    d2f = SMatrix{2}(d2fdx2,d2fdxdy,d2fdxdy,d2fdy2)
-    return (fx,df,d2f)
-end
-
 
 #trying to fix ForwardDiff$720
 
@@ -218,7 +205,7 @@ end
 end
 
 function static_fgh(result::DiffResults.ImmutableDiffResult, f::F, x::SVector) where {F}
-    T = typeof(ForwardDiff.Tag(f, eltype(x)))
+    T = maketagtype(f,eltype(x))
     d1 = ForwardDiffStatic.dualize(T, x)
     d2 = ForwardDiffStatic.dualize(T, d1)
     fd2 = f(d2)
@@ -234,10 +221,24 @@ end
 #obtaining GradientConfig from HessianConfig
 
 function _GradientConfig(hconfig::ForwardDiff.HessianConfig{T,V,N}) where {T,V,N}
-    gconf,jconf = hconfig.gradient_config,hconfig.jacobian_config
+    _,jconf = hconfig.gradient_config,hconfig.jacobian_config
     seeds = jconf.seeds
     duals = jconf.duals[1]
     return ForwardDiff.GradientConfig{T,V,N,typeof(duals)}(seeds,duals)
+end
+
+function _JacobianConfig(hconfig::ForwardDiff.HessianConfig{T,V,N},yduals = nothing) where {T,V,N}
+    seeds = hconfig.jacobian_config.seeds
+    duals = hconfig.jacobian_config.duals
+    #duals = (xduals,yduals)
+    #@show xduals[1]
+    #@show xduals[2]
+    #@show typeof(xduals)
+    return ForwardDiff.JacobianConfig{T,V,N,typeof(duals)}(seeds,duals)
+end
+
+function _DerivativeConfig(duals::AbstractVector{ForwardDiff.Dual{T,V,1}}) where {T,V}
+    return ForwardDiff.DerivativeConfig{T,typeof(duals)}(duals)
 end
 
 chunksize(::ForwardDiff.Chunk{C}) where {C} = C
@@ -251,7 +252,7 @@ end
 """
     primalval(x::Real)
 
-returns the primal value of a value. strips all duals from `ForwardDiff`. useful in debugging:
+Returns the primal value of a value. Strips all duals from `ForwardDiff`. Useful in debugging:
 
 ## Example
 ```julia
@@ -277,11 +278,22 @@ primalval(x) = x
 
 #scalar
 primalval(x::ForwardDiff.Dual) = primalval(ForwardDiff.value(x))
+primalval(x::Tuple) = map(primalval,x)
 
 @generated function primalval_struct(x::M) where M
     names = fieldnames(M)
-    Base.typename(M).wrapper
     primalvals = Expr(:call,Base.typename(M).wrapper)
+    for name in names
+        push!(primalvals.args,:(primalval(x.$name)))
+    end
+    return primalvals
+end
+
+@generated function primalval_struct(x::M,m::T1) where {T1,M}
+    names = fieldnames(M)
+    structtype = Expr(:curly,Base.typename(M).wrapper)
+    push!(structtype.args,m.parameters[1])
+    primalvals = Expr(:call,structtype)
     for name in names
         push!(primalvals.args,:(primalval(x.$name)))
     end
@@ -296,23 +308,25 @@ primal_eltype(::Type{T}) where T = T
 primalval_eager(x) = primalval(x)
 function primalval_eager(x::AbstractArray{T}) where T <: ForwardDiff.Dual 
     res = similar(x,primal_eltype(T))
-    length(res) == 0 && return res
+    isempty(res) && return res
     return map!(primalval,res,x)
 end
 
 #this struct is used to wrap a vector of ForwardDiff.Dual's and just return the primal values, without allocations
 struct PrimalValVector{T,V} <: AbstractVector{T}
     vec::V
+
+    function PrimalValVector(v::V) where V
+        T = primal_eltype(v)
+        new{T,V}(v)
+    end
 end
 
-function PrimalValVector(v::V) where V
-    T = primal_eltype(v)
-    PrimalValVector{T,V}(v)
-end
 
 Base.size(x::PrimalValVector) = Base.size(x.vec)
 Base.length(x::PrimalValVector) = Base.length(x.vec)
-Base.@propagate_inbounds function Base.getindex(x::PrimalValVector{T},i) where T
+#scalar index only: other indices (a range, a Bool mask) go through Base, which builds a vector of primal values from it
+Base.@propagate_inbounds function Base.getindex(x::PrimalValVector{T},i::Int) where T
     return primalval(x.vec[i])::T
 end
 
@@ -344,7 +358,7 @@ Base.length(x::GradᵢVector) = length(x.vector)
 Base.size(x::GradᵢVector) = size(x.vector)
 
 function grad_at_i(f::F,x::X,i,TT = eltype(x)) where {F,X <: AbstractVector{R}} where R
-    T = typeof(ForwardDiff.Tag(f, TT))
+    T = maketagtype(f, TT)
     xᵢ = TT(x[i])
     ∂xᵢ = ForwardDiff.Dual{T}(xᵢ, oneunit(xᵢ))
     ∂x = GradᵢVector(i,∂xᵢ,x)
@@ -362,7 +376,7 @@ function strong_zero(y::ForwardDiff.Dual{T,V,P},x::ForwardDiff.Dual{T,V,P}) wher
     dx = ForwardDiff.partials(x)
     dy = ForwardDiff.partials(y)
     dy2 = strong_zero(dy,dx)
-    return ForwardDiff.Dual{T,V,P}(x.value,dy2)
+    return ForwardDiff.Dual{T,V,P}(y.value,dy2)
 end
 
 function strong_zero(dy::ForwardDiff.Partials{N,V},dx::ForwardDiff.Partials{N,V}) where {N,V}

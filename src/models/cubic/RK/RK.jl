@@ -14,7 +14,7 @@ end
 export RK
 
 """
-    RK(components; 
+    RK(components;
     idealmodel = BasicIdeal,
     alpha = PRAlpha,
     mixing = vdW1fRule,
@@ -32,14 +32,14 @@ export RK
 ## Input parameters
 - `Tc`: Single Parameter (`Float64`) - Critical Temperature `[K]`
 - `Pc`: Single Parameter (`Float64`) - Critical Pressure `[Pa]`
-- `Mw`: Single Parameter (`Float64`) - Molecular Weight `[g/mol]`
-- `k`: Pair Parameter (`Float64`) (optional)
+- `Mw`: Single Parameter (`Float64`) - Molecular Weight `[g·mol⁻¹]`
+- `k`: Pair Parameter (`Float64`) (optional) - Binary Interaction Parameter (no units)
 - `l`: Pair Parameter (`Float64`) (optional)
 
 ## Model Parameters
 - `Tc`: Single Parameter (`Float64`) - Critical Temperature `[K]`
 - `Pc`: Single Parameter (`Float64`) - Critical Pressure `[Pa]`
-- `Mw`: Single Parameter (`Float64`) - Molecular Weight `[g/mol]`
+- `Mw`: Single Parameter (`Float64`) - Molecular Weight `[g·mol⁻¹]`
 - `a`: Pair Parameter (`Float64`)
 - `b`: Pair Parameter (`Float64`)
 
@@ -70,7 +70,7 @@ model = RK(["water","ethanol"],mixing = WSRule, activity = NRTL) #using advanced
 # Passing a prebuilt model
 
 my_alpha = SoaveAlpha(["ethane","butane"],userlocations = Dict(:acentricfactor => [0.1,0.2]))
-model = RK(["ethane","butane"],alpha = my_alpha) #this is efectively now an SRK model
+model = RK(["ethane","butane"],alpha = my_alpha) #this is effectively now an SRK model
 
 # User-provided parameters, passing files or folders
 
@@ -84,7 +84,7 @@ model = RK(["neon","hydrogen"];
                         Pc = [2679000, 1296400],
                         Mw = [20.17, 2.],
                         acentricfactor = [-0.03,-0.21]
-                        k = [0. 0.18; 0.18 0.], #k,l can be ommited in single-component models.
+                        k = [0. 0.18; 0.18 0.], #k,l can be omitted in single-component models.
                         l = [0. 0.01; 0.01 0.])
                     )
 ```
@@ -109,11 +109,11 @@ function RK(components;
     reference_state = nothing,
     verbose = false)
     formatted_components = format_components(components)
-    
+
     params = getparams(formatted_components, ["properties/critical.csv", "properties/molarmass.csv","SAFT/PCSAFT/PCSAFT_unlike.csv"];
         userlocations = userlocations,
         verbose = verbose,
-        ignore_missing_singleparams = __ignored_crit_params(alpha))
+        ignore_missing_singleparams = ["Vc","acentricfactor"])
 
     model = CubicModel(RK,params,formatted_components;
                         idealmodel,alpha,mixing,activity,translation,
@@ -131,6 +131,8 @@ default_references(::Type{RK}) = ["10.1021/cr60137a013"]
 @inline function cubic_Δ(::Type{<:RKModel})
     return (0.0,-1.0)
 end
+
+#! format: off
 
 const RK_p = Solvers.ChebyshevRange{NTuple{7, Float64}, NTuple{6, Vector{Float64}}}(
     (0.020267685653535945,0.02596797224359293,0.03166825883364991,0.04306883201376388,0.06586997837399182,0.1114722710944477,0.20267685653535944),
@@ -197,6 +199,6 @@ const RK_vl = Solvers.ChebyshevRange{NTuple{23, Float64}, NTuple{22, Vector{Floa
     [0.26026738607765193,-0.00023151436012637007,-4.663534061761544e-05,-2.0242818597892773e-05,-1.1449013493607454e-05,-7.455972011261372e-06,-5.310402070114739e-06,-4.027966733814725e-06,-3.2034581341506413e-06,-2.6450585844037255e-06,-2.2524335433048853e-06,-1.969036098618121e-06,-1.7611299692795596e-06,-1.607700890126143e-06,-1.4952529688184307e-06,-1.414974146275727e-06,-1.3611294727017276e-06,-1.3301312448230768e-06,-6.600040751833167e-07])
 )
 
-_cheb_vlsat(model::RK) = RK_vl
-_cheb_vvsat(model::RK) = RK_vv
-_cheb_psat(model::RK) = RK_p
+SuperAncillaries.data(::RK,::typeof(saturation_pressure)) = (RK_p,RK_vl,RK_vv),true
+SuperAncillaries.saturation_pressure(model::RK,T,method::SuperAncSaturation) = cubic_superanc_saturation_pressure(model,T,method.data)
+SuperAncillaries.saturation_temperature(model::RK,p,method::SuperAncSaturation) = cubic_superanc_saturation_temperature(model,p,method.data)

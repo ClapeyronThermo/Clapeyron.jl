@@ -1,14 +1,23 @@
-function lb_volume(model::SAFTModel, z = SA[1.0])
+lb_volume(model::SAFTModel, T, z) = lb_volume_saft(model, T, z)
+
+function lb_volume_saft(model, T, z)
     m = model.params.segment.values
     σ = model.params.sigma.values
-    val = π/6*N_A*sum(z[i]*m[i]*σ[i,i]^3 for i in 1:length(z))
-    return val
+    m_idx = linearidx(m)
+    σ_idx = linearidx(σ)
+    val = zero(Base.promote_eltype(m,σ,z))
+    for i in 1:length(model)
+        mi = m[m_idx[i]]
+        σi = σ[σ_idx[i]]
+        val += z[i]*mi*σi*σi*σi
+    end
+    return π/6*N_A*val
 end
 
 """
     ck_diameter(model, T, z, k1 = 0.12, k2 = 3.0)
 
-Chen and Kregleswski efective diameter.
+Chen and Kregleswski effective diameter.
 ```
 dᵢ = σᵢ*(1 - k1*exp(-k2ᵢ/ T))
 ```
@@ -64,6 +73,15 @@ function ζ(model, V, T, z, n, _d = @f(d),m = model.params.segment.values)
     return ζn
 end
 
+g_hs_ij(d, ζ2, ζ3, i::Integer, j::Integer) = g_hs_ij(d[i], d[j], ζ2, ζ3)
+
+function g_hs_ij(di, dj, ζ2, ζ3)
+    dij = di*dj/(di+dj)
+    ζ3inv = 1/(1-ζ3)
+    dζ = dij*ζ3inv
+    return ζ3inv + dζ*3ζ2*ζ3inv + 2*(dζ*dζ*ζ2*ζ2)*ζ3inv
+end
+
 #=
 when you evaluate an EoS at zero volume, the hard sphere term diverges.
 teqp implements an alternate expression to evaluate the boublik-mansoori-carnahan-starling
@@ -89,14 +107,11 @@ function bmcs_hs_zero_v(model,V,T,z,_d = @f(d),m = model.params.segment.values)
     ζ2,ζ3 = ρ*ζ2V,ρ*ζ3V
     Δζ3 = 1.0 - ζ3
     logΔζ3 = log(Δζ3)
-    return  3.0*D1/D0*ζ2/Δζ3
-            + D2*D2*ζ2/(D3*D0*Δζ3*Δζ3)
-            - logΔζ3
-            + (D2*D2*D2)/(D3*D3*D0)*logΔζ3
+    return  3.0*D1/D0*ζ2/Δζ3 + D2*D2*ζ2/(D3*D0*Δζ3*Δζ3) - logΔζ3 + (D2*D2*D2)/(D3*D3*D0)*logΔζ3
 end
 
 """
-    packing_fraction(model, V, T, z, _d = @f(d), m = model.params.segment.values)
+    packing_fraction(model, V, T, z)
     packing_fraction(model,data)
 
 Calculates the packing fraction, defined as:
@@ -104,17 +119,22 @@ Calculates the packing fraction, defined as:
 π/6*N_A/v * ∑xᵢmᵢdᵢ^3
 ```
 """
-function packing_fraction(model, V, T, z, _d = @f(d),m = model.params.segment.values)
+function packing_fraction(model, V, T, z)
+    return ζ(model,V,T,z,3)
+end
+
+function packing_fraction(model, V, T, z, _d, m)
     return ζ(model,V,T,z,3,_d,m)
 end
 
 #fast getter in case you already calculated the packing fraction.
 #overload in the following way:
 # packing_fraction(model::MyModel,data::Tuple)
-packing_fraction(model,data) = nothing
+# packing_fraction(model,data) = nothing
 
-function x0_crit_pure(model::SAFTModel)
-    lb_v = lb_volume(model)
+function x0_crit_pure(model::SAFTModel,z)
+    T = T_scale(model,z)
+    lb_v = lb_volume(model,T,z)/sum(z)
     (2.0, log10(lb_v/0.3))
 end
 
@@ -129,20 +149,30 @@ end
 
 function T_scale(model::SAFTModel,z)
     ϵ = model.params.epsilon.values
-    return prod(ϵ[i,i]^z[i] for i in 1:length(z))^(1/sum(z))
-end
-
-function T_scales(model::SAFTModel)
-    ϵ =diagvalues(model.params.epsilon)
+    ϵm = zero(Base.promote_eltype(ϵ,z))
+    for i in eachindex(z)
+        ϵi = ϵ[i,i]
+        if ϵi > 0
+            ϵm += log2(ϵi)*z[i]
+        end
+    end
+    return exp2(ϵm/sum(z))
 end
 
 function p_scale(model::SAFTModel,z)
     ϵ = model.params.epsilon.values
     σ = model.params.sigma.values
-    val = sum(z[i]*σ[i,i]^3/ϵ[i,i] for i in 1:length(z))*N_A/R̄
-    return sum(z)/val
+    V = zero(Base.promote_eltype(ϵ,σ,z))
+    T = zero(Base.promote_eltype(ϵ,σ,z))
+    for i in 1:length(z)
+        zi = z[i]
+        V += zi*N_A*σ[i,i]^3
+        T += zi*ϵ[i,i]
+    end
+    return Rgas(model)*T/V
 end
 
+#=
 function antoine_coef(model::SAFTModel)
     m = model.params.segment.values[1]
     A = 2.3461144513376593+0.27679968565666935*m
@@ -150,6 +180,7 @@ function antoine_coef(model::SAFTModel)
     C = 0.018524160155803788 - 0.19222021003570597*log(m)
     return A,B,C
 end
+=#
 
 #recombine! utilities
 function recombine_saft!(model::SAFTModel,k = nothing,l = nothing)
@@ -160,3 +191,4 @@ function recombine_saft!(model::SAFTModel,k = nothing,l = nothing)
     recombine_assoc!(model)
     return model
 end
+

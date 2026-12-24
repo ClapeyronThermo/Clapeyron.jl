@@ -9,7 +9,6 @@ Should at least support passing the `x0` keyword, containing an initial vapour p
 """
 abstract type DewPointMethod <: ThermodynamicMethod end
 
-
 function index_reduction(method::DewPointMethod,idx_r)
     if hasfield(typeof(method),:x0)
         if !isnothing(method.x0)
@@ -23,11 +22,11 @@ function index_reduction(method::DewPointMethod,idx_r)
     return method
 end
 
-function __x0_dew_pressure(model::EoSModel,T,y,x0=nothing,condensables = FillArrays.Fill(true,length(model)),pure = split_pure_model(model,condensables), crit = nothing)
-    sat = extended_saturation_pressure.(pure,T,crit) #saturation, or aproximation via critical point.
+function __x0_dew_pressure(model::EoSModel,T,y,x0=nothing,condensables = FillArrays.Fill(true,length(model)),pure = split_pure_model(model,condensables), crit = nothing;verbose = false)
+    sat = extended_saturation_pressure.(pure,T,crit) #saturation, or approximation via critical point.
     p0inv_r = 1. ./ first.(sat)
     p0inv = index_expansion(p0inv_r,condensables)
-    yipi = y .* p0inv
+    yipi = y .* p0inv ./ sum(y)
     p0 = 1/sum(yipi)
     if isnothing(x0)
         xx = yipi
@@ -46,50 +45,76 @@ function x0_dew_pressure(model::EoSModel,T,y)
     return x
 end
 
-function dew_pressure_init(model,T,y,vol0,p0,x0,condensables)
+function dew_pressure_init(model,T,y,vol0,p0,x0,condensables = FillArrays.Fill(true,length(model)), verbose = false)
     if !isnothing(x0)
         if !isnothing(p0)
             if !isnothing(vol0)
+                verbose && @info "dew_pressure: pressure,volumes and compositions already provided."
                 vl,vv = vol0
             else
+                verbose && @info "dew_pressure: calculating volumes from provided pressure and compositions."
                 vl = volume(model,p0,T,x0,phase = :l)
                 vv = volume(model,p0,T,y,phase =:v)
             end
         else
             if !isnothing(vol0)
+                verbose && @info "dew_pressure: calculating pressure from provided vapour volume and composition."
                 vl,vv = vol0
                 p0 = pressure(model,vv,T,y)
             else
-                p0,vl0,vv0,_ = __x0_dew_pressure(model,T,y,x0,condensables)
+                verbose && @info "dew_pressure: calculating volumes and pressures from provided vapour composition."
+                p0,vl0,vv0,_ = __x0_dew_pressure(model,T,y,x0,condensables; verbose = verbose)
                 vl = min(vl0,volume(model,p0,T,x0,phase = :l))
                 vv = max(vv0,volume(model,p0,T,y,phase =:v))
             end
         end
     else
-        p00,vl0,vv0,x0 = __x0_dew_pressure(model,T,y,nothing,condensables)
+        p00,vl0,vv0,x0 = __x0_dew_pressure(model,T,y,nothing,condensables; verbose = verbose)
         if !isnothing(p0)
+            verbose && @info "dew_pressure: calculating volumes and compositions from provided pressure"
             vl = min(vl0,volume(model,p0,T,x0,phase = :l))
             vv = max(vv0,volume(model,p0,T,y,phase = :v))
         else
+            verbose && @info "dew_pressure: temperatures, volumes and compositions calculated from Clapeyron.__x0_dew_pressure"
             vl = vl0
             vv = vv0
             p0 = p00
         end
     end
+    verbose && @info "dew_pressure initial points:
+p0: $p0
+vl: $vl
+vv: $vv
+x0: $x0"
     return p0,vl,vv,x0
 end
 
 """
-    dew_pressure(model::EoSModel, T, y,method = ChemPotDewPressure())
+    dew_pressure(model::EoSModel, T, y; kwargs...)
+    dew_pressure(model::EoSModel, T, y, method = ChemPotDewPressure())
 
-Calculates the dew pressure and properties at a given temperature.
-Returns a tuple, containing:
-- Dew Pressure `[Pa]`
-- liquid volume at Dew Point [`m³`]
-- vapour volume at Dew Point [`m³`]
-- Liquid composition at Dew Point
+Calculates the dew pressure and properties at a given temperature `T`.
+The default method uses equality of chemical potentials. See [`ChemPotDewPressure`](@ref)
 
-By default, uses equality of chemical potentials, via [`ChemPotDewPressure`](@ref)
+Inputs:
+ - T, Temperature `[K]`
+ - y, overall composition (vapour-side)
+
+Keywords:
+ - Packed-state path:
+    - `v0`: packed initial state vector `[T0, log10(vL0), log10(vV0), x0...]`  
+      `v0` can be constructed via `Clapeyron.x0_dew_temperature(model, T, y, T0)`.  
+      **Note:** to trigger this path, `v0` must be the only keyword.
+ - Keyword-forwarding path:
+    - `p0`: initial pressure guess `[Pa]`
+    - Additional keywords are forwarded to the selected dew-point method.
+      See [`ChemPotDewTemperature`](@ref) for supported keywords.
+
+Returns a Tuple, containing:
+ - Dew Pressure `[Pa]`
+ - Liquid molar volume at Dew Point `[m³·mol⁻¹]`
+ - Vapour molar volume at Dew Point `[m³·mol⁻¹]`
+ - Liquid molar composition at Dew Point
 """
 function dew_pressure(model::EoSModel,T,x;kwargs...)
     if keys(kwargs) == (:v0,)
@@ -107,39 +132,55 @@ function dew_pressure(model::EoSModel,T,x;kwargs...)
     return dew_pressure(model, T, x, method)
 end
 
-function dew_pressure(model::EoSModel, T, y,method::ThermodynamicMethod)
+dew_pressure(model::EoSModel, T, y::Number, method::ThermodynamicMethod) = dew_pressure(model, T, [y], method)
+
+function dew_pressure(model::EoSModel, _T, _y::AbstractVector, method::ThermodynamicMethod)
+    output = nothing
+    UNIT_TYPE = unit_system(_T,_y,output,output)
+    T = ustrip(_T,temperature)
+    y = uzstrip(model,_y)
+    moles_positivity(y)
     y = y/sum(y)
     T = float(T)
-    model_r,idx_r = index_reduction(model,y)
-    if length(model_r)==1
-        (P_sat,v_l,v_v) = saturation_pressure(model_r,T)
-        return (P_sat,v_l,v_v,y)
+    verbose = get_verbosity(method)
+    _model_r,idx_r = index_reduction(model,y)
+    if length(_model_r) == 1 && !is_pseudo_pure(model)
+        (P_sat,v_l,v_v) = saturation_pressure(_model_r,T)
+        return with_output_unit(P_sat,(UNIT_TYPE,output),pressure),with_output_unit(v_l,(UNIT_TYPE,output),volume),with_output_unit(v_v,(UNIT_TYPE,output),volume),Vector{eltype(y)}(y)
     end
     y_r = y[idx_r]
-
-    if has_a_res(model)
-        dew_pressure_result_primal = dew_pressure_impl(primalval(model_r),primalval(T),primalval(y_r),index_reduction(method,idx_r))
-        dew_pressure_result = dew_pressure_ad(model_r,T,y_r,dew_pressure_result_primal)
+    model_r = __tpflash_cache_model(_model_r,NaN,T,y,:vle)
+    method_r = index_reduction(method,idx_r)
+    λmodel,λT,λy = primalval(model_r),primalval(T),primalval(y_r)
+    λresult = dew_pressure_impl(λmodel,λT,λy,primalval(method_r))
+    tup = (model_r,T,y_r)
+    if any(has_dual,tup)
+        λtup = (λmodel,λT,λy)
+        result = dew_pressure_ad(λresult,tup,λtup)
     else
-        dew_pressure_result = dew_pressure_impl(model_r,T,y_r,index_reduction(method,idx_r))
+        result = λresult
     end
 
-    (P_sat, v_l, v_v, x_r) = dew_pressure_result
+    (P_sat, v_l, v_v, x_r) = result
     x = index_expansion(x_r,idx_r)
-    converged = bubbledew_check(model,P_sat,T,v_l,v_v,x,y)
+    converged = bubbledew_check(model,P_sat,T,v_l,v_v,x,y;verbose)
+    verbose && !converged && @info "dew_pressure: convergence checks failed."
+
     if converged
-        return (P_sat, v_l, v_v, x)
+verbose && @info "dew_pressure results:
+p  = $(primalval(P_sat))
+vl = $(primalval(v_l))
+vv = $(primalval(v_v))
+x  = $(primalval(x))"
+        return with_output_unit(P_sat,(UNIT_TYPE,output),pressure),with_output_unit(v_l,(UNIT_TYPE,output),volume),with_output_unit(v_v,(UNIT_TYPE,output),volume),x
     else
         nan = zero(v_l)/zero(v_l)
         x = x*nan
-        return (nan,nan,nan,x)
+        return with_output_unit(nan,(UNIT_TYPE,output),pressure),with_output_unit(nan,(UNIT_TYPE,output),volume),with_output_unit(nan,(UNIT_TYPE,output),volume),x
     end
 end
 
-
-
-function __x0_dew_temperature(model::EoSModel,p,y,Tx0 = nothing,condensables = FillArrays.Fill(true,length(model)),pure = split_pure_model(model,condensables),crit = nothing)
-    multi_component_check(x0_dew_temperature,model)
+function __x0_dew_temperature(model::EoSModel,p,y,Tx0 = nothing,condensables = FillArrays.Fill(true,length(model)),pure = split_pure_model(model,condensables),crit = nothing;verbose = false)
     y_r = @view y[condensables]
 
     if Tx0 !== nothing
@@ -153,9 +194,9 @@ function __x0_dew_temperature(model::EoSModel,p,y,Tx0 = nothing,condensables = F
         p0inv_r = 1.0 ./ antoine_pressure.(dPdTsat,T0)
         high_conditions = __is_high_temperature_state(pure,dPdTsat,T0)
     end
-    yipi_r = x_r = y_r .* p0inv_r
-    p = 1/sum(yipi_r)
-    x_r .*= p
+    yipi_r = x_r = y_r .* p0inv_r ./ sum(y_r)
+    p_r = 1/sum(yipi_r)
+    x_r .*= p_r
     x0 = index_expansion(x_r,condensables)
     _,T,x,_,vl0,vv0 = improve_bubbledew_suggestion(model,p,T0,x0,y,FugEnum.DEW_TEMPERATURE,condensables,high_conditions)
     return T,vl0,vv0,x
@@ -181,8 +222,13 @@ function antoine_dew_solve(dpdt,p_dew,y)
         return sum(y)/pinv - p_dew
     end
     Tmin,Tmax = extrema(x -> 1/last(x),dpdt)
-    prob = Roots.ZeroProblem(antoine_f0,(Tmin,Tmax))
-    return Roots.solve(prob)
+    if antoine_f0(Tmin)*antoine_f0(Tmax) < 0
+        prob = Roots.ZeroProblem(antoine_f0,(Tmin,Tmax))
+        return Roots.solve(prob)
+    else
+        prob = Roots.ZeroProblem(antoine_f0,0.5*(Tmin+Tmax))
+        return Roots.solve(prob) 
+    end
 end
 
 function x0_dew_temperature(model::EoSModel,p,y,T0 = nothing)
@@ -192,49 +238,78 @@ function x0_dew_temperature(model::EoSModel,p,y,T0 = nothing)
     return vcat(T0,log10(V0_l),log10(V0_v),v0)
 end
 
-function dew_temperature_init(model,p,y,vol0,T0,x0,condensables)
+function dew_temperature_init(model,p,y,vol0,T0,x0,condensables = FillArrays.Fill(true,length(model)), verbose = false)
     if !isnothing(x0)
         if !isnothing(T0)
+            update_temperature!(model,T0)
             if !isnothing(vol0)
+                verbose && @info "dew_temperature: temperature,volumes and compositions already provided."
                 vl,vv = vol0
             else
+                verbose && @info "dew_temperature: calculating volumes from provided temperatures and compositions."
                 vl = volume(model,p,T0,x0,phase = :l)
-                vv = volume(model,p,T0,y,phase =:v)
+                vv = volume(model,p,T0,y,phase = :v)
             end
         else
-            T0,vl0,vv0,_ = __x0_dew_temperature(model,p,y,T0,condensables)
+            T0,vl0,vv0,_ = __x0_dew_temperature(model,p,y,T0,condensables;verbose = verbose)
             if !isnothing(vol0)
+                verbose && @info "dew_temperature: calculating temperatures from provided vapour composition."
                 vl,vv = vol0
             else
+                verbose && @info "dew_temperature: calculating temperatures and volumes from provided vapour composition."
                 vl = min(vl0,volume(model,p,T0,x0,phase = :l))
                 vv = max(vv0,volume(model,p,T0,y,phase =:v))
             end
         end
     else
-        T00,vl0,vv0,x0 = __x0_dew_temperature(model,p,y,T0,condensables)
+        T00,vl0,vv0,x0 = __x0_dew_temperature(model,p,y,T0,condensables;verbose = verbose)
         if !isnothing(T0)
+            update_temperature!(model,T0)
+            verbose && @info "dew_temperature: calculating volumes and compositions from provided temperature"
             vl = min(vl0,volume(model,p,T0,x0,phase = :l))
             vv = max(vv0,volume(model,p,T0,y,phase = :v))
         else
+            verbose && @info "dew_temperature: temperatures, volumes and compositions calculated from Clapeyron.__x0_dew_temperature"
             vl = vl0
             vv = vv0
             T0 = T00
         end
     end
+    verbose && @info "dew_temperature initial points:
+T0: $T0
+vl: $vl
+vv: $vv
+x0: $x0"
     return T0,vl,vv,x0
 end
 
 """
+    dew_temperature(model::EoSModel, p, y; kwargs...)
     dew_temperature(model::EoSModel, p, y, method = ChemPotDewTemperature())
+    dew_temperature(model::EoSModel, p, y, T0::Number)
 
-calculates the dew temperature and properties at a given pressure.
-Returns a tuple, containing:
-- Dew Temperature `[K]`
-- liquid volume at Dew Point [`m³`]
-- vapour volume at Dew Point [`m³`]
-- Liquid composition at Dew Point
+Calculates the dew-point temperature and properties at a given pressure `p`.
+The default method uses equality of chemical potentials. See [`ChemPotDewTemperature`](@ref)
 
-By default, uses equality of chemical potentials, via [`ChemPotDewTemperature`](@ref)
+Inputs:
+ - p, Pressure `[Pa]`
+ - y, overall composition (vapour-side)
+
+Keywords:
+ - Packed-state path:
+    - `v0`: packed initial state vector `[T0, log10(vL0), log10(vV0), x0...]`  
+      `v0` can be constructed via `Clapeyron.x0_dew_temperature(model, T, y, T0)`.  
+      **Note:** to trigger this path, `v0` must be the only keyword.
+ - Keyword-forwarding path:
+    - `T0`: initial temperature guess `[K]`
+    - Additional keywords are forwarded to the selected dew-point method.
+      See [`ChemPotDewTemperature`](@ref) for supported keywords.
+
+Returns a Tuple, containing:
+ - Dew Temperature `[K]`
+ - Liquid molar volume at Dew Point `[m³·mol⁻¹]`
+ - Vapour molar volume at Dew Point `[m³·mol⁻¹]`
+ - Liquid molar composition at Dew Point
 """
 function dew_temperature(model::EoSModel,p,x;kwargs...)
     if keys(kwargs) == (:v0,)
@@ -253,38 +328,58 @@ function dew_temperature(model::EoSModel,p,x;kwargs...)
     return dew_temperature(model,p,x,method)
 end
 
-function dew_temperature(model::EoSModel, p , x, T0::Number)
-    kwargs = (;T0)
+function dew_temperature(model::EoSModel, p, x, T0::Number)
+    kwargs = (;T0 = ustrip(T0,temperature))
     method = init_preferred_method(dew_temperature,model,kwargs)
     return dew_temperature(model,p,x,method)
 end
 
-function dew_temperature(model::EoSModel,p,y,method::ThermodynamicMethod)
+dew_temperature(model::EoSModel, p, y::Number, method::ThermodynamicMethod) = dew_temperature(model, p, [y], method)
+
+function dew_temperature(model::EoSModel,_p,_y::AbstractVector,method::ThermodynamicMethod)
+    output = nothing
+    UNIT_TYPE = unit_system(_p,_y,output,output)
+    p = ustrip(_p,pressure)
+    y = uzstrip(model,_y)
+    moles_positivity(y)
     y = y/sum(y)
     p = float(p)
-    model_r,idx_r = index_reduction(model,y)
-    if length(model_r)==1
-        (T_sat,v_l,v_v) = saturation_temperature(model_r,p)
-        return (T_sat,v_l,v_v,y)
+    verbose = get_verbosity(method)
+    _model_r,idx_r = index_reduction(model,y)
+    if length(_model_r) == 1 && !is_pseudo_pure(model)
+        (T_sat,v_l,v_v) = saturation_temperature(_model_r,p)
+        return with_output_unit(T_sat,(UNIT_TYPE,output),temperature),with_output_unit(v_l,(UNIT_TYPE,output),volume),with_output_unit(v_v,(UNIT_TYPE,output),volume),Vector{eltype(y)}(y)
     end
     y_r = y[idx_r]
+    model_r = __tpflash_cache_model(_model_r,p,NaN,y,:vle)
 
-    if has_a_res(model)
-        dew_temperature_result_primal =  dew_temperature_impl(primalval(model_r),primalval(p),primalval(y_r),index_reduction(method,idx_r))
-        dew_temperature_result =  dew_temperature_ad(model_r,p,y_r,dew_temperature_result_primal)
+    method_r = index_reduction(method,idx_r)
+    λmodel,λp,λy = primalval(model_r),primalval(p),primalval(y_r)
+    λresult = dew_temperature_impl(λmodel,λp,λy,primalval(method_r))
+    tup = (model_r,p,y_r)
+    if any(has_dual,tup)
+        λtup = (λmodel,λp,λy)
+        result = dew_temperature_ad(λresult,tup,λtup)
     else
-        dew_temperature_result =  dew_temperature_impl(model_r,p,y_r,index_reduction(method,idx_r))
+        result = λresult
     end
 
-    (T_sat, v_l, v_v, x_r) = dew_temperature_result
+    (T_sat, v_l, v_v, x_r) = result
     x = index_expansion(x_r,idx_r)
-    converged = bubbledew_check(model,p,T_sat,v_l,v_v,x,y)
+    converged = bubbledew_check(model,p,T_sat,v_l,v_v,x,y;verbose)
+    verbose && !converged && @info "dew_temperature: convergence checks failed."
+
     if converged
-        return (T_sat, v_l, v_v, x)
+verbose && @info "dew_temperature results:
+T  = $(primalval(T_sat))
+vl = $(primalval(v_l))
+vv = $(primalval(v_v))
+x  = $(primalval(x))"
+        return with_output_unit(T_sat,(UNIT_TYPE,output),temperature),with_output_unit(v_l,(UNIT_TYPE,output),volume),with_output_unit(v_v,(UNIT_TYPE,output),volume),x
     else
         nan = zero(v_l)/zero(v_l)
         x = x*nan
-        return (nan,nan,nan,x)
+        return with_output_unit(nan,(UNIT_TYPE,output),temperature),with_output_unit(nan,(UNIT_TYPE,output),volume),with_output_unit(nan,(UNIT_TYPE,output),volume),x
     end
 end
 
@@ -299,3 +394,5 @@ end
 function init_preferred_method(method::typeof(dew_temperature),model::EoSModel,kwargs)
     return ChemPotDewTemperature(;kwargs...)
 end
+
+@public DewPointMethod

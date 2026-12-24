@@ -1,10 +1,16 @@
-struct ogUNIFAC2{c<:EoSModel} <: ogUNIFACModel
+struct ogUNIFAC2{c<:EoSModel,T} <: ogUNIFACModel
     components::Array{String,1}
-    groups::GroupParam
-    params::ogUNIFACParam
+    groups::GroupParam{T}
+    params::ogUNIFACParam{T}
     puremodel::EoSVectorParam{c}
     references::Array{String,1}
-    unifac_cache::UNIFACCache
+    unifac_cache::UNIFACCache{T}
+end
+
+function ogUNIFAC2(components,groups,params,puremodel,references,unifac_cache)
+    c = eltype(puremodel)
+    T = Base.promote_eltype(unifac_cache,groups,params)
+    return ogUNIFAC2{c,T}(components,groups,params,puremodel,references,unifac_cache)
 end
 
 const ogUNIFAC2_0 = ogUNIFAC2
@@ -22,7 +28,7 @@ export ogUNIFAC2
     reference_state = nothing)
 
 ## Input parameters
-- `R`: Single Parameter (`Float64`)  - Normalized group Van der Vals volume
+- `R`: Single Parameter (`Float64`)  - Normalized group Van der Waals volume
 - `Q`: Single Parameter (`Float64`) - Normalized group Surface Area
 - `A`: Pair Parameter (`Float64`, asymetrical, defaults to `0`) - Binary group Interaction Energy Parameter
 

@@ -14,7 +14,7 @@ export vdW1fRule
 ## Input Parameters
 None
 ## Description
-van der Wals One-Fluid mixing rule for cubic parameters:
+Van der Waals One-Fluid mixing rule for cubic parameters:
 ```
 aᵢⱼ = √(aᵢaⱼ)(1 - kᵢⱼ)
 bᵢⱼ = (1 - lᵢⱼ)(bᵢ + bⱼ)/2
@@ -37,13 +37,13 @@ function vdW1fRule(components; activity = nothing, userlocations = String[],acti
     vdW1fRule()
 end
 
-function mixing_rule(model::CubicModel,V,T,z,mixing_model::vdW1fRuleModel,α,a,b,c)
+function mixing_rule(model::CubicModel,V,T,z,mixing_model::vdW1fRuleModel,α,a,b)
     n = sum(z)
     invn = (one(n)/n)
     invn2 = invn^2
     #b̄ = dot(z,Symmetric(b),z) * invn2
-    ā = zero(T+first(z))
-    b̄ = zero(first(z))
+    ā = zero(Base.promote_eltype(a,z,α))
+    b̄ = zero(Base.promote_eltype(b,z))
     for i in 1:length(model)
         zi = z[i]
         αi = α[i]
@@ -58,17 +58,9 @@ function mixing_rule(model::CubicModel,V,T,z,mixing_model::vdW1fRuleModel,α,a,b
     end
     ā *= invn2
     b̄ *= invn2
-    c̄ = dot(z,c)*invn
+    c̄ = translation2(model,V,T,z,model.translation,a,b,α)*invn
     #dot(z,Symmetric(a .* sqrt.(α*α')),z) * invn2
     return ā,b̄,c̄
 end
 
 is_splittable(::vdW1fRule) = false
-
-function cubic_get_k(model::CubicModel,mixing::vdW1fRuleModel,params)
-    return get_k_geomean(params.a.values)
-end
-
-function cubic_get_l(model::CubicModel,mixing::vdW1fRuleModel,params)
-    return get_k_mean(params.b.values)
-end

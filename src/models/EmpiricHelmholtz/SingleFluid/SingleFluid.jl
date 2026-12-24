@@ -40,6 +40,8 @@ function SingleFluidIdeal(model::SingleFluid)
     return SingleFluidIdeal(model.components,model.properties,model.ideal,model.references)
 end
 
+mw(model::SingleFluidIdeal) = SA[model.properties.Mw]
+
 idealmodel(model::SingleFluid) = SingleFluidIdeal(model)
 
 Rgas(model::SingleFluid) = model.properties.Rgas
@@ -99,6 +101,9 @@ function reduced_a_res(ℙ::MultiParameterParam,δ,τ,lnδ = log(δ),lnτ = log(
     #Non-analytical terms
     αᵣ += a_term(ℙ.na,δ,τ,lnδ,lnτ,_0)
 
+    #Double exponential terms.
+    αᵣ += a_term(ℙ.exp2,δ,τ,lnδ,lnτ,_0)
+
     #associating terms.
     αᵣ += a_term(ℙ.assoc,δ,τ,lnδ,lnτ,_0)
 
@@ -113,13 +118,6 @@ function __get_k_alpha0(model)
         R = model.properties.Rgas
         return R0/R
     end
-end
-
-function __set_Rgas(pure,Rgas)
-    components,p,ancillaries,ideal,residual,references = pure.components,pure.properties,pure.ancillaries,pure.ideal,pure.residual,pure.references
-    Mw,Tr,rhor,lb_volume,Tc,Pc,rhoc,Ttp,ptp,rhov_tp,rhol_tp,acentricfactor = p.Mw, p.Tr, p.rhor, p.lb_volume, p.Tc, p.Pc, p.rhoc, p.Ttp, p.ptp, p.rhov_tp, p.rhol_tp, p.acentricfactor
-    properties = ESFProperties(Mw,Tr,rhor,lb_volume,Tc,Pc,rhoc,Ttp,ptp,rhov_tp,rhol_tp,acentricfactor,Rgas)
-    return SingleFluid(components,properties,ancillaries,ideal,residual,references)
 end
 
 function a_ideal(model::SingleFluidIdeal,V,T,z=SA[1.],k = __get_k_alpha0(model))
@@ -167,7 +165,7 @@ T_scale(model::SingleFluid,z) = model.properties.Tc
 
 p_scale(model::SingleFluid,z) = model.properties.Pc
 
-lb_volume(model::SingleFluid,z) = model.properties.lb_volume #finally, an eos model that mentions it max density.
+lb_volume(model::SingleFluid,T,z) = sum(z)*model.properties.lb_volume
 
 Base.length(::SingleFluid) = 1
 
@@ -180,9 +178,15 @@ function Base.show(io::IO,mime::MIME"text/plain",model::SingleFluidIdeal)
     println(io,"Ideal MultiParameter Equation of state for $(model.components[1]):")
     show_multiparameter_coeffs(io,model.ideal)
 end
+
 has_fast_crit_pure(model::SingleFluid) = true
 
 function x0_sat_pure(model::SingleFluid,T)
+    if is_pseudo_pure(model)
+        _0 = zero(Base.promote_eltype(model,T))
+        _nan = _0/_0
+        return _nan,_nan
+    end
     z=SA[1.0]
     Ttp0 = model.properties.Ttp*one(T)
     gas_ancillary = model.ancillaries.fluid.gas
@@ -204,39 +208,54 @@ function x0_sat_pure(model::SingleFluid,T)
         vvtp = volume(gas_ancillary,0.0,Ttp,z)
         vltp = volume(liquid_ancillary,0.0,Ttp,z)
         ptp = pressure(model,vvtp,Ttp)
-        R = Rgas(model)
         dpdT = dpdT_saturation(model,vvtp,vltp,Ttp)
         dTinvdlnp = -ptp/(dpdT*T*T)
         ΔTinv = 1/T - 1/Ttp
         psat = exp(ΔTinv/dTinvdlnp)*ptp
         vv = Rgas(model)*T/psat
-        vl = x0_volume_liquid(model,psat,T)
+        vl = x0_volume_liquid_lowT(model,psat,T,SA[1.0])
         return vl,vv
     end
 end
 
 function x0_volume_liquid_lowT(model::SingleFluid,p,T,z)
     _1 = one(Base.promote_eltype(model,p,T,z))
+    isnan(T+p) && return zero(_1)/zero(_1)
+    
     lb_v = lb_volume(model,T,z)*_1
     vl_lbv = 1.01*lb_v
     ancillary = model.ancillaries
     Tc = model.properties.Tc
-    Ttp = model.properties.Ttp
+    Ttp0 = model.properties.Ttp
+    if 0 < Ttp0 < Tc #we have triple point information:
+        Ttp = model.properties.Ttp
+    else #we suppose triple point = 0.5 Tc
+        Ttp = 0.5*model.properties.Tc
+    end
+
+    T > Tc && return vl_lbv
+    Tx = max(T,Ttp*one(T))
+    vᵢ = volume(ancillary,p,Tx,z,phase = :l)
+    isnan(vᵢ) && return vl_lbv
 
     if Ttp < T < Tc
-        vᵢ = volume(ancillary,p,T,z,phase = :l)
+        for i in 1:15
+            pressure(model,vᵢ,T,z) > p && break
+            vᵢ = 0.9*vᵢ + 0.1*vl_lbv
+        end
         return vᵢ
-    elseif Ttp < T
-        vᵢ = volume(ancillary,p,Ttp,z,phase = :l)
-        pvi = pressure(model,vᵢ,T)
+    end
+
+    if T < Ttp
+        pvi = pressure(model,vᵢ,T,z)
         pp = max(_1*p,pvi)
         Tᵢ = _1*Ttp
         #chill from p,Ttp to p,T
         return volume_chill(model,pp,T,z,vᵢ,Tᵢ)
-    else #T > Tc and p < pc, this is gas-like supercritical fluid
-        #this is always a gas volume, so starting from the lowest volume does not hurt
-        return vl_lbv
     end
+
+    #this should be unreachable
+    return vl_lbv
 end
 
 function x0_volume_liquid(model::SingleFluid,p,T,z)
@@ -249,10 +268,9 @@ function x0_volume_liquid(model::SingleFluid,p,T,z)
     ptp = model.properties.ptp
     (!isfinite(Ttp) | (Ttp < 0)) && (Ttp = 0.4*Tc)
     (!isfinite(ptp) | (ptp < 0)) && (ptp = zero(ptp))
-    return lb_v
-    if p > Pc
+    if p >= Pc
         #supercritical conditions, liquid
-        #https://doi.org/10.1016/j.ces.2018.08.043 gives an aproximation of the pv curve at T = Tc
+        #https://doi.org/10.1016/j.ces.2018.08.043 gives an approximation of the pv curve at T = Tc
         #=
         abs(1 - P/Pc) = abs(1-Vc/V)^(1/Zc)
         abs(1 - P/Pc)^Zc = abs(1-Vc/V)
@@ -262,12 +280,12 @@ function x0_volume_liquid(model::SingleFluid,p,T,z)
         pc = model.properties.Pc
         Zc = pc*vc/(Rgas(model)*Tc)
         ΔVrm1 = _1*(abs(1 - p/pc))^Zc
-        v_crit_aprox = vc/(ΔVrm1 + 1)
+        v_crit_aprox = sum(z)*vc/(ΔVrm1 + 1)
         vhi =  max(vl_lbv,v_crit_aprox)
         phi = pressure(model,vhi,T,z)
         #we suppose that V < Vc (liquid state), then the volume solver converges really well with this initial guess
         if T >= Tc
-            if phi > p
+            if phi >= p
                 return vhi
             elseif phi <= p <= pressure(model,lb_v,T,z)
                 return volume_bracket_refine(model,p,T,z,lb_v,vhi)
@@ -277,7 +295,6 @@ function x0_volume_liquid(model::SingleFluid,p,T,z)
         else
             #we want two points: psat-vsat and phi-vhi
             #we can interpolate those to calculate an initial volume
-
             vsat = x0_volume_liquid_lowT(model,p,T,z)
             psat = pressure(model,vsat,T,z)
 
@@ -288,7 +305,7 @@ function x0_volume_liquid(model::SingleFluid,p,T,z)
 
             if phi <= p
                 return volume_bracket_refine(model,p,T,z,vhi,lb_v)
-            elseif psat < p < ph
+            elseif psat < p < phi
                 return volume_bracket_refine(model,p,T,z,vhi,vsat)
             else
                 return vsat
@@ -307,12 +324,38 @@ function x0_saturation_temperature(model::SingleFluid,p)
     return (T,vl,vv)
 end
 
+x0_crit_pure(model::SingleFluid,z) = (1.0, -log10(model.properties.rhoc))
+
+function x0_volume_region(model::SingleFluid,p,T,z)
+    Pc = model.properties.Pc
+    Tc = model.properties.Tc
+    if T >= Tc
+        if p > Pc
+            return :liquid
+        else
+            return :vapour
+        end
+    else
+        return :unknown
+    end
+end
+
 function crit_pure(model::SingleFluid)
     Tc = model.properties.Tc
     Vc = 1/model.properties.rhoc
     Pc = model.properties.Pc
     return (Tc,Pc,Vc)
 end
+
+function SuperAncillaries.data(model::SingleFluid,::typeof(saturation_pressure))
+    maybe_anc = model.ancillaries.fluid
+    anc_l,anc_v,anc_p = maybe_anc.liquid,maybe_anc.gas,maybe_anc.saturation
+    valid = anc_v.data.type == :superanc && anc_l.data.type == :superanc && anc_p.data.type == :superanc
+    return maybe_anc,valid
+end
+
+SuperAncillaries.saturation_pressure(model::SingleFluid,T,method::SuperAncSaturation) = saturation_pressure(method.data,T)
+SuperAncillaries.saturation_temperature(model::SingleFluid,T,method::SuperAncSaturation) = saturation_temperature(method.data,T)
 
 include("parser.jl")
 

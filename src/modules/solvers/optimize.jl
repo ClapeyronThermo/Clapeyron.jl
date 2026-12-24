@@ -1,4 +1,5 @@
-
+ADScalarObjective(f,x0,method) = ADScalarObjective(f,x0)
+ADScalarObjective(f,x0,::NLSolvers.NelderMead) = ScalarObjective(f = f)
 
 function ADScalarObjective(f,x0::T) where T <: AbstractArray
     Hresult = DiffResults.HessianResult(x0)
@@ -85,7 +86,6 @@ function ADScalarObjective(f::F,x0::T) where {F,T <: SVector}
     h=h)
 end
 
-
 function ADScalarObjective(f,x0::Number)
     function g(x)
         return derivative(f,x)
@@ -115,47 +115,45 @@ end
 
 #uses brent, the same default that Optim.jl uses
 function optimize(f,x0::NTuple{2,T},method=BrentMin(),options=OptimizationOptions()) where T<:Real
-    scalarobj = ADScalarObjective(f,first(x0))
+    scalarobj = ADScalarObjective(f,first(x0),method)
     optprob = OptimizationProblem(obj = scalarobj,bounds = x0, inplace=false)
     res = NLSolvers.solve(optprob,method,options)
     return res
 end
 
 #general one, with support for ActiveBox
-function optimize(f,x0,method=LineSearch(Newton2(x0),NLSolvers.Static(1.0)),options=OptimizationOptions();bounds = nothing)
-    inplace = __is_implace(x0)
-    scalarobj = ADScalarObjective(f,x0)
+
+__is_implace(x0,::Solvers.NelderMead) = false
+
+function optimize(f,x0::Union{Number,AbstractArray},method=LineSearch(Newton2(x0),NLSolvers.Static(1.0)),options=OptimizationOptions();bounds = nothing)
+    inplace = __is_implace(x0,method)
+    scalarobj = ADScalarObjective(f,x0,method)
     optprob = OptimizationProblem(obj = scalarobj,inplace = inplace,bounds = bounds)
     return NLSolvers.solve(optprob,x0,method,options)
 end
 
-function optimize(optprob::OptimizationProblem,x0,method=LineSearch(Newton2(x0),NLSolvers.Static(1.0)),options=OptimizationOptions();bounds = nothing)
+function optimize(optprob::OptimizationProblem,x0::Union{Number,AbstractArray},method=LineSearch(Newton2(x0),NLSolvers.Static(1.0)),options=OptimizationOptions();bounds = nothing)
     return NLSolvers.solve(optprob,x0,method,options)
 end
 
 #build scalar objective -> Optimization Problem
-function optimize(scalarobj::ScalarObjective,x0,method=LineSearch(Newton2(x0),NLSolvers.Static(1.0)),options=OptimizationOptions();bounds = nothing)
-    inplace = __is_implace(x0)
+function optimize(scalarobj::ScalarObjective,x0::Union{Number,AbstractArray},method=LineSearch(Newton2(x0),NLSolvers.Static(1.0)),options=OptimizationOptions();bounds = nothing)
+    inplace = __is_implace(x0,method)
     optprob = OptimizationProblem(obj = scalarobj,inplace = inplace,bounds = bounds)
     return NLSolvers.solve(optprob,x0,method,options)
 end
 
-function optimize(f,x0,method::NLSolvers.NelderMead,options=OptimizationOptions();bounds = nothing)
-    scalarobj = ScalarObjective(f = f)
-    optprob = OptimizationProblem(obj = scalarobj,inplace = false,bounds = bounds)
-    return NLSolvers.solve(optprob,x0,method,options)
-end
 
 
 #= only_fg!: Optim.jl legacy form:
 function fg!(F,G,x)
   # do common computations here
   # ...
-  if G != nothing
+  if G !== nothing
     # code to compute gradient here
     # writing the result to the vector G
   end
-  if F != nothing
+  if F !== nothing
     # value = ... code to compute objective function
     return value
   end
@@ -185,9 +183,9 @@ end
 
 #= only_fgh!: Optim.jl legacy form:
 function fgh!(F,G,H,x)
-  G == nothing || # compute gradient and store in G
-  H == nothing || # compute Hessian and store in H
-  F == nothing || return f(x)
+  G === nothing || # compute gradient and store in G
+  H === nothing || # compute Hessian and store in H
+  F === nothing || return f(x)
   nothing
 end
 =#
@@ -227,12 +225,12 @@ end
 struct BoundOptim1Var end
 
 function optimize(f,x0::NTuple{2,T},method::BoundOptim1Var,options=OptimizationOptions()) where T<:Real
-    return _1var_optimize_quad(f,x0)
+    return _1var_optimize_quad(f,x0,options)
 end
 
 quad_interp(x,f) = quad_interp(x[1],x[2],x[3],f[1],f[2],f[3])
 
-function quad_interp(xa,xb,xc,fa,fb,fc)
+function quad_interp(xa::T,xb::T,xc::T,fa::T,fb::T,fc::T) where T
         #f1 = ax12 + bx1 + c
     #f2 = ax22 + bx2 + c
     #f3 = ax32 + bx3 + c
@@ -243,41 +241,70 @@ function quad_interp(xa,xb,xc,fa,fb,fc)
     return a,b,c
 end
 
-function _1var_optimize_quad(f,x0)
-    xa,xb = minmax(x0[1],x0[2])
-    xa0,xb0 = xa,xb
-    fa,fb = f(xa),f(xb)
-    xc = 0.5*(xa + xb)
-    fc = f(xc)
-    for i in 1:20
-        a,b,c = quad_interp(xa,xb,xc,fa,fb,fc)
-        xmin = -b/(2*a)
-        fmin = f(xmin)
-        _f = SVector((fa,fb,fc,fmin))
-        f_worst,idx = findmax(_f)
-        if fmin != f_worst && isfinite(fmin)
-            _x = SVector((xa,xb,xc,xmin))
-            xa,xb,xc = StaticArrays.deleteat(_x,idx)
-            fa,fb,fc = StaticArrays.deleteat(_f,idx)
-        elseif fmin == f_worst
-            _f2 = SVector((fa,fb,fc))
-            _x2 = SVector((xa,xb,xc))
-            _,idx2 = findmax(_f2)
-            xa,xb = StaticArrays.deleteat(_x2,idx2)
-            fa,fb = StaticArrays.deleteat(_f2,idx2)
-            xc = 0.5*(xa + xb)
-            fc = f(xc)
-        else
-            return zero(fmin)/zero(fmin)
-        end
-        xmin,xmax = extrema((xa,xb,xc))
-        fxx = minimum((fa,fb,fc))
-        #@show abs(xmin - xmax),fxx
-        if abs(xmin - xmax) < sqrt(eps(xmin))
+function mean2(xhi,xlo)
+    dx = xhi - xlo
+    return xlo + 0.6dx
+end
+
+function _1var_optimize_quad(f,x0,options)
+    xlo, xhi = minmax(x0[1],x0[2])
+    time0 = time()
+    # Initialize three points
+    x1 = xlo
+    x3 = xhi
+    x2 = (x1 + x3) / 2
+    xlo0 = xlo
+    xhi0 = xhi
+    f1 = f(x1)
+    f2 = f(x2)
+    f3 = f(x3)
+    fx = NaN*f1
+    xx = NaN*f1
+    iter_x = 0
+    not_improved = 0
+    for iter in 1:options.maxiter
+        iter_x += 1
+        iter_x == options.maxiter && break
+        not_improved == 2 && break
+        a,b,_ = quad_interp(x1,x2,x3,f1,f2,f3)
+        xlo,xhi = extrema((x1, x2, x3))
+        if a <= 0 || abs(xlo - xhi) < options.x_abstol
+            # Parabola opens downward or is linear, use best current point
+            fvals = SVector((f1, f2, f3))
+            xvals = (x1, x2, x3)
+            f_best,idx = findmin(fvals)
+            x_best = xvals[idx]
+            xx = x_best
+            fx = f_best
             break
         end
+        x_interp = -b/2a
+        
+        # Ensure new point is within current bounds
+        x_new = xlo0 <= x_interp <= xhi0 ? x_interp : mean2(xhi,xlo)
+        x_new = clamp(x_interp,xlo0,xhi0)
+        f_new = f(x_new)
+
+        # Create array of all four points
+
+        all_f = SVector((f1,f2,f3,f_new))
+        all_x = (x1,x2,x3,x_new)
+        idxs = sortperm(all_f)
+        i1,i2,i3 = idxs[1],idxs[2],idxs[3]
+        # Keep the three best points (reject worst)
+        x1, f1 = all_x[i1],all_f[i1]
+        x2, f2 = all_x[i2],all_f[i2]
+        x3, f3 = all_x[i3],all_f[i3]
+        if xx == x1
+            not_improved += 1
+        end
+        xx = x1
+        fx = f1
     end
-    xmin,xmax = extrema((xa,xb,xc))
-    #@show xa0,xmin,xmax,xb0
-    return 0.5*(xmin + xmax)
+    
+    return NLSolvers.ConvergenceInfo(
+        BoundOptim1Var(),
+        (; solution = xx, f0 = f3, minimum = fx, time = time() - time0, iter = iter_x),
+        options,
+    )
 end

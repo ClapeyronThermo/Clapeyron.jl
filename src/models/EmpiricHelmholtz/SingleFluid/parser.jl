@@ -20,25 +20,22 @@ function unsafe_coolprop_handler()
     end
 end
 
-@static if !isdefined(Base,:get_extension)
-    coolprop_handler() = unsafe_coolprop_handler()
-    function is_coolprop_loaded()
-        handler = coolprop_handler()
-        res = handler !== nothing
-        Base.Libc.Libdl.dlclose(handler)
-        return res
-    end
-else
-    #defined in ClapeyronCoolPropExt
-    function coolprop_handler end
-    is_coolprop_loaded() = !isnothing(Base.get_extension(Clapeyron,:ClapeyronCoolPropExt))
-end
+#defined in ClapeyronCoolPropExt
+function coolprop_handler end
+is_coolprop_loaded() = !isnothing(Base.get_extension(Clapeyron,:ClapeyronCoolPropExt))
 
-function coolprop_csv(component::String,comp = "")
+function coolprop_json_string(component::String,comp = "")
     lib_handler = coolprop_handler()
     if !isnothing(lib_handler)
        #libcoolprop is present.
-        buffer_length = 2<<12
+
+        maybe_length_handler = Base.Libc.Libdl.dlsym(lib_handler,:get_fluid_param_string_len,throw_error = false)
+        if isnothing(maybe_length_handler)
+            buffer_length = 2<<12
+        else
+            buffer_length = ccall(maybe_length_handler, Cint, (Cstring, Cstring), component, "JSON") + 1
+        end
+
         message_buffer = Vector{UInt8}(undef,buffer_length)
         method_handler = Base.Libc.Libdl.dlsym(lib_handler,:get_fluid_param_string)
         err_handler = Base.Libc.Libdl.dlsym(lib_handler,:get_global_param_string)
@@ -48,7 +45,7 @@ function coolprop_csv(component::String,comp = "")
             if val == 0
                 ccall(err_handler, Clong, (Cstring, Ptr{UInt8}, Int), "errstring", message_buffer::Array{UInt8, 1}, buffer_length)
                 err = unsafe_string(convert(Ptr{UInt8}, pointer(message_buffer::Array{UInt8, 1})))
-                if err == "Buffer size is too small"
+                if startswith(err,"Buffer is too small") || startswith(err,"Buffer size is too small")
                     resize!(message_buffer,buffer_length<<1)
                     buffer_length = length(message_buffer)
                 else
@@ -68,15 +65,8 @@ function coolprop_csv(component::String,comp = "")
     end
 end
 
-function tryparse_units(val,unit)
-    result = try
-        unit_parsed = Unitful.uparse(unit)
-        ThermoState.normalize_units(val*unit_parsed)
-    catch
-        val
-    end
-    return result
-end
+#todo: do something here
+tryparse_units(val,unit) = val
 
 get_only_comp(x::Vector{String}) = only(x)
 get_only_comp(x::String) = x
@@ -93,14 +83,16 @@ function compare_empiric_names(filename,input)
 end
 
 function get_json_data_coolprop(component,norm_comp1 = normalisestring(component))
-    norm_comp1 = normalisestring(component)
     alternative_comp = get!(COOLPROP_IDENTIFIER_CACHE,norm_comp1) do
         cas(norm_comp1)[1]
     end
-
-    success,json_string = coolprop_csv(alternative_comp,component)
+    if isempty(alternative_comp) && !isempty(norm_comp1)
+        #try with the original name
+        norm_comp1,alternative_comp = alternative_comp,component
+    end
+    success,json_string = coolprop_json_string(alternative_comp,component)
     if success
-        data = JSON3.read(json_string)[1]
+        data = JSON.parse(json_string; dicttype=Dict{Symbol,Any})[1]
         return data
     else
         if length(json_string) == 0
@@ -146,10 +138,10 @@ function get_json_data(components;
         verbose && @info "JSON found: $_path"
 
         json_string = read(_path, String)
-        data = JSON3.read(json_string)
+        data = JSON.parse(json_string; dicttype=Dict{Symbol,Any})
     else
         verbose && @info "parsing supplied JSON data."
-        data = JSON3.read(component)
+        data = JSON.parse(component; dicttype=Dict{Symbol,Any})
     end
     return data
 end
@@ -168,7 +160,7 @@ end
 - JSON data (CoolProp and teqp format)
 
 ## Input models
-- `ancillaries`: a model that provides initial guesses for saturation calculations. if `nothing`, then they will be parsed from the input JSON.
+- `ancillaries`: a model that provides initial guesses for saturation calculations. If `nothing`, then they will be parsed from the input JSON.
 
 ## Description
 
@@ -210,7 +202,8 @@ function SingleFluid(components;
         Rgas = nothing,
         verbose = false,
         idealmodel = nothing,
-        ideal_userlocations = String[])
+        ideal_userlocations = String[],
+        allow_pseudo_pure = false)
 
 
     _components = format_components(components)
@@ -225,9 +218,14 @@ function SingleFluid(components;
     if data === nothing && estimate_pure
         return XiangDeiters(components;userlocations,verbose = verbose,idealmodel = idealmodel,ideal_userlocations = ideal_userlocations)
     end
+
+    if first(_components[1]) == '{'
+        _components = [data[:INFO][:NAME]]
+    end
+
     eos_data = first(data[:EOS])
     #properties
-    properties = _parse_properties(data,Rgas,verbose)
+    properties = _parse_properties(data,Rgas,verbose,allow_pseudo_pure)
     #ideal
     if idealmodel === nothing
         ideal_data = eos_data[:alpha0]
@@ -253,7 +251,6 @@ function SingleFluid(components;
 
 
     references = [eos_data[:BibTeX_EOS]]
-
     return SingleFluid(_components,properties,init_ancillaries,ideal,residual,references)
 end
 
@@ -269,7 +266,7 @@ end
 - JSON data (CoolProp and teqp format)
 
 ## Input models
-- `ancillaries`: a model that provides initial guesses for saturation calculations. if `nothing`, then they will be parsed from the input JSON.
+- `ancillaries`: a model that provides initial guesses for saturation calculations. If `nothing`, then they will be parsed from the input JSON.
 
 ## Description
 
@@ -306,21 +303,25 @@ function SingleFluidIdeal(components;
     #properties
     properties = _parse_properties(data,Rgas,verbose)
 
+    if first(_components[1]) == '{'
+        _components = [data[:INFO][:NAME]]
+    end
+
     if idealmodel === nothing
         ideal_data = eos_data[:alpha0]
     else
-        init_idealmodel = init_model(idealmodel,components,ideal_userlocations,verbose)
+        init_idealmodel = init_model(idealmodel,_components,ideal_userlocations,verbose)
         ideal_data = Clapeyron.idealmodel_to_json_data(init_idealmodel; Tr = properties.Tr, Vr = 1/properties.rhor)
     end
     ideal = _parse_ideal(ideal_data,verbose)
     references = String[]
     if haskey(eos_data,:BibTeX_EOS)
-        push!(references,get(eos_data,:BibTeX_EOS))
+        push!(references,eos_data[:BibTeX_EOS])
     end
     return SingleFluidIdeal(_components,properties,ideal,references)
 end
 
-function _parse_properties(data,Rgas0 = nothing, verbose = false)
+function _parse_properties(data,Rgas0 = nothing, verbose = false, allow_pseudo_pure = false)
     verbose && @info "Starting parsing of properties from JSON."
     #info = data[:INFO]
     eos_data_vec  = data[:EOS]
@@ -347,12 +348,14 @@ function _parse_properties(data,Rgas0 = nothing, verbose = false)
         crit_anc_meta = superanc_data[:meta]
         T_c = crit_anc_meta[Symbol("Tcrittrue / K")]
         rho_c = crit_anc_meta[Symbol("rhocrittrue / mol/m^3")]
+        pp = identity.(superanc_data[:jexpansions_p][end][:coef])
+        P_c = Solvers.cheb_eval(pp,1.0)
     else
         T_c = tryparse_units(get(crit,:T,NaN),get(crit,:T_units,""))
         rho_c = tryparse_units(get(crit,:rhomolar,NaN),get(crit,:rhomolar_units,""))
-
+        P_c = tryparse_units(get(crit,:p,NaN),get(crit,:p_units,""))
     end
-    P_c = tryparse_units(get(crit,:p,NaN),get(crit,:p_units,""))
+
     if reducing !== nothing
         Tr = tryparse_units(get(reducing,:T,NaN),get(reducing,:T_units,""))
         rhor = tryparse_units(get(reducing,:rhomolar,NaN),get(reducing,:rhomolar_units,""))
@@ -396,11 +399,40 @@ function _parse_properties(data,Rgas0 = nothing, verbose = false)
     #TODO: in the future, maybe max_density could be in the files?
 
     lb_volume = 1/tryparse_units(get(crit,:rhomolar_max,NaN),get(crit,:rhomolar_max_units,""))
-    isnan(lb_volume) && (lb_volume = 1/tryparse_units(get(eos_data,:rhomolar_max,NaN),get(eos_data,:rhomolar_max_units,"")))
-    isnan(lb_volume) && (lb_volume = 1/(1.25*rhol_tp))
-    isnan(lb_volume) && (lb_volume = 1/(3.25*rho_c))
+        if isnan(lb_volume)
+        #fallback
+        lb_volume_e10 = 8.314*10*Tr/(1e10)
 
-    return SingleFluidProperties(Mw,Tr,rhor,lb_volume,T_c,P_c,rho_c,Ttp,ptp,rhov_tp,rhol_tp,acentric_factor,Rgas)
+        #different situations:
+        #=
+        rhol_tp = NaN (not available)
+        rhol_tp != NaN but is set to a sentinel value (999999999) (#558)
+        of the available lb_volumes, we choose the lowest one. (#631)
+        =#
+
+        if !isnan(rhol_tp) && 0 < rhol_tp < 1e8
+            lb_volume_tp = 1/(1.25*rhol_tp)
+        else
+            lb_volume_tp = Inf
+        end
+
+        if !isnan(rhor) && 0 < rhor < 1e8
+            lb_volume_crit = 1/(4*rhor)
+        else
+            lb_volume_crit = Inf
+        end
+        #this is in case no information about triple point is provided
+        lb_volume = min(lb_volume_tp,lb_volume_crit)
+        if isinf(lb_volume)
+            lb_volume = lb_volume_e10
+        end
+    end
+
+    pseudo_pure = get(eos_data,:pseudo_pure,false)
+    if pseudo_pure && !allow_pseudo_pure
+        throw(error("SingleFluid does not support pseudo-pures, use EmpiricPseudoPure(component;kwargs) instead."))
+    end
+    return SingleFluidProperties(Mw,Tr,rhor,lb_volume,T_c,P_c,rho_c,Ttp,ptp,rhov_tp,rhol_tp,acentric_factor,Rgas,pseudo_pure)
 end
 
 function _parse_ideal(id_data,verbose = false)
@@ -687,8 +719,8 @@ function _parse_residual(out,res_data; verbose = false, Fij = 1.0)
                     end
                 else
                     push!(gauss.n,ni[i])
-                    push!(gauss.t,tg[i])
-                    push!(gauss.d,dg[i])
+                    push!(gauss.t,ti[i])
+                    push!(gauss.d,di[i])
                     push!(gauss.eta,ηi[i])
                     push!(gauss.beta,βi[i])
                     push!(gauss.gamma,γi[i])
@@ -815,11 +847,20 @@ function _parse_ancillaries(component,anc_data;verbose = false)
         rhov_anc = PolExpVapour(Solvers.ChebyshevRange(rhov_data))
         rhol_anc = PolExpLiquid(Solvers.ChebyshevRange(rhol_data))
     else
-        p_data = anc_data[:pS]
+        if haskey(anc_data,:pS) && !haskey(anc_data,:pL) && !haskey(anc_data,:pV)
+            pl_anc = _parse_ancilliary_func(anc_data[:pS],:T_r,:reducing_value)
+            pv_anc = pl_anc
+        elseif !haskey(anc_data,:pS) && haskey(anc_data,:pL) && haskey(anc_data,:pV)
+            pl_anc = _parse_ancilliary_func(anc_data[:pL],:T_r,:reducing_value)
+            pv_anc = _parse_ancilliary_func(anc_data[:pV],:T_r,:reducing_value)
+        else
+            throw(error("invalid specification for parsing saturation ancillaries. expected pS or (pL,pV)"))
+        end
+
         rhol_data = anc_data[:rhoL]
         rhov_data = anc_data[:rhoV]
 
-        ps_anc = PolExpSat(_parse_ancilliary_func(p_data,:T_r,:reducing_value))
+        ps_anc = PolExpSat(pl_anc,pv_anc)
         rhov_anc = PolExpVapour(_parse_ancilliary_func(rhov_data,:T_r,:reducing_value))
         rhol_anc = PolExpLiquid(_parse_ancilliary_func(rhol_data,:T_r,:reducing_value))
     end
@@ -832,7 +873,7 @@ end
 """
     idealmodel_to_json_data(model::EoSModel;Tr = 1.0,T0 = 298.15, Vr = 1.0)
 
-Transforms an `model::IdealModel` into a vector of dictionaries containing valid ideal multiparameter helmholtz terms.
+Transforms an `model::IdealModel` into a vector of dictionaries containing valid ideal multiparameter Helmholtz terms.
 `Tr` is the reducing temperature, `T0` is the reference temperature, `Vr` is the reducing volume.
 ## Example
 ```
@@ -896,7 +937,7 @@ end
 
 function idealmodel_to_json_data(model::MonomerIdealModel,Tr,T0,Vr)
     Mwᵢ = model.params.Mw[1]*0.001
-    Λᵢ = h/√(k_B*Mwᵢ/N_A) # * T^(-1/2)
+    Λᵢ = h/sqrt(k_B*Mwᵢ/N_A) # * T^(-1/2)
     kᵢ = N_A*Λᵢ^3 #T^(-3/2)
     # monomer: a = ∑ xi * [log(xi*ki*T^-1.5/v)] - 1
     # ∑ xi * [log(xi) +  1.5*log(ki*T/v)]
@@ -926,7 +967,7 @@ function idealmodel_to_json_data(model::WalkerIdealModel,Tr,T0,Vr)
     groups_i = model.groups.i_groups[1]
     Mwᵢ = sum(ni[k]*model.params.Mw[k] for k in groups_i)
     Nrot = model.params.Nrot.values
-    Λᵢ = h/√(k_B*Mwᵢ/N_A) # * T^(-1/2)
+    Λᵢ = h/sqrt(k_B*Mwᵢ/N_A) # * T^(-1/2)
     kᵢ = N_A*Λᵢ^3 #T^(-3/2)
     # monomer: a = ∑ xi * [log(xi*ki*T^-1.5/v)] - 1
     # ∑ xi * [log(xi) +  1.5*log(ki*T/v)]

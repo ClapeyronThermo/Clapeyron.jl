@@ -1,101 +1,56 @@
 
-struct SuperAncSaturation <: SaturationMethod
-    p_tol::Float64
-end
-
-const SUPERANC_ENABLED = Ref(false)
-
-"""
-    use_superancillaries!(val::Bool = true)
-
-Enable the use of cubic and PC-SAFT superancillaries as initial points for `saturation_pressure`. for `PCSAFT` it also enables the use of superancillaries for critical point calculations.
-This function requires `EoSSuperancillaries.jl` to be loaded in the current session (`using EoSSuperancillaries`).
-"""
-function use_superancillaries!(val::Bool = true)
-    SUPERANC_ENABLED[] = val
-    return val
+struct SuperAncSaturation{D,C} <: SaturationMethod
+    data::D
+    crit::C
 end
 
 """
     SuperAncSaturation <: SaturationMethod
     SuperAncSaturation()
 
-Saturation method for `saturation_pressure`. it uses Chebyshev expansions constructed with extended precision arithmetic to obtain the saturation curves of supported EoS within `Float64` precision. models supported are:
- - [vdW](@ref) models and variants
- - [RK](@ref) models and variants
- - [PR](@ref) models and variants
- - [PCSAFT](@ref) models and some variants (via `EoSSuperancillaries.jl` package extension)
+Saturation method for `saturation_pressure`. It uses Chebyshev expansions constructed with extended precision arithmetic to obtain the saturation curves of supported EoS within `Float64` precision. Models supported are:
+ - [`vdW`](@ref) models and variants
+ - [`RK`](@ref) models and variants
+ - [`PR`](@ref) models and variants
+ - [`PCSAFT`](@ref) models and some variants (via `EoSSuperancillaries.jl` package extension)
 
 ## References
 1. Bell, I. H., & Deiters, U. K. (2021). Superancillary equations for cubic equations of state. Industrial & Engineering Chemistry Research, 60(27), 9983–9991. doi:10.1021/acs.iecr.1c00847
 """
 SuperAncSaturation
 
-function SuperAncSaturation(;p_tol = 1e-16,crit = nothing)
-    return SuperAncSaturation(p_tol)
+function SuperAncSaturation(data = nothing;crit = nothing)
+    return SuperAncSaturation(data,crit)
 end
 
-#=
-TODO: move everything to the extension on the next breaking change
-=#
-
-function saturation_pressure_impl(model::ABCubicModel,T,method::SuperAncSaturation)
-    Tc = model.params.Tc.values[1]
-    if Tc < T
-        nan = zero(T)/zero(T)
-        return (nan,nan,nan)
-    end
-    a,b,c = cubic_ab(model,1e-3,T)
-    T̃ = T*Rgas(model)*b/a
-    Vv = chebyshev_vapour_volume(model,T̃,b) - c
-    Vl = chebyshev_liquid_volume(model,T̃,b) - c
-    p_sat = chebyshev_pressure(model,T̃,a,b)
-    return (p_sat,Vl,Vv)
+function init_superanc(model,method::SuperAncSaturation{Nothing})
+    data,valid = SuperAncillaries.data(model,saturation_pressure)
+    return SuperAncSaturation(data,method.crit),valid
 end
 
-function chebyshev_vapour_volume(model::ABCubicModel,T̃,b)
-    cheb_vvsat = _cheb_vvsat(model)
-    return b/Solvers.cheb_eval(cheb_vvsat,T̃)
+function init_superanc(model,method::SuperAncSaturation)
+    return method,true
 end
 
-function chebyshev_liquid_volume(model::ABCubicModel,T̃,b)
-    cheb_vlsat = _cheb_vlsat(model)
-    return b/Solvers.cheb_eval(cheb_vlsat,T̃)
+#we suppose that, when using this method, valid === true
+function init_superanc(model,method::SuperAncSaturation{Nothing},data)
+    return SuperAncSaturation(data,method.crit),true
 end
 
-function chebyshev_pressure(model::ABCubicModel,T̃,a,b)
-    cheb_psat = _cheb_psat(model)
-    p̃ = Solvers.cheb_eval(cheb_psat,T̃)
-    return p̃*a/(b*b)
+function saturation_pressure_impl(model,T,method::SuperAncSaturation)
+    init_method,valid = init_superanc(model,method)
+    TT = Base.promote_eltype(model,T,1.0)
+    nan = TT(NaN)
+    !valid && (return nan,nan,nan)
+    return SuperAncillaries.saturation_pressure(model,T,init_method)
 end
 
-function saturation_temperature_impl(model::ABCubicModel,p,method::SuperAncSaturation)
-    Tc = model.params.Tc.values[1]
-    Pc = model.params.Pc.values[1]
-    nan = zero(p)/zero(p)
-    if Pc < p
-        return (nan,nan,nan)
-    end
-    T = chebyshev_temperature(model,p,method)
-    a,b,c = cubic_ab(model,1e-3,T)
-    T̃ = T*Rgas(model)*b/a
-    Vv = chebyshev_vapour_volume(model,T̃,b) - c
-    Vl = chebyshev_liquid_volume(model,T̃,b) - c
-    return (T,Vl,Vv)
-    #p_sat = chebyshev_pressure(model,T̃,a,b)
+function saturation_temperature_impl(model,p,method::SuperAncSaturation)
+    init_method,valid = init_superanc(model,method)
+    TT = Base.promote_eltype(model,p,1.0)
+    nan = TT(NaN)
+    !valid && (return nan,nan,nan)
+    return SuperAncillaries.saturation_temperature(model,p,init_method)
 end
 
-function chebyshev_temperature(model::ABCubicModel,p,method::SuperAncSaturation)
-    function f0(T)
-        a,b,c = cubic_ab(model,1e-3,T)
-        T̃ = T*Rgas(model)*b/a
-        return chebyshev_pressure(model,T̃,a,b) - p
-    end
-    A,B,C = antoine_coef(model)
-    lnp̄ = log(p / p_scale(model))
-    T0 = T_scale(model)*(B/(A-lnp̄)-C)
-    prob = Roots.ZeroProblem(f0,T0)
-    T = Roots.solve(prob)
-end
-
-export SuperAncSaturation, use_superancillaries!
+export SuperAncSaturation

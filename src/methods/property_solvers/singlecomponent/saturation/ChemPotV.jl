@@ -10,9 +10,10 @@
                         atol = 1e-8,
                         rtol = 1e-12,
                         max_iters = 10^4)
-Default `saturation_pressure` Saturation method used by `Clapeyron.jl`. It uses equality of Chemical Potentials with a volume basis. If no volumes are provided, it will use  [`x0_sat_pure`](@ref).
-If those initial guesses fail and the specification is near critical point, it will try one more time, using Corresponding States instead.
-when `crit_retry` is true, if the initial solve fail, it will try to obtain a better estimate by calculating the critical point.
+Default `saturation_pressure` Saturation method used by `Clapeyron.jl`.
+It uses equality of Chemical Potentials with a volume basis.
+If no volumes are provided, it will use  [`x0_sat_pure`](@ref).
+When `crit_retry` is true, if the initial solve fail, it will try to obtain a better estimate by calculating the critical point.
 `f_limit`, `atol`, `rtol`, `max_iters` are passed to the non linear system solver.
 """
 struct ChemPotVSaturation{T,C} <: SaturationMethod
@@ -37,7 +38,7 @@ function ChemPotVSaturation(;vl = nothing,
 
     if (vl === nothing) && (vv === nothing)
         return ChemPotVSaturation{Nothing,typeof(crit)}(nothing,nothing,crit,crit_retry,f_limit,atol,rtol,max_iters)
-    elseif !(vl === nothing) && !(vv === nothing)
+    elseif (vl !== nothing) && (vv !== nothing)
         T = one(vl)/one(vv)
         vl,vv,_ = promote(vl,vv,T)
         return ChemPotVSaturation(vl,vv,crit,crit_retry,f_limit,atol,rtol,max_iters)
@@ -52,11 +53,25 @@ ChemPotVSaturation(x::Vector) = ChemPotVSaturation(vl = first(x),vv = last(x))
 function saturation_pressure_impl(model::EoSModel, T, method::ChemPotVSaturation{Nothing,C}) where C
     TT = Base.promote_eltype(model,T)
     crit = method.crit
-    if crit !== nothing && !has_fast_crit_pure(model)
+    anc_data,valid = SuperAncillaries.data(model,saturation_pressure)
+    superancillary_enabled = SUPERANC_ENABLED[]
+    if valid && superancillary_enabled
+        ancmethod = SuperAncSaturation(anc_data,method.crit)
+        panc,vlanc,vvanc = saturation_pressure(model,T,ancmethod)
+        if !isnan(panc) 
+            vl = vlanc
+            vv = vvanc
+        elseif crit !== nothing && !has_fast_crit_pure(model)
+            vl,vv = x0_sat_pure(model,T,crit)
+        else
+            vl,vv = x0_sat_pure(model,T)
+        end
+    elseif crit !== nothing && !has_fast_crit_pure(model)
         vl,vv = x0_sat_pure(model,T,crit)
     else
         vl,vv = x0_sat_pure(model,T)
     end
+
     crit_retry = method.crit_retry
     f_limit = method.f_limit
     atol = method.atol
@@ -73,12 +88,12 @@ function saturation_pressure_impl(model::EoSModel, T, method::ChemPotVSaturation
     _0 = zero(vl0*vv0*T*oneunit(eltype(model)))
     nan = _0/_0
     fail = (nan,nan,nan)
-    valid_input = check_valid_2ph_input(vl0,vv0,true,T)
+    valid_input = _is_positive((vl0,vv0,T))
     if !valid_input
         return fail
     end
     ps,μs = equilibria_scale(model)
-    result,converged = try_2ph_pure_pressure(model,T,vl0,vv0,ps,μs,method)
+    result,converged = try_2ph_edge_pressure(model,model,T,vl0,vv0,ps,μs,SA[1.0],method)
 
     crit = method.crit
     converged && return result #converged result.
@@ -95,7 +110,7 @@ function saturation_pressure_impl(model::EoSModel, T, method::ChemPotVSaturation
     if 0.6*T_c < T < T_c
         x0 = x0_sat_pure(model,T,crit)
         vlc0,vvc0 = x0
-        result,converged = try_2ph_pure_pressure(model,T,vlc0,vvc0,ps,μs,method)
+        result,converged = try_2ph_edge_pressure(model,model,T,vlc0,vvc0,ps,μs,SA[1.0],method)
         if converged
             return result
         end

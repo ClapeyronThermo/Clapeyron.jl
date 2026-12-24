@@ -1,3 +1,386 @@
+# v0.6.31
+
+## New Features
+
+- New function `phase_diagram(model, p, T, CEMPhaseDiagram(δ = …))`: complete phase diagram at constant pressure and temperature over the whole composition space, using the convex envelope method (CEM, Göttl et al., 2025). Supports liquid, vapour and pure solid phases (`CompositeModel` with `SolidHfus`).
+- New TP-flash method `CEMFlash`: stable multiphase flash based on the convex envelope method, with optional refinement by a local flash method (`polish`, `MichelsenTPFlash()` by default). `CEMFlash(diagram = phase_diagram(...))` reuses a precomputed diagram for fast flashes.
+- rachford-rice: two-phase rachford-rice solvers have been moved to a standalone package `RachfordRice.jl` (to be registered).
+- rachford-rice: support for negative flashes, stability and speed improvements.
+- Superancillaries are now activated by default for cubics and the critical point of non-associating PCSAFT models.
+- Speed improvements to bubble/dew/LLE volume-based solvers.
+- Cubics: new primitive for alpha functions, `Clapeyron.alpha_function_i`, that returns the value of the alpha function at the index `i`. `Clapeyron.α_function` is now defined in terms of `Clapeyron.alpha_function_i`.
+- Cubics: for small (nc <= 4) mixtures, the primal EoS does not allocate anymore.
+- New function: `properties`, that evaluate a list of properties in one EoS evaluation.
+- `FlashResult`: support for tagging solid phase identification.
+- `crit_mix` improved stability near trace compositions.
+- improved type stability for all solvers that call `Clapeyron.∂lnϕ_cache`.
+- flash methods with automatic differentiation (`ForwardDiff` temperature or pressure): the result keeps its vapour phase index, and a failed (NaN) result has NaN derivatives instead of 0.
+
+## Bug fixes
+
+- `gErRule`: fix dispatches for other activity models, fix wrong sign
+- `tcPRWilsonRes`: fix scale of coefficients
+- `COSMOSAC10`: fix asymmetry in `ΔW`
+- text printing on the REPL now correctly respects the terminal limits.
+- `SolidHFus`: bug fixes in Cp term
+- `COFFEE`: improved stability on the integral evaluation
+
+## Dependencies
+
+- `Glenn.jl`: support v0.5
+
+# v0.6.30
+
+## New Features
+
+- New model: Liquid State Electrolyte model (`LS`)
+- Corresponding states models: revised formulation allows doing corresponding states between models with different gas constants. in particular, volume calculations, critical points and saturation pressures are calculated in the reference model first and then scaled. The API of corresponding states models was polished, so other models can subtype `CorrespondingStatesModel`. 
+- `ECS`: the model type is just now a generic wrapper over a reference model and a scaling model, instead of a `SPUNG` specific model.
+- `SPUNG`: moved over to a scaling type: `SPUNGScaling`, added exact solutions for single-component, soave-type cubics.
+- New scaling models `NoECSScaling` (neutral scaling), `LJScaling` (vdW 1-fluid mixing rules) and `ChainLJScaling` (vdW 1-fluid mixing rules with segment). note that the chain scaling rule does not provide any additional contributions apart from considering the segment as a part of the scaling factors.
+- New model types: Potential models, simple models for reference fluids. defined in molecular units (`T_scale == 1`, `Rgas = 1`).
+- New potential model: `Pohl2023Mie6` for a ν-6 mie fluid (ν between 11 and 13)
+- New potential model: `Johnson1993LJ`: LJ reference fluid used in `softSAFT`
+- New potential model: `Thol2016LJ`: Before, the code used `TholLJ()`, that function now returns the `SingleFluid` stored inside `Thol2016LJ`
+- New potential model: `KolafaNezbedaLJ`: potential model used by `KolafaNezbeda`. `KolafaNezbeda` is now a corresponding states model.
+- New potential model: `PeTSLJ`: potential model used by `PeTS`. `PeTS` is now a potential model.
+- `LJRef` now allows changing the inner LJ model.
+- `softSAFT` now allows changing the inner LJ model. `softSAFT2016` is just an instance of `softSAFT` using `Thol2016LJ`.
+- Lee-Kesler-Plöcker: new mixing formulation for `LKPSJT`, where the correlation for Zc interpolates the critical compressibility factors of the single and reference fluid instead of using the original correlation. The new formulation was selected as the default; the old correlation can still be used by passing the `version = 1` argument.
+- New potential model: Fe-ANN-Mie and Fe-ANN(s)-Mie machine learning Mie potentials (`FeANNMie`)
+- SAFT-VRQ-Mie: improved speed, added support for first order Feynman-Hibbs Perturbation by passing the `fh_order = :fh1` keyword. The inner solvers now use the implicit function theorem to propagate derivatives.
+- saturation: improved codes for spinodal saturation and isotherm exploring machinery.
+- critical point: new methods: `mechanical_crit_bracket`, that finds a bracket that bounds the critical point. `x0_crit_bisection` is an alternative, opt-in initial point for `x0_crit_pure` and `x0_crit_mix`, for models that cannot be splitted or have critical points that cannot be calculated easily as just functions of their parameters.
+- New iterator functions: `comps_iterator(model)`,`groups_iterator(model | group)`,`groups_iterator(model | group ,i)`, `sites_iterator(model | site, i)`, `iions_iterator(model | Z)`, `ineutral(model | Z)`, that are the corresponding function equivalents to `@comps`, `@groups`, `@sites`, `@iions`, `@ineutral` iterator macros.
+- New function: `component_charges`, that returns the charges of each component. neutral models do not define this methods, so explicit solvent electrolyte methods can be distinguished just by adding a method to this function
+- `has_sites` now checks if the model has a definition of `Clapeyron.getsites` instead of searching by parameters.
+- new method: `critical_salt_fraction` for finding the critical salt fraction at which LLE is possible
+- `MSAID`: better initial points, solver now uses implicit function theorem to propagate derivatives
+- `MSA`: successive substitution replaced by bounded optimization + implicit AD method.
+- cubics: spinodal initial point now only requires one evaluation instead of 4
+- `enthalpy_vap`: Now supports any model with an available implementation of saturation pressure.
+- `acentric_factor`: Now supports any model with an available implementation of saturation pressure.
+
+## Bug fixes
+
+- `RackettLiquid`: typo in mixture values
+- `AbbottVirial`: typo in constants
+- `TsonopoulosVirial`: typo in constants
+- `KU`: fixed critical point evaluation
+- `MSAID`: fixed evaluation
+- `debye_length`: fixed derivative propagation on zero partials
+- `SingleFluid`: fixed scaling of `lb_volume` and calls to saturation pressure at low temperatures.
+- `x0_volume_gas`: specific model gas constant was not being considered during the virial volume solving.
+- `GlennJL`: compatible with `Glenn.jl` 0.5 (`0.4` is still supported), including the new `Glenn.calculate_properties_range` integration. `GlennJL` now accepts a `Glenn.ThermoDB` as database input, and `∂²f∂T²` returns `NaN` instead of throwing when the temperature is outside the fitted ranges.
+
+# v0.6.29
+
+## New Features
+
+- XY flashes: support for ideal models
+- New model: Tillner-Roth-Friend for water-ammonia mixtures (`TillnerRothFriend`)
+
+## Bug fixes
+
+- `volume`: faster evaluation of gibbs energy difference
+- Multiparameter: improved lower bound volume suggestion
+- misc equilibria fixes
+- `cPR`: fixed constructor function
+- activity models: fixed excess functions
+- `UNIFACFV`/`UNIFACFVPoly`: fixed inconsistency in the combinatorial term. Results may change between the old and new version, with the new version being the correct one.
+
+## Misc
+
+- `CSV`: support for v1
+- `NLSolvers`: support for v6
+- `MultiComponentFlash`: minimum version supported bumped to v2
+
+# v0.6.28
+
+## New Features
+
+- `Unitful.jl` extension: support for missing bulk methods
+- `Unitful.jl` extension: support for `PH`, `PS`, `VT`, `QT`, `QP`, `TS` basis
+- `Unitful.jl` extension: support for all flashes
+- Experimental: `Clapeyron.MassFractions` wrapper to indicate that the vector of compositions is a mass composition vector.
+
+## Bug fixes
+
+- fix in cubic solver
+- fix in AD with `TProperty`/`Pproperty`
+- removed extra `show` in `MichelsenTPFlash` when material balance failed.
+- removed extra gibbs evaluation when checking bubble/dew consistency
+
+# v0.6.27
+
+## New Features
+
+- New potential EoS: Kolafa-Nezbeda LJ potential (`KolafaNezbeda`)
+- New ideal EoS: `GlennJL`, that uses the NASA-Glenn coefficients provided by the package [`Glenn.jl`](https://github.com/ProfLeao/Glenn.jl)
+- Cubic solver: speed and stability improvements, the function `cubic_poly` (cubic polynomial in $Z$) was replaced by a routine that uses first a cubic polynomial in $\eta = \frac{b}{V}$ first, and then refines the result (with a polynomial in $V$ for liquid an a polynomial in $Z - 1$ for the gas branch) if the error between the objective pressure and the current pressure is above a threshold.
+- Association: general mixing rules can now be implemented by using `Clapeyron.ijab_mix(f,Δijab,Kij)`/ `Clapeyron.ijab_mix!(f,Δijab,Kij)`
+- Association: the following association mixing functions are now public API: `bondvol_mix`,`epsilon_assoc_mix`,`dufal_mix`, `ijab_zero_mix`. Inplace versions are also implemented ( `!bondvol_mix`,`!epsilon_assoc_mix`,`!dufal_mix`, `!ijab_zero_mix`).
+- `recombine!`: speed improvements in the case of GC models and association models.
+- Flash methods: speed and handling improvements to `Tproperty`/`Pproperty`.
+- Flash methods: new utility functions: `is_active_phase(result::FlashResult,i)`, `each_active_phase_index(result::FlashResult)`, to filter inactive (zero fraction or invalid phases)
+- Flash methods: new method, `numphase(result::FlashResult,true)`, that returns the number of active phases.
+- Flash methods: `RRTPFlash` and `MichelsenTPFlash` now return the unconverged K value in an indirect way (via the composition of the inactive phase).
+- Flash methods: `tp_flash2` is now marked as public.
+- SAFTgammaMie: misc database improvements
+- ogUNIFAC: misc database improvements
+- Speed improvements in database loading
+
+# v0.6.26
+
+## New Features
+
+- Automatic Differentiation: custom tag types are now used on most bulk properties, allowing a reduction in precompile times, specially when using multiple models at once.
+- New method: `is_idealmodel`, that checks if a model is a model of an ideal gas or not.
+- Most methods expected to be used and extended by users of Clapeyron.jl are now marked as `public`. Methods not marked as public are considered internal.
+
+## Bug Fixes
+
+- Symbolics extension bug fixes.
+- Misc stability improvements
+
+# v0.6.25
+
+## New Features
+
+- Estimation framework: revamped internals, what was previously `Estimation` was renamed `EstimationProblem`, and there are two new structs: `EstimationModel`, a wrapper over a model and `ToEstimate` that allows indexing models as if they are the vector of parameters described by `ToEstimate`; and `EstimationData`, that is a reimplementation of the old `EstimationData` struct that additionally stores the loss and the estimator method, allowing multiple loss functions per estimation problem, along with standalone, model-independent evaluations of the objective function. Current estimation workflows that used the documented API are not affected, apart from performance improvements.
+To see a full list of the changes, we recomend checking the new estimation basics tutorial.
+- Activity models: a consistent gibbs bulk property model for the liquid phase was defined, based on the incompressible approximation already used on Clapeyron equilibria solvers. The gas phase is still evaluated in the helmholtz framework.
+- New flash method: `RRXYFlash`, a X-(T or P) flash with support for activity and composite models.
+- Flash: activity and composite models can now get properties via `property(model,result::FlashResult)`
+- Flash: `FlashResult` now stores the index of vapour phase. it can be accessed via `identify_phase(result,i)`
+- Activity models: support for `Tproperty`/`Pproperty`/`edge_pressure`/`edge_temperature`
+- New model: Patel-Teja-Hayen cubic (`PatelTejaHayen`)
+- New alpha model: Twu alpha estimation used in `tcPR` and `tcRK` (`tcTwuAlpha`)
+- New translation model: `tcPR` and `tcRK` translation estimation (`tcTranslation`)
+- Cubic mixing rules: support for more cubics. Before, most EoS + GE mixing rules were only correct for cubics with composition-independent coefficients.
+- CSV parsing: options can now be provided via an inline JSON file: `[csvtype = single]` is equivalent to `{"csvtype" : "single"}`
+- Flash methods: added `verbose` option to `RRQXFlash`, improved `verbose` display for `RRTPFlash`/`MichelsenTPFlash`
+- Various bug fixes and stability improvements.
+
+## Other Changes
+
+- `ClapeyronHANNA` was deprecated. the new version just uses the implementation on `MLThermoProperties` instead.
+
+# v0.6.24
+
+## New Features
+
+- Association: better initial points and faster evaluation via compression of the association matrix.
+- `GeneralizedXYFlash`: added `verbose` option
+- `ChemPotBubblePressure`: added `verbose` option
+- `ChemPotBubbleTemperature`: added `verbose` option
+- `ChemPotDewPressure`: added `verbose` option
+- `ChemPotDewTemperature`: added `verbose` option
+- `Tproperty`/`Pproperty`: better initial points for poins inside the phase change region.
+- `spinodal_pressure`/`spinodal_temperature`: initial points now use `edge_temperature`/`edge_pressure` instead of bubble/dew calculations, improving speed and stability, especially with conditions near the mixture critical point
+- `EPPR78`: support for passing `alpha` and `translation` submodels
+- stability improvements to `edge_pressure`/`edge_temperature`
+
+## Bug fixes
+
+- Fixes in `split_model` when indices aren't ordered
+
+# v0.6.23
+
+## New Features
+
+- New ideal models: `GCAlyLee` and `BurkhardtIdeal`
+-New string macros: `@cas_str` and `@smiles_str`, that allow searching components by CAS and SMILES respectively.
+- improved initial point for bubble/dew calculations
+
+## Bug fixes
+
+- Fixes and improvements in volume calculation.
+- `SingleFluid`, when passing a JSON directly as a string, now the name stored is extracted and used. before, the whole JSON string was used as a name.
+
+# v0.6.22
+
+## New Features
+
+- Implicit differentiation: the core implicit differentiation routines were replaced by `IFTDuals.ift`.
+- Experimental: `AssocOptions` supports the `implicit_ad` option to calculate derivatives of the association solver via `IFTDuals`
+- Implicit differentiation is now enabled in PH flash and PS flash.
+- Experimental: new tpd function: `Clapeyron.tpd2`, that returns a `TPDResult` struct instead of a tuple of vectors
+- Experimental: New model wrapper for electrolyte wrappers: `MeanIonicApproach` with support for `tp_flash`
+
+## Bug fixes
+
+- Fixes in `iPCSAFT`
+- Fixes in electrolyte routines
+- Fixes in Multifluid initial volume
+- Fixes in `MultiPhaseTPFlash`
+
+# v0.6.21
+
+## New Features
+
+- `GroupParam` can now store non-integer values.
+- `MultiPhaseTPFlash`: support for Gamma-Phi models
+- Cubics: translation now does not allocate in most cases.
+- New model: translated industrial PC-SAFT (`iPCSAFT`)
+- New model: VTPR with temperature-dependent translation (`TVTPR`)
+- Electrolyte models: `mean_ionic_activity_coefficient` and `osmotic_coefficient` (and their saturated variants), can now be called directly without specifying salts, if the model forms binary salts. For example, (`osmotic_coefficient(model,p,T,m)`) is equivalent to(`osmotic_coefficient(model,salts,p,T,m)`), where `salts = Clapeyron.auto_binary_salts(model)`
+- `DHModel`: improved numerical stability of `a_dh` when the electrolyte concentrations are small.
+- association options can now be initialized directly from a symbol: (`PCSAFT(["water","ethanol"],assoc_options = :cr1)`)
+
+## package deprecations
+
+- JSON3.jl was removed in favour of JSON.jl
+
+## Bug fixes
+
+- `AntoineSaturation` now uses SI units
+- Fixes in `PenelouxTranslation` (inverted parameters for PR and RK models)
+- Patel-Teja: the correlation for ζc is used first instead of the experimental critical volume
+- Various documentation improvements
+- Fixed precompilation errors in `ClapeyronSymbolicsExt`
+
+# v0.6.20
+
+## New Features
+
+- revamp to Fugacity-based bubble/dew solvers. Improved speed of successive substitution iterations and support for Activity models.
+- Activity models: support for second-order Michelsen TP flash. in VLE and LLE equilibria
+- Activity models: support for QP/QT flash
+- Improved implicit differentiation for all solvers.
+- New method: thermodynamic factor (`thermodynamic_factor`)
+- New method: `eos_repr`, to create parseable julia code capable of reproducing a model
+- `BACKSAFT`: support for multicomponent mixtures.
+- `crit_pure`: improved convergence.
+- CoolProp: support for CoolProp 7.2
+- Association: removed small static solvers for sizes 2-5 due to compilation slowdown.
+- Cubics: improved robustness in the volume solver
+- PCSAFT: improved robustness in the volume solver at low temperatures
+
+## Method deprecations
+
+- `ActivityDewTemperature` and `ActivityBubbleTemperature` were removed, `FugBubbleTemperature` and `FugDewTemperature` are now the default for activity methods, with proper support for non-condensables/non-volatiles
+- `DETPFlash` now uses another global optimizer, self-adaptive spherical search algorithm, with the main intention of dropping `BlackBoxOptim` as a dependency.
+
+## Bug fixes
+
+- Convergence failure in Michelsen TP flash when `equilibrium = :unknown` and LLE was detected.
+- Fixes on `MultiphaseTPFlash`
+- Various fixes on `saturation_pressure` initial points
+- Fixed an extra `RT` division in `Obj_de_tp_flash`; it now returns the molar reduced Gibbs energy `G/(nRT)`.
+- `__eval_G_DETPFlash(model::EoSModel, p, T, ni, equilibrium)` now returns reduced Gibbs energy, consistent with the `PTFlashWrapper` overload.
+- `gammaphi_gibbs` now handles unnormalized inputs (mole amounts) correctly and always returns a `(g, v)` tuple for empty phases.
+
+# v0.6.19
+
+## New Features
+
+- Activity models: support for second-order Michelsen TP flash. in VLE and LLE equilibria
+- Activity models: support for tpd in VLE and LLE equilibria
+- Activity models: new intrinsic: `lnγ_impl!(out,model,p,T,z)` that allows evaluation of activity coefficients without allocations.
+- Activity model performance improvements due to caching.
+- New model: `EmpiricPseudoPure`: a Clapeyron implementation of CoolProp's pseudo pure models.
+- New method: `RRQXFlash` for `qp_flash` and `qt_flash`.
+- `Clapeyron.tpd`: added ideal gas testing composition.
+
+## Bug fixes
+
+- Convergence failure in Michelsen TP flash when equilibria = :unkwown and LLE was detected.
+- Fixes on `MultiphaseTPFlash`
+
+# v0.6.18
+
+## New Features
+
+- `tp_flash`: improvements to `MichelsenTPFlash` in determination of the vapour phase fraction.
+- `eutectic_point`: New keyword argument `x0` for passing an initial point.
+- `eutectic_point`: support for `eutectic_point(model::SolidHfusModel,p)`
+- `eutectic_point`: initial point calculation performs some succesive substitution iterations to improve the reliability of the solver (#466)
+- support for `JutulDarcy` 0.3
+
+# v0.6.17
+
+## New Features
+
+- `Tproperty` and `Pproperty` speed improvements for multicomponent models.
+- New method: `edge_pressure` and `edge_temperature`, that solves the isogibbs criteria for single and multicomponent models. Those functions are equivalent to `saturation_pressure`/`saturation_temperature` for single component models.
+- New method: `mechanical_critical_point`, that calculates the mechanical stability limit for single and multicomponent models. For single component models, this is equivalent to `crit_pure`.
+- New method: `spinodal_maximum`, that returns the maximum temperature and pressure of the diffusive spinodal line ($det(∂₂G) = 0$)
+- `x0_crit_pure` now accepts an optional mol amount composition input.
+- `MichelsenTPFlash`: improvements in rachford-rice identification of K-value types, support for `verbose` keyword argument.
+- Misc documentation improvements.
+
+## Bug Fixes
+
+- JutulDarcy extension: fixes to allow Clapeyron work with the latest JutulDarcy extension
+- CoolProp extension: fixes in `CoolProp.PropsSI` with Clapeyron models.
+- CoolProp extension: fixes to support JSON parsing with CoolProp v7.
+- Fixes to bubble/dew initial points.
+- `SingleFluid`: Fixes when using Double exponential terms.
+
+# v0.6.16
+
+## New Features
+
+- New model type: Gibbs models (`model <: GibbsBasedModel`): EoS that use the gibbs energy as the main function. Properties and single component equilibria are implemented.
+- Liquid Volume models are now a subtype of `GibbsBasedModel`
+- New method: `component_list(model)` that returns a vector of component names.
+- New property method: `sle_solubility_T`
+- New Gibbs EoS: IAPWS-06 standard for ice-ih (`IAPWS06`)
+- New Gibbs EoS: Grenke-Elliott model for liquid water (`GrenkeElliottWater`)
+- New Gibbs EoS: Holten 2-state model for liquid supercooled water (`HoltenWater`)
+- New Gibbs EoS: Jäger and Span model for solid carbon dioxide (`JagerSpanSolidCO2`)
+- New Activity model: Van Laar binary activity coefficient model (`VanLaar`)
+- New Activity model: Margules binary activity coefficient model (`Margules`)
+- New Activity model: Flory-Huggins activity coefficient model (`FloryHuggins`)
+- New Correlation Model: Antoine saturation pressure correlation (`AntoineEqSat`)
+- Reference State: new type: `:ideal_gas`, that calculated the reference state only with the ideal gas model.
+- Misc documentation improvements.
+
+## Bug Fixes
+
+- Volume solver: the solver now tries to detect if there was a "jump" in the chosen (liquid or vapour) branch being iterated. For EoS with more than two maxwell loops, branch jumps sometimes caused the final volume to be in a invalid branch.
+- Misc improvements to the database.
+- Fixed initialization for `ReferenceState` when `H0` and `S0` are vectors.
+- improved initialization for electrolyte models.
+- bubble/dew: improved handling of negative fractions.
+
+# v0.6.15
+
+## New Features
+
+- Cubics: `cubic_ΔT` returns complex numbers, this allows evaluating cubics with non-factorizable atraction polynomials.
+- New EoS: Yang-Frocsher-Richter Cubic (`YFR`)
+- Symbolics.jl extension: support for residual properties
+- Speed improvements in `Tproperty`, `Pproperty`,and chemical-potential based bubble/dew algorithms
+- Speed improvements in XY-flashes for single-component models.
+
+## Bug Fixes
+
+- misc improvements to the database (removed duplicates and separate enantiomers)
+- MultiComponentFlash.jl extension: fixed case of single phase result
+
+# v0.6.14
+
+## New Features
+
+- Cubics: `ab_consts` is now defined automatically from `cubic_Δ`.
+- Cubics: new abstract type for alpha models, `GeneralizedSoaveAlphaModel` (soave models with a different expression of `m` for each component.). `CPAAlphaModel`, `PTVAlpha` and `PatelTejaAlpha` are now subtypes of `GeneralizedSoaveAlphaModel`
+- Electrolytes: revamp of code to make it more general.
+- CoolProp: Experimental support for `CoolProp.PropsSI`
+- new methods: `mass_entropy`,`mass_enthalpy`,`mass_internal_energy`,`mass_gibbs_free_energy`/`mass_gibbs_energy`, `mass_helmholtz_free_energy`/`mass_helmholtz_energy`, `mass_isochoric_heat_capacity`, `mass_isobaric_heat_capacity`. Note that those functions still take total volume and mol amounts as inputs.
+- New alpha model: `LeiboviciAlpha`, a generalized soave model that works with any cubic (the value of `m` depends on the acentric factor and the values of `cubic_Δ`)
+- `RKPR`: the `delta` parameter can now be specified from a database.
+- `RKPRAlpha`: the `k1` and `k2` exponents can now be specified from a database
+- `PatelTeja`: if `Vc` is not specified, it can be estimated from the acentric factor.
+- `MTAlpha`: now works with `vdW`
+
+## Bug Fixes
+
+- typo in `QT` properties ([#380](https://github.com/ClapeyronThermo/Clapeyron.jl/issues/380))
+- typo in `RKPRAlpha`
+- improvements in spinodal calculation ([#382](https://github.com/ClapeyronThermo/Clapeyron.jl/discussions/382))
+
 # v0.6.13
 
 ## New Features
@@ -12,7 +395,7 @@
 ## Bug Fixes
 
 - CPA: improved recombining rules
-- `SingleFluid`: derivatives of non-analytical terms at exactly the critical point are now calculated at an inifinitesimal point `(τ + εₜ,δ + εᵥ)`. This returns in somewhat better results than setting the whole term to zero.
+- `SingleFluid`: derivatives of non-analytical terms at exactly the critical point are now calculated at an infinitesimal point `(τ + εₜ,δ + εᵥ)`. This returns in somewhat better results than setting the whole term to zero.
 - improved volume initial points for `SingleFluid`
 - fixed bugs in `recombine!(model::SAFTgammaMie)`
 - fixed bugs in `recombine!(model::SAFTVRMie)`

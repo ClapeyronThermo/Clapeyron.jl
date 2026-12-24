@@ -55,23 +55,23 @@ export pharmaPCSAFT
     assoc_options = AssocOptions())
 
 ## Input parameters
-- `Mw`: Single Parameter (`Float64`) - Molecular Weight `[g/mol]`
+- `Mw`: Single Parameter (`Float64`) - Molecular Weight `[g·mol⁻¹]`
 - `segment`: Single Parameter (`Float64`) - Number of segments (no units)
-- `sigma`: Single Parameter (`Float64`) - Segment Diameter [`A°`]
-- `epsilon`: Single Parameter (`Float64`) - Reduced dispersion energy  `[K]`
-- `k`: Pair Parameter (`Float64`) (optional) - Constant binary Interaction Paramater (no units)
-- `kT`: Pair Parameter (`Float64`) - T-dependent inary Interaction Paramater `[K^-1]`
+- `sigma`: Single Parameter (`Float64`) - Segment Diameter `[Å]`
+- `epsilon`: Single Parameter (`Float64`) - Reduced dispersion energy `[K]`
+- `k`: Pair Parameter (`Float64`) (optional) - Constant binary Interaction Parameter (no units)
+- `kT`: Pair Parameter (`Float64`) - T-dependent Binary Interaction Parameter `[K⁻¹]`
 - `epsilon_assoc`: Association Parameter (`Float64`) - Reduced association energy `[K]`
-- `bondvol`: Association Parameter (`Float64`) - Association Volume `[m^3]`
+- `bondvol`: Association Parameter (`Float64`) - Association Volume `[m³]`
 ## Model Parameters
-- `Mw`: Single Parameter (`Float64`) - Molecular Weight `[g/mol]`
+- `Mw`: Single Parameter (`Float64`) - Molecular Weight `[g·mol⁻¹]`
 - `segment`: Single Parameter (`Float64`) - Number of segments (no units)
 - `sigma`: Pair Parameter (`Float64`) - Mixed segment Diameter `[m]`
 - `epsilon`: Pair Parameter (`Float64`) - Mixed reduced dispersion energy`[K]`
-- `k`: Pair Parameter (`Float64`) (optional) - Constant binary Interaction Paramater (no units)
-- `kT`: Pair Parameter (`Float64`) - T-dependent inary Interaction Paramater `[K^-1]`
+- `k`: Pair Parameter (`Float64`) (optional) - Constant binary Interaction Parameter (no units)
+- `kT`: Pair Parameter (`Float64`) - T-dependent Binary Interaction Parameter `[K⁻¹]`
 - `epsilon_assoc`: Association Parameter (`Float64`) - Reduced association energy `[K]`
-- `bondvol`: Association Parameter (`Float64`) - Association Volume
+- `bondvol`: Association Parameter (`Float64`) - Association Volume `[m³]`
 ## Input models
 - `idealmodel`: Ideal Model
 ## Description
@@ -90,12 +90,18 @@ pharmaPCSAFT
 @inline water08_k(model::PCSAFTModel) = 0
 @inline water08_k(model::pharmaPCSAFTModel) = model.params.water[]
 
-function x0_volume_liquid(model::pharmaPCSAFTModel, T, z)
-    return lb_volume(model,z)*1.7
+function Δsigma(model::PCSAFTModel,T,i)
+    TT = Base.promote_eltype(model,T)
+    k = water08_k(model)
+    if k == i
+        Δσ = Δσh20(TT(T))
+    else
+        Δσ = zero(TT)
+    end
+    return Δσ
 end
 
-lb_volume(model::pharmaPCSAFTModel, z) = lb_volume(model,298.15,z)
-
+x0_volume_liquid(model::pharmaPCSAFTModel,p,T,z) = lb_volume(model,T,z)*1.7
 
 function lb_volume(model::pharmaPCSAFTModel,T, z)
     seg = model.params.segment.values
@@ -208,3 +214,20 @@ function  Δ(model::pharmaPCSAFTModel, V, T, z,_data=@f(data))
     end
     return Δout
 end
+
+function set_k!(model::pharmaPCSAFT,k,kT)
+    model.params.k.values .= k
+    model.params.kT.values .= kT
+end
+
+function SuperAncillaries.data(model::pharmaPCSAFT,::typeof(crit_pure))
+    superanc_data = PCSAFT_superanc_Tc,PCSAFT_superanc_rhoc
+    m = model.params.segment.values[1]
+    valid = isone(length(model)) && iszero(length(model.params.epsilon_assoc.values.values)) && 1.0 <= m <= 64.0
+    return superanc_data, valid
+end
+
+SuperAncillaries.crit_pure(model::pharmaPCSAFT,data) = pcsaft_superanc_crit_pure(model,data)
+SuperAncillaries.critical_density(model::pharmaPCSAFT,data) = pcsaft_superanc_critical_density(model,data)
+SuperAncillaries.critical_temperature(model::pharmaPCSAFT,data) = pcsaft_superanc_critical_temperature(model,data)
+SuperAncillaries.critical_pressure(model::pharmaPCSAFT,data) = pcsaft_superanc_critical_pressure(model,data)

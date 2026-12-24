@@ -8,7 +8,7 @@
 """
     mixture_critical_constraint(model,V,T,z)
 
-with `a(x)` the reduced `(A/RT)` helmholtz energy dependent on composition `xᵢ` for `i` ∈ `1:n`, returns `L` and `det(M)`, where `L` and `M` are defined as:
+with `a(x)` the reduced `(A/RT)` Helmholtz energy dependent on composition `xᵢ` for `i` ∈ `1:n`, returns `L` and `det(M)`, where `L` and `M` are defined as:
 ```
 L := det(ℍ(a)) (ℍ = hessian)
 M := ℍ(a) for rows ∈ 1:n-1
@@ -16,7 +16,7 @@ M := ℍ(a) for rows ∈ 1:n-1
 ```
 """
 function mixture_critical_constraint(model,V,T,z)
-    f(x) = eos(model,V,T,x)/(Rgas(model)*T)
+    f(x) = sum(x)*(a_res(model,V,T,x) + a_ideal(BasicIdeal(),V,T,x))
     H(x) = ForwardDiff.hessian(f,x) #∂A/∂zᵢ∂zⱼ == ∂A/∂zⱼ∂zᵢ
     L(x) = det(Symmetric(H(x)))
     dL(x) = ForwardDiff.gradient(L,x)
@@ -28,6 +28,7 @@ function mixture_critical_constraint(model,V,T,z)
     #M(x) = [HH[1:end-1,:];transpose(dL(x))]
     return LL , det(MM)
 end
+
 
 function μp_equality(model,v,T,w)
     np = length(v)
@@ -44,10 +45,11 @@ function v_from_η(model::EoSModel, η, T, z)
     #v = exp(η) + lb
    lb = lb_volume(model,T,z)
    V = exp(η) + lb/sum(z)
+   return V
 end
 
 function v_from_η(model, model_r, η, T, z)
-    if model_r == nothing
+    if model_r === nothing
         return v_from_η(model, η, T, z)
     else
         return v_from_η(model_r, η, T, z)
@@ -59,13 +61,9 @@ function η_from_v(model::EoSModel, V, T, z)
     return log((V - lb)/sum(z))
 end
 
-function η_from_v(model::EoSModel,model_r, V, T, z)
-    if model_r == nothing
-        return η_from_v(model,V,T,z)
-    else
-        return η_from_v(model_r,V,T,z)
-    end
-end
+η_from_v(model::EoSModel,::Nothing, V, T, z) = η_from_v(model,V,T,z)
+η_from_v(model::EoSModel,model_r::EoSModel, V, T, z) = η_from_v(model_r,V,T,z)
+
 
 struct TPspec{TT}
     T::TT
@@ -82,18 +80,19 @@ end
 
 function μp_equality(model::EoSModel, F, PT::TPspec, Base.@specialize(v), Base.@specialize(w))
     p,T = PT.p,PT.T
-    R = Rgas(model)
-    RTinv = 1/(R*T)
+    RT = Rgas(model)*T
     w1,v1 = w[1],v[1]
     n_c = length(w1)
     n_p = length(v)
 
-    μ1 = μj = similar(F,length(model))
-    p1 = pressure(model,v1,T,w1)
-    ∑w1 = sum(w1)
-    VT_chemical_potential_res!(μ1,model,v1,T,w1)
-    for j in 1:(n_p - 1)
-        Fj = @inbounds viewn(F,n_c,j)
+    ρ = similar(F,n_c)
+    ∇ = similar(F,n_c)
+    ρ .= w1 ./ v1
+    μ1,p_res_1 = __μpr(model,T,ρ,∇)
+    p1 = RT*(p_res_1 + sum(w1)/v1)
+    log_v1 = log(v1)
+    @inbounds for j in 1:(n_p - 1)
+        Fj = viewn(F,n_c,j)
         for i in 1:n_c
             Fj[i] = μ1[i]
         end
@@ -103,33 +102,21 @@ function μp_equality(model::EoSModel, F, PT::TPspec, Base.@specialize(v), Base.
     idx_p_start = n_c*(n_p - 1) + 1
     idx_p_end = n_c*(n_p - 1) + n_p - 1
     Fp = view(F,idx_p_start:idx_p_end)
-    for j in 1:(n_p - 1)
-        vj = @inbounds v[j+1]
-        wj = @inbounds w[j+1]
-        pj = pressure(model,vj,T,wj)
-        #pᵣ_res_j = pressure_res(model,vj,T,wj)*RTinv
-        #Δp = pᵣ_res_1 - pᵣ_res_j
-        #Δp += pᵣ_ideal_1 - sum(wj)/vj
+    @inbounds for j in 1:(n_p - 1)
+        vj = v[j+1]
+        wj = w[j+1]
+        ρ .= wj ./ vj
+        μj,p_res_j = __μpr(model,T,ρ,∇)
+        pj = RT*(p_res_j + sum(wj)/vj)
         Fp[j] = (p1 - pj)*p⁻¹
-        VT_chemical_potential_res!(μ1,model,vj,T,wj)
         Fj = viewn(F,n_c,j)
-
+        log_v_common = log(vj) - log_v1
         for i in 1:n_c
-            μ1i = Fj[i]
-            μji = μj[i]
-            Δuᵣ = μ1i - μji
-            Δu = Δuᵣ*RTinv + log(vj) + log(w1[i]) - log(v1) - log(wj[i])
-            Fj[i] = Δu
+            Fj[i] = Fj[i] - μj[i] + log_v_common + log(w1[i]) - log(wj[i])
         end
     end
 
     if PT.pressure_specified
-        #=
-        p = -deos/dv = -deos_res/dt - d_eos_ideal/dv
-        p = RT*(a_res)/dv - sum(z)*RT/v
-        p/RT = -da_res/dv - 1/v
-         =#
-        #pᵣ_1 = pᵣ_res_1 + pᵣ_ideal_1
         F[idx_p_end + 1] = (p1 - p)*p⁻¹
     end
 
@@ -144,36 +131,36 @@ function μp_equality2(models::NTuple{2,M}, F, PT::TPspec, v, w, short_view) whe
     x_long, x_short = w
     n_short = length(x_short)
     n_long = length(x_long)
-    μ_long = similar(F,n_long)
-    μ_long = VT_chemical_potential_res!(μ_long,model_long,v_long,T,x_long)
-    p_long = pressure(model_long,v_long,T,x_long)
-    p_short = pressure(model_short,v_short,T,x_short)
+    RT_long = Rgas(model_long)*T
+    RT_short = Rgas(model_short)*T
     p⁻¹,RT⁻¹ = equilibria_scale(model_long,x_long)
-    RTinv = 1/(Rgas(model_long)*T)
+
+    ρ = similar(F,n_long)
+    ∇ = similar(F,n_long)
+    ρ .= x_long ./ v_long
+    μ_long,p_res_long = __μpr(model_long,T,ρ,∇)
+    p_long = RT_long*(p_res_long + sum(x_long)/v_long)
     μ_long_view = @view(μ_long[short_view])
     x_long_view = @view(x_long[short_view])
-    for i in 1:n_short
+    @inbounds for i in 1:n_short
         F[i] = μ_long_view[i]
     end
-    μ_short = resize!(μ_long,n_short)
-    if n_short == 1
-        ∑n_short = sum(x_short)
-        p_res = p_short - sum(x_short)*Rgas(model_short)*T/v_short
-        μ_short[1] = (eos_res(model_short,v_short,T,x_short) + p_res*v_short)/∑n_short
-    else
-        VT_chemical_potential_res!(μ_short,model_short,v_short,T,x_short)
-    end
 
-    for i in 1:n_short
-        μ_long_i = F[i]
-        μ_short_i = μ_short[i]
-        Δuᵣ = (μ_long_i - μ_short_i)
-        Δμ = Δuᵣ*RTinv + log(v_short) + log(x_long_view[i])  - log(v_long) - log(x_short[i])
+    ρ_short = @view ρ[1:n_short]
+    ∇_short = @view ∇[1:n_short]
+    ρ_short .= x_short ./ v_short
+    μ_short,p_res_short = __μpr(model_short,T,ρ_short,∇_short)
+    p_short = RT_short*(p_res_short + sum(x_short)/v_short)
+
+    log_v_common = log(v_short/v_long)
+    @inbounds for i in 1:n_short
+        Δμ = F[i] - μ_short[i] + log_v_common + (log(x_long_view[i]) - log(x_short[i]))
         F[i] = Δμ*RT⁻¹
     end
-    F[n_short+1] = (p_long-p_short)*p⁻¹
+
+    F[n_short+1] = (p_long - p_short)*p⁻¹
     if PT.pressure_specified
-        F[n_short+2] = (p_long-p)*p⁻¹
+        F[n_short+2] = (p_long - p)*p⁻¹
     end
     return F
 end
@@ -191,7 +178,9 @@ function wilson_k_values(model::EoSModel,p,T,crit = nothing)
     return wilson_k_values!(K,model,p,T,crit)
 end
 
-function wilson_k_values!(K,model::EoSModel,p,T,crit = nothing)
+wilson_k_values!(K,model::EoSModel,p,T) = wilson_k_values!(K,model,p,T,nothing)
+
+function wilson_k_values!(K,model::EoSModel,p,T,crit)
     n = length(model)
     pure = split_model.(model)
     if crit === nothing
@@ -207,47 +196,70 @@ function wilson_k_values!(K,model::EoSModel,p,T,crit = nothing)
     return K
 end
 
-function bubbledew_check(model,p,T,vw,vz,w,z)
-    (isapprox(vw,vz) && isapprox(w,z)) && return false
-    !all(isfinite,w) && return false
-    !isfinite(vw) && return false
-    !all(>=(0),w) && return false
-    !all(>=(0),z) && return false
-    if has_a_res(model) && !(any(iszero,w)) #the second check is to exclude nonvolatiles/noncondensables. TODO: find a better way to do this.
+function bubbledew_check(model,p,T,vw,vz,w,z;verbose = false)
+    vmin,vmax = minmax(vw,vz)
+    dv = (vmax - vmin)/vmax
+    dz = z_norm(z,w)
+    if dz < 1e-5 && dv < 1e-3
+        verbose && @info "Clapeyron.bubbledew_check failed: phases too similar (dz = $dz, dv = $dv, p = $p, T = $T)"
+        return false
+    end
+    if dv < 1e-5 && dz < 1e-3
+        verbose && @info "Clapeyron.bubbledew_check failed: volumes and compositions too similar (dv = $dv, dz = $dz, p = $p, T = $T)"
+        return false
+    end
+    if !all(isfinite,w)
+        verbose && @info "Clapeyron.bubbledew_check failed: non-finite composition in w = $w (p = $p, T = $T)"
+        return false
+    end
+    if !isfinite(vw)
+        verbose && @info "Clapeyron.bubbledew_check failed: non-finite volume vw = $vw (p = $p, T = $T)"
+        return false
+    end
+    if !all(>=(0),w)
+        verbose && @info "Clapeyron.bubbledew_check failed: negative composition in w = $w (p = $p, T = $T)"
+        return false
+    end
+    if !all(>=(0),z)
+        verbose && @info "Clapeyron.bubbledew_check failed: negative composition in z = $z (p = $p, T = $T)"
+        return false
+    end
+    if has_a_res(model) && !(any(iszero,w)) 
+        #the second check is to exclude nonvolatiles/noncondensables. TODO: find a better way to do this.
         #all normal checks are ok, now we check if the origin phase result is really the most stable one
-        gz = VT_gibbs_free_energy(model,vz,T,z)
-        gz_p = gibbs_free_energy(model,p,T,z)
-        gz_w = VT_gibbs_free_energy(model,vw,T,w)
-        dg = (gz-gz_p)/gz
-        if gz_p < gz && abs(dg) > 0.001
+        if !VT_mechanical_stability(model,vz,T,z)
+            verbose && @info "Clapeyron.bubbledew_check failed: bulk phase is mechanically unstable (z = $z, vz = $vz, p = $p, T = $T)"
             return false
         end
+        if !VT_mechanical_stability(model,vw,T,w)
+            verbose && @info "Clapeyron.bubbledew_check failed: incipient phase is mechanically unstable (w = $w, vw = $vw, p = $p, T = $T)"
+            return false
+        end
+
+        
+        #=
+        if !VT_diffusive_stability(model,vz,T,z)
+            verbose && @info "Clapeyron.bubbledew_check failed: bulk phase is diffusively unstable (z = $z, vz = $vz, p = $p, T = $T)"
+            return false
+        end
+        if !VT_diffusive_stability(model,vw,T,w)
+            verbose && @info "Clapeyron.bubbledew_check failed: incipient phase is diffusively unstable (w = $w, vw = $vw, p = $p, T = $T)"
+            return false
+        end =#
     end
     return true
 end
 
-#generator for candidate fractions, given an initial composition, method by Pereira et al. (2010).
-function initial_candidate_fractions(n)
-
+function initial_candidate_fractions(n::AbstractVector{TT}) where TT
+    x = Vector{TT}[]
     nc = length(n)
-    x̂ = [zeros(nc) for i in 1:nc-1]
-    x̄ = [zeros(nc) for i in 1:nc-1]
 
-    for i ∈ 1:nc-1
-        x̂i = x̂[i]
-        x̄i = x̄[i]
-        x̂i[i] = n[i]/2
-        x̄i[i] = (1+n[i])/2
-        for k ∈ 1:nc-1
-            if k != i
-                x̂i[k] = (1-x̂i[i])/(nc-1)
-                x̄i[k] = (1-x̄i[i])/(nc-1)
-            end
-        end
-        x̂i[nc] = 1 - sum(x̂i)
-        x̄i[nc] = 1 - sum(x̄i)
+    for i in 1:nc-1
+        push!(x,z_pereira!(similar(n),n,i,true))
     end
-    x = vcat(x̂,x̄)
+    for i in 1:nc-1
+        push!(x,z_pereira!(similar(n),n,i,false))
+    end
     return x
 end
 
@@ -264,95 +276,65 @@ function near_candidate_fractions(n,k = 0.5*minimum(n))
     return x
 end
 
-function bubbledew_pressure_ad(model,T,z,result,_bubble)
-    if has_dual(model) || has_dual(T) || has_dual(z)
-        p_primal,vl_primal,vv_primal,w_primal = result
+function bubbledew_pressure_ad_v(result,tup,λtup,_bubble)
+    f!(F,x,tups) = begin
+        model,T,z = tups
+        vl = x[1]
+        vv = x[2]
+        w = @view x[3:end]
         if _bubble
-            _x,_y = z,w_primal
+            _x,_y = z,w
         else
-            _x,_y = w_primal,z
+            _x,_y = w,z
         end
-        Δg = eos(model, vv_primal, T, _y) - eos(model,vl_primal, T, _x)  + p_primal*(vv_primal - vl_primal)
-        Δv = vv_primal - vl_primal
-        p = p_primal - Δg/Δv
-        #=
-        for volume, we use a volume update
-        =#
-
-        vl = volume_ad(model,vl_primal,T,_x,p)
-        vv = volume_ad(model,vv_primal,T,_y,p)
-
-        RT = Rgas(model)*T
-
-        #for w, we do an ss update
-        lnϕl = VT_chemical_potential_res(model, vl, T, _x)
-        lnϕl .= lnϕl ./ RT .- log(p*vl/RT/sum(_x))
-        lnϕv = VT_chemical_potential_res(model, vv, T, _y)
-        lnϕv .= lnϕv ./ RT .- log(p*vv/RT/sum(_y))
-        K = exp.(lnϕl .- lnϕv)
-        if _bubble
-            K .= z .* K
-        else
-            K .= z ./ K
-        end
-        w = K
-        w ./= sum(w)
-        return p,vl,vv,w
-    else
-        return result
+        lnfl,pl = lnf(model,vl,T,_x)
+        lnfv,pv = lnf(model,vv,T,_y)
+        
+        F[1] = pl - pv
+        F[2] = sum(w) - 1.0 # can exclude this restriction, but would then need additional logic to parse w (excluding one component)
+        F[3:end] .= (lnfl - lnfv) .+ log.(_x) - log.(_y)
+        return F
     end
+    λx = vcat(result[2],result[3],result[4])
+    ∂x = __gradients_for_root_finders(λx,tup,λtup,f!;inplace=Val(true))
+    ∂vl,∂vv = ∂x[1],∂x[2]
+    ∂model,∂T,∂z = tup
+    ∂p = _bubble ? pressure(∂model,∂vl,∂T,∂z) : pressure(∂model,∂vv,∂T,∂z)
+    ∂w = ∂x[3:end]
+    return ∂p,∂vl,∂vv,∂w
 end
 
-bubble_pressure_ad(model,T,z,result) = bubbledew_pressure_ad(model,T,z,result,true)
-dew_pressure_ad(model,T,z,result) = bubbledew_pressure_ad(model,T,z,result,false)
-
-function bubbledew_temperature_ad(model,p,z,result,_bubble)
-    if has_dual(model) || has_dual(p) || has_dual(z)
-        T_primal,vl_primal,vv_primal,w_primal = result
+function bubbledew_temperature_ad_v(result,tup,λtup,_bubble)
+    f!(F,x,tups) = begin
+        model,p,z = tups
+        T = x[1]
+        vl = x[2]
+        vv = x[3]
+        w = @view x[4:end]
         if _bubble
-            _x,_y = z,w_primal
+            _x,_y = z,w
         else
-            _x,_y = w_primal,z
+            _x,_y = w,z
         end
-
-        p_primal,∂p∂V = p∂p∂V(model,vv_primal,T_primal,_y)
-        vv = vv_primal - (p_primal - p)/∂p∂V
-
-        #for T, we use a dlnpdTinv step, a dpdT step is fine too
-        dpdT = dpdT_saturation(model,vv_primal,vl_primal,T_primal)
-        dTinvdlnp = -p_primal/(dpdT*T_primal*T_primal)
-        Δlnp = log(p/p_primal)
-        Tinv0 = 1/T_primal
-        Tinv = Tinv0 + dTinvdlnp*Δlnp
-        dT = T_primal - 1/Tinv
-        T = 1/Tinv
-        T = T_primal - (p_primal - p)/dpdT
-
-        vl = volume_ad(model,vl_primal,T,_x,p)
-
-        RT = Rgas(model)*T
-
-       #for w, we do an ss update
-       lnϕl = VT_chemical_potential_res(model, vl, T, _x)
-       lnϕl .= lnϕl ./ RT .- log(p*vl/RT/sum(_x))
-       lnϕv = VT_chemical_potential_res(model, vv, T, _y)
-       lnϕv .= lnϕv ./ RT .- log(p*vv/RT/sum(_y))
-       K = exp.(lnϕl .- lnϕv)
-       if _bubble
-           K .= z .* K
-       else
-           K .= z ./ K
-       end
-       w = K
-       w ./= sum(w)
-        return T,vl,vv,w
-    else
-        return result
+        lnfl,pl = lnf(model,vl,T,_x)
+        lnfv,pv = lnf(model,vv,T,_y)
+        F[1] = pl - p
+        F[2] = pv - p
+        F[3] = sum(w) - 1.0 # can exclude this restriction, but would then need additional logic to parse w (excluding one component)
+        F[4:end] .= (lnfl - lnfv) .+ log.(_x) - log.(_y)
+        F
     end
+    λx = vcat(result[1],result[2],result[3],result[4])
+    ∂x = __gradients_for_root_finders(λx,tup,λtup,f!;inplace=Val(true))
+    ∂T,∂vl,∂vv = ∂x[1:3]
+    ∂w = ∂x[4:end]
+    return ∂T,∂vl,∂vv,∂w
 end
-
-bubble_temperature_ad(model,p,z,result) = bubbledew_temperature_ad(model,p,z,result,true)
-dew_temperature_ad(model,p,z,result) = bubbledew_temperature_ad(model,p,z,result,false)
+ 
+bubble_temperature_ad(result,tup,λtup) = bubbledew_temperature_ad_v(result,tup,λtup,true)
+dew_temperature_ad(result,tup,λtup) = bubbledew_temperature_ad_v(result,tup,λtup,false)
+bubble_pressure_ad(result,tup,λtup) = bubbledew_pressure_ad_v(result,tup,λtup,true)
+dew_pressure_ad(result,tup,λtup) = bubbledew_pressure_ad_v(result,tup,λtup,false)
 
 function zero_non_equilibria!(w,in_equilibria)
     for i in eachindex(w)
@@ -361,25 +343,43 @@ function zero_non_equilibria!(w,in_equilibria)
     return w
 end
 
+function comps_in_equilibria(components,::Nothing)::Vector{Bool}
+    return fill(true,length(components))
+end
+
+function comps_in_equilibria(components,not_in_w)::Vector{Bool}
+    res = fill(true,length(components))
+    for i in eachindex(res)
+        res[i] = !in(components[i],not_in_w)
+    end
+    return res
+end
+
 include("fugacity.jl")
 include("rachford_rice.jl")
 include("bubble_point.jl")
 include("dew_point.jl")
-include("azeotrope_point.jl")
 include("LLE_point.jl")
+include("azeotrope_point.jl")
 include("VLLE.jl")
 include("crit_mix.jl")
 include("UCEP.jl")
 include("UCST_mix.jl")
 include("flash.jl")
+
+#include("bubbledew/ChemPotQX.jl")
+#include("bubbledew/FugQX.jl")
+#include("bubbledew/ActivityQT.jl")
+
 include("krichevskii_parameter.jl")
 include("solids/sle_solubility.jl")
 include("solids/slle_solubility.jl")
 include("solids/eutectic_point.jl")
+include("convex_envelope.jl")
+include("tp_flash/CEMtp_flash.jl")
 
-export bubble_pressure_fug, bubble_temperature_fug, dew_temperature_fug, dew_pressure_fug
 export bubble_pressure,    dew_pressure,    LLE_pressure,    azeotrope_pressure, VLLE_pressure
 export bubble_temperature, dew_temperature, LLE_temperature, azeotrope_temperature, VLLE_temperature
-export crit_mix, UCEP_mix, UCST_pressure, UCST_temperature, UCST_mix
+export crit_mix, UCEP_mix, UCST_pressure, UCST_temperature, UCST_mix, mechanical_critical_point
 export krichevskii_parameter
-export sle_solubility, eutectic_point, slle_solubility
+export sle_solubility, sle_solubility_T, eutectic_point, slle_solubility

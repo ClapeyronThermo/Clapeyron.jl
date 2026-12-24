@@ -1,20 +1,20 @@
-function fast_parse_grouptype(filepaths::Vector{String})
+function fast_parse_grouptype(filepaths)
     #only parses grouptype, if present in any CSV, is used. if not, return unknown
     grouptype = :not_set
-    for filepath ∈ filepaths
-        _replace = startswith(filepath,"@REPLACE")
+    for raw_filepath ∈ filepaths
+        _replace = startswith(raw_filepath,"@REPLACE")
         if _replace
-            filepath = chop(filepath,head = 9, tail = 0)
+            filepath = chop(raw_filepath,head = 9, tail = 0)
+        else
+            filepath = raw_filepath
         end
         csv_options = read_csv_options(filepath)
         new_grouptype = csv_options.grouptype
         if grouptype == :not_set
             grouptype = new_grouptype
         else
-            if grouptype !== new_grouptype
-                if new_grouptype != :unknown #for backwards compatibility
-                    error_different_grouptype(grouptype,new_grouptype)
-                end
+            if grouptype !== new_grouptype && new_grouptype != :unknown #for backwards compatibility
+                error_different_grouptype(grouptype,new_grouptype)
             end
         end
     end
@@ -83,16 +83,16 @@ gc_get_intragroup(x::Tuple{Any,Any,Any}) = x[3]
 gc_get_intragroup(x::Pair) = nothing
 
 
-function GroupParam(gccomponents::Union{Vector,Tuple{String,Vector},Pair{String,Vector}},
+function GroupParam(gccomponents::Union{AbstractVector,Tuple{String,Vector},Pair{String,Vector}},
     group_locations=String[];
     group_userlocations = String[],
     verbose::Bool = false,
     grouptype = :unknown)
-    options = ParamOptions(;group_userlocations,verbose)
-    if isa(gccomponents,Vector)
-        return GroupParam(gccomponents,group_locations,options,grouptype)
+    options = ParamOptions(;group_userlocations=String.(group_userlocations),verbose)
+    if isa(gccomponents,AbstractVector)
+        return GroupParam(gccomponents,String.(group_locations),options,grouptype)
     else
-        return GroupParam([gccomponents],group_locations,options,grouptype)
+        return GroupParam([gccomponents],String.(group_locations),options,grouptype)
     end
 end
 
@@ -106,23 +106,33 @@ function GroupParam(gccomponents,
     # gccomponents = ["ethane",
     #                ("hexane", ["CH3" => 2, "CH2" => 4]),
     #                ("octane", ["CH3" => 2, "CH2" => 6])]
-    components = map(gc_get_comp,gccomponents)
-    found_gcpairs = map(gc_get_group,gccomponents)
-    found_intragcpairs = map(gc_get_intragroup,gccomponents)
+
+    _gccomponents = format_gccomponents(gccomponents)
+    components = map(gc_get_comp,_gccomponents)
+    found_gcpairs = map(gc_get_group,_gccomponents)
+    found_intragcpairs = map(gc_get_intragroup,_gccomponents)
     return __GroupParam(components,found_gcpairs,found_intragcpairs,grouplocations,options,grouptype)
 end
 
 function __GroupParam(components,found_gcpairs,found_intragcpairs,grouplocations,options,grouptype)
 
     to_lookup = isnothing.(found_gcpairs)
-    usergrouplocations = options.group_userlocations
+    usergrouplocations = String.(options.group_userlocations)
     componentstolookup = components[to_lookup]
     filepaths = flattenfilepaths(grouplocations,usergrouplocations)
 
-    gccomponents_parsed = PARSED_GROUP_VECTOR_TYPE(undef,length(components))
+    _T = Int64
+    _eltypepair(::Array{Pair{S,T},1}) where {S,T} = T
+    for (i,gcp) in enumerate(found_gcpairs)
+        if !to_lookup[i] 
+            _T = promote_type(_T, _eltypepair(gcp))
+        end
+    end
+
+    gccomponents_parsed = Vector{Tuple{String, Vector{Pair{String,_T}}}}(undef,length(components))
 
     #fill gccomponents_parsed
-    for i in 1:length(components)
+    for i in eachindex(components)
         if !to_lookup[i]
             gccomponents_parsed[i] = (components[i],found_gcpairs[i])
         end

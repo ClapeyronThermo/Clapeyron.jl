@@ -1,10 +1,10 @@
 """
-    recombine_mixing!(model::MultiFluid,mixing::MixingRule)
+    recombine_mixing_reduced!(model::MultiFluid,mixing::MixingRule)
 
-Calculates missing values, using the parameters stored in `model`. modifies `mixing` implace. this function is called at `MultiFluid` model creation time.
+Calculates missing values, using the parameters stored in `model`. Modifies `mixing` implace. This function is called at `MultiFluid` model creation time.
 
 """
-recombine_mixing!(model::MultiFluid,mixing,estimate) = nothing
+recombine_mixing_reduced!(model::MultiFluid,mixing,estimate) = nothing
 
 function init_multifluid_mixing(model::EoSModel,components,estimate,userlocations = String[],verbose = false)
     return model
@@ -27,7 +27,7 @@ end
 include("Asymmetric.jl")
 include("LB.jl")
 include("linear.jl")
-include("TL.jl")
+include("TRFMixing.jl")
 
 v_scale(model::MultiFluid,z,mixing::Nothing,∑z) = v_scale(model,z,LinearMixing(),∑z)
 T_scale(model::MultiFluid,z,mixing::Nothing,∑z) = T_scale(model,z,LinearMixing(),∑z)

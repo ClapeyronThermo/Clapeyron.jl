@@ -1,12 +1,12 @@
 function ∂Helmholtz(model::EoSModel, ρ, T, z=[1.0])
-    # Auxiliar functions to compute Helmholtz Energy and its first density derivative
+    # Auxiliar functions to compute Helmholtz energy and its first density derivative
     f(dρ) = eos(model, 1. / dρ, T, z)
     A, ∂A, = Solvers.f∂f(f, ρ)
     return A, ∂A
 end
 
 function ∂2Helmholtz(model::EoSModel, ρ, T, z=[1.0])
-    # Auxiliar functions to compute Helmholtz Energy and its first and second density derivatives
+    # Auxiliar functions to compute Helmholtz energy and its first and second density derivatives
     f(dρ) = eos(model, 1. / dρ, T, z)
     A, ∂A, ∂2A = Solvers.f∂f∂2f(f, ρ)
     return A, ∂A, ∂2A
@@ -148,7 +148,7 @@ function psat_chempot(model,T,vol_liq0,vol_vap0,options = NEqOptions())
     ρ0 = vec2(ρl0,ρv0,T)
     ofpsat = fobj_psat!(model, T)
     # sol = NLsolve.nlsolve(only_fj!(ofpsat), ρ0, method = :newton)
-    sol = Solvers.nlsolve(ofpsat, ρ0, LineSearch(Newton()),options)
+    sol = Solvers.nlsolve(ofpsat, ρ0, LineSearch(Newton(),Backtracking()),options)
     #@show sol
     ρ = Solvers.x_sol(sol)
     vol_liq, vol_vap = 1 ./ ρ

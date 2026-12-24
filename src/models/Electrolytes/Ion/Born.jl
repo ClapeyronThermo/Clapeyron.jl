@@ -2,7 +2,7 @@ struct BornParam <: EoSParam
     sigma_born::SingleParam{Float64}
 end
 
-abstract type BornModel <: EoSModel end
+abstract type BornModel <: IonModel end
 
 struct Born{ϵ} <: BornModel
     components::Array{String,1}
@@ -16,6 +16,7 @@ export Born
 """
     Born(solvents::Array{String,1},
         ions::Array{String,1};
+        charge = nothing,
         RSPmodel = ConstRSP,
         userlocations = String[],
         RSPmodel_userlocations = String[],
@@ -23,7 +24,6 @@ export Born
 
 ## Input parameters
 - `sigma_born`: Single Parameter (`Float64`) - Born Diameter `[m]`
-- `charge`: Single Parameter (`Float64`) - Charge `[-]`
 
 ## Input models
 - `RSPmodel`: Relative Static Permittivity Model
@@ -34,11 +34,16 @@ This function is used to create a Born model. The Born term gives the excess Hel
 ## References
 1. Born, M. (1920). Z. Phys. 1, 45.
 """
-function Born(solvents,ions; RSPmodel = ConstRSP, userlocations=String[], RSPmodel_userlocations=String[], verbose=false)
-    
-    components = deepcopy(ions)
-    prepend!(components,solvents)    
-    params = getparams(components, ["Electrolytes/Born/Born.csv"], verbose=verbose)
+function Born(solvents,ions; charge = nothing, RSPmodel = ConstRSP, userlocations=String[], RSPmodel_userlocations=String[], verbose=false)
+
+    solvents = format_components(solvents)
+    ions = format_components(ions)
+    components = vcat(solvents, ions)
+
+    userlocations = normalize_userlocations(userlocations)
+    RSPmodel_userlocations = normalize_userlocations(RSPmodel_userlocations)
+
+    params = getparams(components, ["Electrolytes/Born/born_like.csv"]; userlocations=userlocations,ignore_missing_singleparams=["sigma_born","charge"], verbose=verbose)
     params["sigma_born"].values .*= 1E-10
     sigma_born = params["sigma_born"]
 
@@ -52,13 +57,12 @@ function Born(solvents,ions; RSPmodel = ConstRSP, userlocations=String[], RSPmod
     return model
 end
 
-
 function data(model::BornModel, V, T, z)
     return dielectric_constant(model, V, T, z)
 end
 
 function a_res(ionmodel::BornModel, V, T, z, iondata)
-    return a_born(model, V, T, z, iondata)
+    return a_born(ionmodel, V, T, z, iondata)
 end
 
 function a_born(model::EoSModel, V, T, z, iondata)
@@ -73,4 +77,8 @@ function a_born(V::Number, T, z, iondata, σ_born)
         return zero(Base.promote_eltype(V, T, z, Z, σ, ϵ_r))
     end
     return s*(1-1/ϵ_r)*sum(z[i]*Z[i]*Z[i]/σ_born[i] for i ∈ @iions)
+end
+
+function a_born(model::ESElectrolyteModel,V,T,z)
+    return a_born(model.ionmodel,V,T,z)
 end

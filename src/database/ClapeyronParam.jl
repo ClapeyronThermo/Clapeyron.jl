@@ -1,18 +1,23 @@
 """
     ClapeyronParam
 Abstract type corresponding to a Clapeyron parameter.
-It requires to define `Base.eltype`, and specify how it is splitted (via defining the adecuate `each_split_model`  method or by defining `Clapeyron.is_splittable(param) = false` to mark as non-splittable)
+It requires to define `Base.eltype`, and specify how it is splitted (via defining the adecuate `each_split_model`  method or by defining `Clapeyron.is_splittable(param) = false` to mark as non-splittable).
 """
 abstract type ClapeyronParam end
 
 """
     EoSParam
 Abstract type corresponding to a container of `ClapeyronParam`s.
-it supposes that all fields are `ClapeyronParam`s.
+It supposes that all fields are `ClapeyronParam`s.
 """
 abstract type EoSParam end
-abstract type ParametricEoSParam{T} <: EoSParam end
 
+"""
+    ParametricEoSParam{T} <: EoSParam
+
+Abstract type for parameter containers parameterized by element type `T`.
+"""
+abstract type ParametricEoSParam{T} <: EoSParam end
 
 """
     OptionsParam <: ClapeyronParam
@@ -20,12 +25,12 @@ Abstract type corresponding to a Clapeyron parameter that only contains options.
 It is assumed that this parameter is equal to all components.
 """
 abstract type OptionsParam <: ClapeyronParam end
-Base.eltype(param::OptionsParam) = Bool
+
+Base.eltype(param::Type{OptionsParam}) = Bool
 is_splittable(::OptionsParam) = false
 
 export EoSParam, ParametricEoSParam
 
-paramtype(m::ClapeyronParam) = eltype(m)
 paramtype(::Type{M}) where M <: ClapeyronParam = eltype(M)
 
 custom_show(param::EoSParam) = _custom_show_param(typeof(param))
@@ -41,18 +46,12 @@ function dyn_build_parametric_param(param::Type{T}, args) where T <: ParametricE
     return Param{TT}(args...)
 end
 
-#static version
-@generated function __build_parametric_param(param::Type{P},args::A) where {P <: ParametricEoSParam,A}
-    argtypes = fieldtypes(A)
-    TT = mapreduce(paramtype,promote_type,argtypes)
-    paramname = Base.typename(P).name
-    paramlength = length(fieldnames(P))
-    expr = :($paramname{$TT}())
-    args = expr.args
-    for i in 1:paramlength
-        push!(args,:(args[$i]))
-    end
-    return expr
+# Resolve parameter traits at invocation time. A generated function cannot see
+# trait methods defined after its own definition (including package extensions).
+function __build_parametric_param(param::Type{P}, args::A) where {P <: ParametricEoSParam,A}
+    TT = mapreduce(paramtype, promote_type, fieldtypes(A))
+    Param = parameterless_type(P)
+    return Param{TT}(args...)
 end
 
 function _custom_show_param(::Type{T}) where T <: EoSParam
@@ -92,18 +91,8 @@ function build_eosparam(::Type{T},data) where T <: ParametricEoSParam
     dyn_build_parametric_param(T,params)
 end
 
-Base.eltype(p::EoSParam) = Float64
-Base.eltype(p::ParametricEoSParam{T}) where T = T
-
-const PARSED_GROUP_VECTOR_TYPE = Vector{Tuple{String, Vector{Pair{String, Int64}}}}
-
-function pack_vectors(x::AbstractVector{<:AbstractVector})
-    return PackedVectorsOfVectors.pack(x)
-end
-
-function pack_vectors(x::SparseMatrixCSC{<:AbstractVector})
-    return SparsePackedMofV(x)
-end
+Base.eltype(::Type{<:EoSParam}) = Float64
+Base.eltype(::Type{P}) where P <: ParametricEoSParam{T} where T = T
 
 function param_length_check(paramtype,name,comp_length,val_length)
     if comp_length != val_length
@@ -143,6 +132,7 @@ include("params/ReferenceState.jl")
 
 
 const SingleOrPair = Union{<:SingleParameter,<:PairParameter}
+
 function Base.show(io::IO,param::SingleOrPair)
     print(io, typeof(param), "(\"", param.name, "\")")
     show(io,param.components)
@@ -162,9 +152,7 @@ end
 
 Base.iterate(param::SingleOrPair) = iterate(param.values)
 Base.iterate(param::SingleOrPair,state) = iterate(param.values,state)
-
-export SingleParam, SiteParam, PairParam, AssocParam, GroupParam
-export AssocOptions
+linearidx(param::SingleOrPair) = linearidx(param.values)
 
 """
     diagvalues(x)
@@ -188,10 +176,15 @@ function diagvalues(x::Number)
     return x
 end
 
-function _get_sources(x::Vector)::Vector{String}
+function _get_sources(x::Vector)
     return collect(Set(r for y ∈ x for r ∈ y.sources))
 end
 
-function _get_sources(x)::Vector{String}
+function _get_sources(x)
     return copy(x.sources)
 end
+
+export SingleParam, SiteParam, PairParam, AssocParam, GroupParam
+export AssocOptions
+@public diagvalues
+@public ClapeyronParam

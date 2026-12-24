@@ -1,7 +1,7 @@
 """
     GammaPhi{γ,Φ} <: RestrictedEquilibriaModel
 
-wrapper struct to signal that a `CompositeModel` uses an activity model in conjunction with a fluid.
+Wrapper struct to signal that a `CompositeModel` uses an activity model in conjunction with a fluid.
 """
 struct GammaPhi{γ,Φ} <: RestrictedEquilibriaModel
     components::Vector{String}
@@ -15,22 +15,22 @@ function Base.show(io::IO,mime::MIME"text/plain",model::GammaPhi)
     print(io,"γ-ϕ Model")
     length(model) == 1 && print(io, " with 1 component:")
     length(model) > 1 && print(io, " with ", length(model), " components:")
-    print(io,'\n'," Activity Model: ",model.activity)
-    print(io,'\n'," Fluid Model: ",model.fluid.model)
+    println(io)
+    show_pairs(io,model.components)
+    act = model.activity
+    if hasfield(typeof(act),:puremodel)
+        print(io,'\n',"Activity Model: ", parameterless_type(act))
+    else
+        print(io,'\n',"Activity Model: ",typeof(act))
+    end
+    print(io,'\n',"Fluid Model: ",typeof(model.fluid.model))
     show_reference_state(io,model;space = true)
 end
 
 fluid_model(model::GammaPhi) = model.fluid.model
-
-function activity_coefficient(model::GammaPhi,p,T,z=SA[1.];
-                            μ_ref = nothing,
-                            reference = :pure,
-                            phase=:unknown,
-                            threaded=true,
-                            vol0=nothing)
-
-    return activity_coefficient(model.activity,p,T,z;μ_ref,reference,phase,threaded,vol0)
-end
+__γ_unwrap(model::GammaPhi) = __γ_unwrap(model.activity)
+@inline gas_model(model::GammaPhi) = gas_model(model.fluid.model)
+Base.eltype(model::GammaPhi) = Base.promote_eltype(__γ_unwrap(model),gas_model(model))
 
 function excess_gibbs_free_energy(model::GammaPhi,p,T,z)
     return excess_gibbs_free_energy(model.activity,p,T,z)
@@ -47,165 +47,25 @@ saturation_model(model::GammaPhi) = saturation_model(model.fluid)
 idealmodel(model::GammaPhi) = idealmodel(model.fluid.model)
 
 function init_preferred_method(method::typeof(tp_flash),model::GammaPhi,kwargs)
-    RRTPFlash(;kwargs...)
+    MichelsenTPFlash(;kwargs...)
 end
 
 # Error handling for Activity models that don't provide saturation properties, in the context of VLE.
 function ActivitySaturationError(model,method)
-    throw(ArgumentError("$method requires $model to be used in conjuction with another EoS model that supports saturation properties. If you are using an Activity Model as a raw input, use `CompositeModel(components, liquid = activity_model, fluid = fluid_model)` instead."))
-end
-
-struct ActivityEval{γ} <: IdealModel
-    gammaphi::γ
+    throw(ArgumentError("$method requires $model to be used along with another EoS model that supports saturation properties. If you are using an Activity Model as a raw input, use `CompositeModel(components, liquid = activity_model, fluid = fluid_model)` instead."))
 end
 
 function gibbs_solvation(model::GammaPhi,T)
     z = [1.0,1e-30]
     p,v_l,v_v = saturation_pressure(model.fluid[1],T)
-    p2,v_l2,v_v2 = saturation_pressure(model.fluid[2],T)
+    p2,_,_ = saturation_pressure(model.fluid[2],T)
     γ = activity_coefficient(model,p,T,z)
     K = v_v/v_l*γ[2]*p2/p
     return -R̄*T*log(K)
 end
 
-
-#=
-some equations require more delicate handling. the general case only works for extensive properties.
-=#
-function PT_property_gammaphi(model::GammaPhi,p,T,z,f::F,USEP) where F
-    ∑z = sum(z)
-    z1 = SA[∑z]
-    res = zero(Base.promote_eltype(model,p,T,z))
-    Vl = zero(res)
-    use_p = USEP === Val{true}()
-    for i in 1:length(model)
-        zi = z[i]
-        modeli = model.fluid.pure[i]
-        #we suppose this is liquid phase
-        Vi = volume(modeli, p, T, z1; phase = :liquid,threaded = false)
-        Vl += Vi*zi/∑z
-        if use_p
-            res += f(modeli,Vi,T,z1,p)*zi/∑z
-        else
-            res += f(modeli,Vi,T,z1)*zi/∑z
-        end
-    end
-    if !iszero(p)
-        if use_p
-            res += f(model.activity,0.0,T,z,p)
-        else
-            res += f(model.activity,0.0,T,z)
-        end
-        return res
-    end
-end
-
-function gammaphi_f_hess(model,p,T,z)
-    ∑z = sum(z)
-    z1 = SA[∑z]
-    _0 = zero(Base.promote_eltype(model,p,T,z))
-    _1 = oneunit(_0)
-    Vl = zero(_0)
-    ∂²A∂T² = ∂²f∂T²(model.activity,_0,T,z)
-    ∂²A = SMatrix{2,2}((_0,_0,_0,_0 + ∂²A∂T²))
-    for i in 1:length(model)
-        zi = z[i]
-        modeli = model.fluid.pure[i]
-        #eos(model) = sum(xi*eos(model,Vi,T,1.0))
-
-        Vi = volume(modeli, p, T, z1; phase = :liquid, threaded = false)
-        Vl += Vi*zi/∑z
-        Vii = Vi*zi
-        ∂²Aᵢ = f_hess(modeli,Vi,T,z1) .* zi ./ ∑z
-        ∂²A = ∂²A .+ ∂²Aᵢ
-    end
-    return ∂²A,Vl
-end
-
-function PT_property_gammaphi(model::GammaPhi,p,T,z,::typeof(VT_isobaric_heat_capacity),USEP)
-    d²A,V = gammaphi_f_hess(model,p,T,z)
-    ∂²A∂V∂T = d²A[1,2]
-    ∂²A∂V² = d²A[1,1]
-    ∂²A∂T² = d²A[2,2]
-    return -T*(∂²A∂T² - ∂²A∂V∂T^2/∂²A∂V²)
-end
-
-function PT_property_gammaphi(model::GammaPhi,p,T,z,::typeof(VT_adiabatic_index),USEP)
-    d²A,V = gammaphi_f_hess(model,p,T,z)
-    ∂²A∂V∂T = d²A[1,2]
-    ∂²A∂V² = d²A[1,1]
-    ∂²A∂T² = d²A[2,2]
-    return 1 - ∂²A∂V∂T*∂²A∂V∂T/(∂²A∂V²*∂²A∂T²)
-end
-
-function PT_property_gammaphi(model::GammaPhi,p,T,z,::typeof(VT_isothermal_compressibility),USEP)
-    d²A,V = gammaphi_f_hess(model,p,T,z)
-    return -1/V/d²A[1,1]
-end
-
-function PT_property_gammaphi(model::GammaPhi,p,T,z,::typeof(VT_isentropic_compressibility),USEP)
-    d²A,V = gammaphi_f_hess(model,p,T,z)
-    ∂²A∂V∂T = d²A[1,2]
-    ∂²A∂V² = d²A[1,1]
-    ∂²A∂T² = d²A[2,2]
-    return 1/V/(∂²A∂V²-∂²A∂V∂T^2/∂²A∂T²)
-end
-
-
-
-function PT_property_gammaphi(model::GammaPhi,p,T,z,::typeof(VT_speed_of_sound),USEP)
-    Mr = molecular_weight(model,z)
-    d²A,V = gammaphi_f_hess(model,p,T,z)
-    ∂²A∂V∂T = d²A[1,2]
-    ∂²A∂V² = d²A[1,1]
-    ∂²A∂T² = d²A[2,2]
-    return V*sqrt((∂²A∂V²-∂²A∂V∂T^2/∂²A∂T²)/Mr)
-end
-
-function PT_property_gammaphi(model::GammaPhi,p,T,z,::typeof(VT_isobaric_expansivity),USEP)
-    d²A,V = gammaphi_f_hess(model,p,T,z)
-    ∂²A∂V∂T = d²A[1,2]
-    ∂²A∂V² = d²A[1,1]
-    return -∂²A∂V∂T/(V*∂²A∂V²)
-end
-
-
-function PT_property_gammaphi(model::GammaPhi,p,T,z,::typeof(VT_joule_thomson_coefficient),USEP)
-    d²A,V = gammaphi_f_hess(model,p,T,z)
-    ∂²A∂V∂T = d²A[1,2]
-    ∂²A∂V² = d²A[1,1]
-    ∂²A∂T² = d²A[2,2]
-    return -(∂²A∂V∂T - ∂²A∂V²*((T*∂²A∂T² + V*∂²A∂V∂T) / (T*∂²A∂V∂T + V*∂²A∂V²)))^-1
-end
-
-function PT_property(model::GammaPhi,p,T,z,phase,threaded,vol0,f::F,USEP::Val{UseP}) where {F,UseP}
-    if phase == :stable
-        #we dont support this in GammaPhi.
-        throw(error("automatic phase detection not implemented for $(typeof(model))"))
-    end
-
-    #shortcut for one-component models:
-    if length(model) == 1
-        res_v = PT_property(model.fluid,p,T,z,phase,threaded,vol0,f,USEP)
-    end
-    #=
-    Calculate PT properties as the following:
-    prop = ∑xi*prop(pure[i],p,T) + excess_prop(activity,T,x) + prop(reference_state,T)
-
-    Vapour properties are calculated with the fluid model
-    =#
-    if is_vapour(phase)
-        res = PT_property(model.fluid,p,T,z,phase,threaded,vol0,f,USEP)
-        return res
-    elseif is_liquid(phase) || is_unknown(phase)
-       return PT_property_gammaphi(model,p,T,z,f,USEP)
-    else
-        throw(error("invalid phase specifier: $phase"))
-    end
-end
-
 function __calculate_reference_state_consts(model::GammaPhi,v,T,p,z,H0,S0,phase)
-    ∑z = sum(z)
+    #∑z = sum(z)
     S00 = entropy(model,p,T,z,phase = phase)
     a1 = (S00 - S0)#/∑z
     H00 = enthalpy(model,p,T,z,phase = phase)
@@ -213,224 +73,119 @@ function __calculate_reference_state_consts(model::GammaPhi,v,T,p,z,H0,S0,phase)
     return a0,a1
 end
 
-function PTFlashWrapper(model::GammaPhi,p,T::Number,equilibrium::Symbol)
+function PTFlashWrapper(model::GammaPhi,p,T,z,equilibrium)
     fluidmodel = model.fluid
     #check that we can actually solve the equilibria
-    if fluidmodel isa IdealModel && !is_lle(equilibrium)
+    if is_idealmodel(fluidmodel) && !is_lle(equilibrium)
         ActivitySaturationError(model.activity,tp_flash)
     end
-    pures = fluidmodel.pure
-    RT = R̄*T
-    if fluidmodel.model isa IdealModel
-        vv = RT/p
-        nan = zero(vv)/zero(vv)
-        sats = fill((nan,nan,vv),length(model))
-        ϕpure = fill(one(vv),length(model))
-        g_pure = [VT_gibbs_free_energy(gas_model(pures[i]),vv,T) for i in 1:length(model)]
-        return PTFlashWrapper(model.components,model,sats,ϕpure,g_pure,equilibrium)
+    TT = Solvers.primal_eltype(Base.promote_eltype(model,p,T,z))
+    wrapper = PTFlashWrapper{TT}(model,equilibrium,fluidmodel.pure)
+    if !is_lle(equilibrium)
+        update_temperature!(wrapper,T)
+    end
+    return wrapper
+end
+
+function PTFlashWrapper(model::FluidCorrelation,p,T,z,equilibrium)
+    is_lle(equilibrium) && throw(error("FluidCorrelation does not support lle"))
+    compmodel = GammaPhi(model.components,IdealLiquidSolution(),EoSVectorParam(model))
+    return PTFlashWrapper(compmodel,p,T,z,equilibrium)
+end
+
+function __tpflash_cache_model(model::GammaPhi,p,T,z,equilibrium)
+    PTFlashWrapper(model,p,T,z,equilibrium)
+end
+
+function tpd_input_composition(wrapper::PTFlashWrapper{<:GammaPhi},p,T,z,lle,cache = TPDCache(wrapper,p,T,z))
+    d_l,d_v = cache.scratch[1],cache.scratch[2]
+    n = sum(z)
+    logsumz = log(n)
+    d,vl = tpd_lnϕ_and_v!(cache.phi_cache,wrapper,p,T,z,nothing,false,:liquid)
+    d_l .= d
+    d_l .+= log.(z) .- logsumz
+
+    lle && return copy(d_l),:liquid,vl
+
+    d,vv = tpd_lnϕ_and_v!(cache.phi_cache,wrapper,p,T,z,nothing,false,:vapour)
+    d_v .= d
+    d_v .+= log.(z) .- logsumz
+    gr_l = dot(z,d_l)
+    gr_v = dot(z,d_v)
+    if gr_l < gr_v
+        return copy(d_l),:liquid,vl
     else
-        sats = saturation_pressure.(pures,T)
-        vv_pure = last.(sats)
-        p_pure = first.(sats)
-        μpure = only.(VT_chemical_potential_res.(gas_model.(pures),vv_pure,T))
-        ϕpure = exp.(μpure ./ RT .- log.(p_pure .* vv_pure ./ RT))
-        g_pure = [VT_gibbs_free_energy(gas_model(pures[i]),vv_pure[i],T) for i in 1:length(model)]
-        return PTFlashWrapper(model.components,model,sats,ϕpure,g_pure,equilibrium)
+        return copy(d_v),:vapour,vv
     end
 end
 
-__tpflash_cache_model(model::GammaPhi,p,T,z,equilibrium) = PTFlashWrapper(model,p,T,equilibrium)
-
-function update_K!(lnK,wrapper::PTFlashWrapper{<:GammaPhi},p,T,x,y,z,β,vols,phases,non_inw,cache = nothing)
-    volx,voly = vols
-    phasex,phasey = phases
-    non_inx,non_iny = non_inw
+function tpd_lnϕ_and_v!(cache,wrapper::PTFlashWrapper,p,T,w,vol0,first_iter = false,phase = :l,_vol = nothing)
     model = wrapper.model
-    fluidmodel = model.fluid.model
-    sats = wrapper.sat
-    g_pures = wrapper.μ
-    n = length(model)
-    #crits = wrapper.crit
-    fug = wrapper.fug
-    RT = R̄*T
-    γx = activity_coefficient(model, p, T, x)
-    volx = volume(fluidmodel, p, T, x, phase = phasex, vol0 = volx)
-    _0 = zero(eltype(lnK))
-    is_ideal = fluidmodel isa IdealModel
-    if β === nothing
-        _0 = zero(eltype(lnK))
-        gibbs = _0/_0
-    else
-        gibbs = _0
-        for i in eachindex(x)
-            if !non_inx[i]
-                g_E_x = x[i]*RT*log(γx[i])
-                g_ideal_x = x[i]*RT*log(x[i])
-                g_pure_x = x[i]*g_pures[i]
-                gibbs += (g_E_x + g_ideal_x + g_pure_x)*(1-β)/RT
-            end
-        end
-    end
-
-    if is_vapour(phasey)
-        lnϕy, voly = lnϕ(gas_model(fluidmodel), p, T, y, cache; phase=phasey, vol0=voly)
-        for i in eachindex(lnK)
-            if non_inx[i]
-                lnK[i] = Inf
-            elseif non_iny[i]
-                lnK[i] = -Inf
-            else
-                ϕli = fug[i]
-                p_i = sats[i][1]
-                lnKi = log(γx[i]*p_i*ϕli/p) - lnϕy[i]
-                !is_ideal && (lnKi += volx*(p - p_i)/RT) #add poynting corrections only if the fluid model itself has non-ideal corrections
-                lnK[i] = lnKi
-            end
-            !non_iny[i] && β !== nothing && (gibbs += β*y[i]*(log(y[i]) + lnϕy[i]))
-        end
-    else
-        γy = activity_coefficient(model, p, T, y)
-        lnK .= log.(γx ./ γy)
-        voly = volume(fluidmodel, p, T, y, phase = phasey, vol0 = voly)
-        if β !== nothing
-            for i in eachindex(y)
-                if !non_inx[i]
-                    g_E_y = y[i]*RT*log(γy[i])
-                    g_ideal_y = y[i]*RT*(log(y[i]))
-                    g_pure_y = y[i]*g_pures[i]
-                    gibbs += (g_E_y + g_ideal_y + g_pure_y)*β/RT
-                end
-            end
-        end
-    end
-
-    return lnK,volx,voly,gibbs
-end
-
-#do not cache fugacity coefficient calculations if the model is an ideal model
-function ∂lnϕ_cache(model::PTFlashWrapper{GammaPhi{<:Any,<:IdealModel}}, p, T, z, dt::Val{B}) where B
-    return nothing
-end
-
-function __tpflash_gibbs_reduced(wrapper::PTFlashWrapper{<:GammaPhi},p,T,x,y,β,eq)
-    pures = wrapper.model.fluid.pure
-    model = wrapper.model
-    fluidmodel = model.fluid.model
-    g_pures = wrapper.μ
-
-    γx = activity_coefficient(model.activity, p, T, x)
-    RT = R̄*T
-    n = length(model)
-    g_E_x = sum(x[i]*RT*log(γx[i]) for i ∈ 1:n)
-    g_ideal_x = sum(x[i]*RT*(log(x[i])) for i ∈ 1:n)
-    g_pure_x = dot(x,g_pures)
-    gibbs = (g_E_x + g_ideal_x + g_pure_x)*(1-β)/RT
-    if is_vle(eq)
-        gibbs += gibbs_free_energy(gas_model(fluidmodel),p,T,y,phase =:v)*β/R̄/T
-    else #lle
-        γy = activity_coefficient(model.activity, p, T, y)
-        g_E_y = sum(y[i]*RT*log(γy[i]) for i ∈ 1:n)
-        g_ideal_y = sum(y[i]*R̄*T*(log(y[i])) for i ∈ 1:n)
-        g_pure_y = dot(y,g_pures)
-        gibbs += (g_E_y + g_ideal_y + g_pure_y)*β/RT
-    end
-    return gibbs
-    #(gibbs_free_energy(model,p,T,x)*(1-β)+gibbs_free_energy(model,p,T,y)*β)/R̄/T
-end
-
-#TODO: derive expressions for this
-
-function dgibbs_obj!(model::PTFlashWrapper{<:GammaPhi}, p, T, z, phasex, phasey,
-    nx, ny, vcache, ny_var = nothing, in_equilibria = FillArrays.Fill(true,length(z)), non_inx = in_equilibria, non_iny = in_equilibria;
-    F=nothing, G=nothing, H=nothing)
-    throw(error("γ-ϕ Composite Model don't support gibbs energy optimization in MichelsenTPFlash."))
-end
-
-function K0_lle_init(wrapper::PTFlashWrapper{<:GammaPhi},p,T,z)
-    return K0_lle_init(wrapper.model.activity,p,T,z)
-end
-
-function __eval_G_DETPFlash(wrapper::PTFlashWrapper{<:GammaPhi},p,T,x,equilibrium)
-    model = wrapper.model
-    phase = is_lle(equilibrium) ? :liquid : :unknown
-    n = length(model)
-    g_pures = wrapper.μ
-    R = Rgas()
-    RT = R*T
-    γx = activity_coefficient(model.activity, p, T, x)
-    g_E_x = sum(x[i]*RT*log(γx[i]) for i ∈ 1:n)
-    g_ideal_x = sum(x[i]*RT*(log(x[i])) for i ∈ 1:n)
-    g_pure_x = dot(x,g_pures)
-    gl = (g_E_x + g_ideal_x + g_pure_x)
-    vl = volume(model.fluid.model,p,T,x,phase = :l)
-    if phase == :liquid
-        return gl,vl
-    else
-        throw(error("γ-ϕ Composite Model does not support VLE calculation with `DETPFlash`. if you want to calculate LLE equilibria, try using `DETPFlash(equilibrium = :lle)`"))
+    if is_liquid(phase)
+        γmodel = __γ_unwrap(model)
         #=
-        vv = volume(model.fluid.model,p,T,x,phase = :v)
-        gv = VT_gibbs_free_energy(model.fluid.model, vv, T, x)
-        if gv > gl
-            return gl,vl
-        else
-            return gv,vv
-        end
+        If the model is not an activity model, then PTFlashWrapper is wrapping
+        a normal helmholtz model, we just return lnϕ.
+        The liquid from activity coefficients has no volume root: it is never evaluated at an elevated pressure.
         =#
+        if γmodel isa ActivityModel
+            logγx = lnγ(γmodel,p,T,w,cache)
+            v = zero(eltype(logγx))
+            return logγx,v,false
+        elseif is_vle(wrapper.equilibrium)
+            logγx,v = __lnγ_sat(wrapper,p,T,w,cache)
+            return logγx,v,false
+        end
+    end
+    if is_vapour(phase) && is_lle(wrapper.equilibrium) && any(isnan,wrapper.fug) && !isnan(T)
+        update_temperature!(wrapper,primalval(T))
+    end
+    fxy,v,overpressure = tpd_lnϕ_and_v!(cache,gas_model(model),p,T,w,vol0,first_iter,phase,_vol)
+    is_vapour(phase) && tpd_delta_d_vapour!(fxy,wrapper,p,T)
+
+    return fxy,v,overpressure
+end
+
+function __lnγ_sat(wrapper::PTFlashWrapper,p,T,w,cache = nothing,vol0 = nothing,vol = volume(wrapper.model,p,T,w,vol0 = vol0,phase = :l))
+    model = wrapper.model
+    μmix_temp = VT_chemical_potential_res!(cache,model,vol,T,w)
+    result,aux,logγ,A1,μmix,x2,x3,hconfig = cache
+    μmix .= μmix_temp
+    sat = wrapper.sat
+    fug = wrapper.fug
+    pures = wrapper.pures
+    RT = Rgas(model)*T
+    for i in eachindex(logγ)
+        pᵢ,vpureᵢ,vvᵢ = saturation_pressure_ad2(sat[i],pures[i],T)
+        logϕᵢ = __eval_tpd_delta_g_sati(pures[i],T,fug[i],vvᵢ,pᵢ)
+        μᵢ_over_RT = logϕᵢ + log(pᵢ*vpureᵢ/RT)
+        logγ[i] = log(vpureᵢ/vol) + μmix[i]/RT - μᵢ_over_RT -  vpureᵢ*(p - pᵢ)/RT
+    end
+    return logγ,vol
+end
+
+function modified_∂lnϕ∂n(wrapper::PTFlashWrapper{<:GammaPhi}, p, T, z, cache; phase = :unknown, vol0 = nothing)
+    model = wrapper.model
+    if is_vapour(phase)
+        lnϕ,∂lnϕ∂n,vol =  modified_∂lnϕ∂n(gas_model(model),p,T,z,cache;phase,vol0)
+        tpd_delta_d_vapour!(lnϕ,wrapper,p,T)
+        return lnϕ,∂lnϕ∂n,vol
+    elseif is_liquid(phase)
+        g_E,lnγ,∂lnγ∂ni = ∂lnγ∂n(__γ_unwrap(model),p,T,z,cache)
+        return lnγ,∂lnγ∂ni,zero(g_E)
+    else
+        throw(error("invalid specification for phase: $phase"))
     end
 end
 
-#=
-TPD support.
-
-TODO: support vle in TPD.
-=#
-
-function tpd_input_composition(model::GammaPhi,p,T,z,di,lle)
-    γ = activity_coefficient(model.activity,p,T,z)
-    #v = volume(model.fluid.model,p,T,z,phase = :l)
-    v = one(eltype(γ))
-    fz = γ .* p .* z
-    fz,:liquid,v
-end
-
-function _tpd_fz_and_v!(solver::TPDKSolver,fxy,model::GammaPhi,p,T,w,v0,liquid_overpressure = false,phase = :l)
-    #v = volume(model.fluid.model,p,T,w,phase = phase,vol0 = v0)
-    v = one(eltype(fxy))
-    fxy .= activity_coefficient(model.activity,p,T,w)
-    fxy .= fxy .* p .* w
-    return fxy,v,true
-end
-
-function _tpd_fz_and_v!(solver::TPDPureSolver,fxy,model::GammaPhi,p,T,w,v0,liquid_overpressure = false,phase = :l)
-    #v = volume(model.fluid.model,p,T,w,phase = phase,vol0 = v0)
-    fxy .= activity_coefficient(model.activity,p,T,w)
-    v = one(eltype(fxy))
-    fxy .= log.(fxy)
-    return fxy,v,true
-end
-
-function _tpd_and_v!(fxy,model::GammaPhi,p,T,w,di,phase = :l)
-    #v = volume(model.fluid.model,p,T,w,phase = phase)
-    v = one(eltype(fxy))
-    fxy .= activity_coefficient(model.activity,p,T,w)
-    fxy .= log.(fxy)
-    tpd = @sum(w[i]*(fxy[i] + log(w[i]) - di[i])) - sum(w) + 1
-    return tpd,v
-end
-
-function tpd_obj(model::GammaPhi, p, T, di, isliquid, cache = tpd_neq_cache(model,p,T,di,di), break_first = false)
-    # vcache[] = one(eltype(di))
-    function f(α)
-        w = α .* α .* 0.25
-        w ./= sum(w)
-        γ = activity_coefficient(model.activity,p,T,w)
-        γ .= log.(γ)
-        lnγw = γ
-        fx = @sum(w[i]*(lnγw[i] + log(w[i]) - di[i])) - sum(w) + 1
+function PT_property(model::GammaPhi,p,T,z,phase,threaded,vol0,f::F,vol::V) where {F,V}
+    if is_vapour(phase)
+        gasmodel = gas_model(model)
+        return PT_property(gasmodel,p,T,z,phase,threaded,vol0,f,vol) + Δref(model,gasmodel,p,T,z,f)
+    else #liquid or unknown
+        wrapper = PTFlashWrapper(model,p,T,z,:vle)
+        return PT_property(wrapper,p,T,z,phase,threaded,vol0,f,vol)
     end
-
-    obj = Solvers.ADScalarObjective(f,di,ForwardDiff.Chunk{2}())
-    optprob = OptimizationProblem(obj = obj,inplace = true)
 end
 
 export GammaPhi

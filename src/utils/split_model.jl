@@ -24,7 +24,9 @@ end
     r = Expr(:call,Base.typename(P).wrapper)
     for field in all_fields
             field_sym = QuoteNode(field)
-            push!(r.args,:(_each_split_model(param,param.$field,$field_sym,group,Ic,Ig)))
+            # a split field keeps its type
+            FT = fieldtype(P,field)
+            push!(r.args,:(_each_split_model(param,param.$field,$field_sym,group,Ic,Ig)::$FT))
     end
     return r
 end
@@ -43,8 +45,9 @@ function each_split_model(param::UnitRange{Int},I)
     return 1:length(I)
 end
 
+each_split_model(param::ReferenceState,group,I_component,I_group) = each_split_model(param,I_component)
+
 function each_split_model(param::ReferenceState,I)
-    sym = param.std_type
     if length(param.a1) == 0
         return deepcopy(param)
     else
@@ -64,51 +67,47 @@ function each_split_model(y::SparseMatrixCSC{<:AbstractVector},I)
     return SparseMatrixCSC(m,n,colptr,rowval,nzval)
 end
 
-function each_split_model(y::SparsePackedMofV,I)
-    idx = y.idx[I,I]
-    if iszero(length(y.storage))
-        return SparsePackedMofV(y.storage,idx)
-    end
-
-    if iszero(nnz(idx))
-        st = y.storage
-        storage = PackedVofV([1],zeros(eltype(st.v),0))
-        return SparsePackedMofV(storage,idx)
-    else
-        str = y.storage[nnz(idx)]
-        storage = PackedVectorsOfVectors.pack(str)
-        return SparsePackedMofV(storage,idx)
-    end
-end
-
 function each_split_model(param::PackedVofV,I)
     val = PackedVectorsOfVectors.pack(param[I])
     return val
 end
 
-function each_split_model(assoc::Compressed4DMatrix{T},I) where T
-    len = length(assoc.values)
+function each_split_model(mat::Compressed4DMatrix{T,Vector{T}},I) where T
+    len = length(mat.values)
     iszero(len) && return Compressed4DMatrix{T}()
-    old_idx = assoc.outer_indices
-    idx_bool = findall(x -> (first(x) ∈ I) & (last(x) ∈ I),old_idx)
-    iszero(length(idx_bool)) && return Compressed4DMatrix{T}()
-    values = assoc.values[idx_bool]
-    outer_indices = assoc.outer_indices[idx_bool]
-    inner_indices = assoc.inner_indices[idx_bool]
-    out_val = length(I)
-    outer_size = (out_val,out_val)
-    inner_size = assoc.inner_size
-    len2 = length(outer_indices)
-    for i ∈ 1:len2
-        i1,j1 = outer_indices[i]
-        i2,j2 = findfirst(==(i1),I)::Int,findfirst(==(j1),I)::Int
-        outer_indices[i] = (i2,j2)
+    offsets = copy(mat.site_offsets)
+
+    bsizes = Compressed4DMatrices.bsizes_from_offsets!(offsets)
+    nc_old = length(bsizes)
+
+    ik = zeros(Int,nc_old)
+    for i in 1:nc_old
+        ii = findfirst(==(i),I)
+        if !isnothing(ii)
+            ik[i] = ii
+        end
     end
-    return Compressed4DMatrix(values,outer_indices,inner_indices,outer_size,inner_size)
+
+    new_bsizes = bsizes[I]
+    new_offsets = Compressed4DMatrices.offsets_from_bsizes!(new_bsizes)
+    new_indices = Int[]
+    new_vals = T[]
+    for (idx,(i,j),(a,b)) in indices(mat)
+        ii = ik[i]
+        jj = ik[j]
+        if  !iszero(ii*jj)
+            ijab = Compressed4DMatrices.canonical_index((ii,jj,a,b))
+            push!(new_indices,Compressed4DMatrices.ijab_to_idx(ijab))
+            push!(new_vals,mat[idx])
+        end
+    end
+
+    sort_idx = sortperm(new_indices)
+    Compressed4DMatrix(new_vals[sort_idx],new_indices[sort_idx],new_offsets)
 end
 
 function each_split_model(param::ClapeyronParam,group,I_component,I_group)
-    components = param.components
+    components = component_list(param)
     if group === nothing
         return each_split_model(param,I_component)
     elseif components == group.components
@@ -160,11 +159,16 @@ end
 
 function each_split_model(param::AssocParam,I)
     _value  = each_split_model(param.values,I)
+    if param.sites === nothing
+        sites_i = nothing
+    else
+        sites_i = param.sites[I]
+    end
     return AssocParam(
             param.name,
             param.components[I],
             _value,
-            param.sites[I],
+            sites_i,
             param.sourcecsvs,
             param.sources
             )
@@ -176,7 +180,7 @@ function create_group_splitter(param::GroupParam,I)
     Ig = zeros(Int,len_groups)
     for i in I
         group_i = param.groups[i]
-        for k in 1:length(group_i)
+        for k in eachindex(group_i)
             j = findfirst(==(group_i[k]),flattenedgroups)::Int
             Ig[j] = j
         end
@@ -185,21 +189,20 @@ function create_group_splitter(param::GroupParam,I)
     return Ig
 end
 
-function each_split_model(param::GroupParam,__group,Ic,Ig)
+function each_split_model(param::GroupParam{TT},__group,Ic,Ig) where TT
     grouptype = param.grouptype
     components = param.components[Ic]
     groups = param.groups[Ic]
     n_groups = param.n_groups[Ic]
     sourcecsvs = param.sourcecsvs
-    len_groups = length(param.flattenedgroups)
 
     flattenedgroups = param.flattenedgroups[Ig]
     i_groups = [[findfirst(isequal(group), flattenedgroups)::Int for group ∈ componentgroups] for componentgroups ∈ groups]
-    n_flattenedgroups = Vector{Vector{Int64}}(undef,length(Ic))
+    n_flattenedgroups = Vector{Vector{TT}}(undef,length(Ic))
 
     #handling for intergroups
-    n_intergroups = Vector{Matrix{Int64}}(undef,length(Ic))
-    empty_intergroup = fill(0,(0,0))
+    n_intergroups = Vector{Matrix{TT}}(undef,length(Ic))
+    empty_intergroup = Matrix{TT}(undef,(0,0))
     for (k,i) in pairs(Ic)
         pii = param.n_flattenedgroups[i]
         n_flattenedgroups[k] = pii[Ig]
@@ -211,7 +214,7 @@ function each_split_model(param::GroupParam,__group,Ic,Ig)
         end
     end
 
-    return GroupParam(
+    return GroupParam{TT}(
         components,
         groups,
         grouptype,
@@ -230,7 +233,7 @@ function each_split_model(param::MixedGCSegmentParam{T},group,Ic,Ig) where T
 
     src = param.values
     ng = length(group.flattenedgroups)
-    
+
     #count unique groups
     ncount = zeros(T,ng)
     for k in Ig
@@ -238,13 +241,13 @@ function each_split_model(param::MixedGCSegmentParam{T},group,Ic,Ig) where T
     end
     ngg = count(!iszero,ncount)
     ncc = length(Ic)
-    
+
     #reuse vector
     resize!(ncount,ngg*ncc)
-    p = zeros(Int64,length(Ic)+1)
-    p .= 1:ngg:(ncc*ngg + 1)
+    p = fill(ngg,ncc)
+    p = Compressed4DMatrices.offsets_from_bsizes!(fill(ngg,ncc))
     dest = PackedVofV(p,ncount)
-    
+
     for (k,i) in pairs(Ic)
         pii = src[i]
         true_n = @view(pii[Ig])
@@ -272,7 +275,7 @@ function each_split_model(param::SiteParam,I)
 end
 
 function each_split_model(param::SiteParam,group,Ic,Ig)
-    
+
     components = param.components
     if group === nothing
         site = each_split_model(param,Ic)
@@ -284,16 +287,19 @@ function each_split_model(param::SiteParam,group,Ic,Ig)
         __each_split_model_ambiguous_comps("sites",SiteParam)
     end
 
-    if group != nothing && site.site_translator != nothing && I == Ic
-        ng = length(group.flattenedgroups)
-        recalculate_site_translator!(site,Ig,ng)
-    end
-    
+    if group !== nothing && site.site_translator !== nothing && length(site.site_translator) > 0
+            ng = length(group.flattenedgroups)
+            recalculate_site_translator!(site,Ig,ng)
+        end
+
     return site
 end
 
 __split_site_translator(::Nothing,I) = nothing
-__split_site_translator(s::Vector{Vector{NTuple{2,Int}}},I) = s[I]
+function __split_site_translator(s::Vector{Vector{NTuple{2,Int}}},I) 
+    iszero(length(s)) && return s
+    return s[I]
+end
 
 function recalculate_site_translator!(sites::SiteParam,idxi,ng,bool_to_int = Int[])
     site_translator_i = sites.site_translator::Vector{Vector{NTuple{2,Int}}}
@@ -313,7 +319,7 @@ function recalculate_site_translator!(sites::SiteParam,idxi,ng,bool_to_int = Int
     for (l,s0) in pairs(site_translator_i)
         si = copy(s0)
         iszero(length(si)) && continue
-        for a in 1:length(si)
+        for a in eachindex(si)
             ki,_ = si[a]
             ki_new = bool_to_int[ki] #splitted group new index, if not zero
             si[a] = (ki_new,0)
@@ -328,6 +334,10 @@ end
 function each_split_model(model::EoSModel,I)
     if !is_splittable(model)
         return model
+    end
+
+    if I isa AbstractVector{Bool}
+        return each_split_model(model,findall(I))
     end
     if has_groups(model)
         Ic = I
@@ -372,7 +382,7 @@ julia> split_model(model)
  MonomerIdeal("methane")
  MonomerIdeal("propane")
  MonomerIdeal("butane")
- 
+
 julia> split_model(model,[[1,2],[3,1]])
 2-element Vector{MonomerIdeal}:
  MonomerIdeal("methane", "propane")
@@ -495,7 +505,7 @@ end
 
     split_pure_model(model,splitter)
 
-Similar to `split_model` but promises that the result only has pure models. 
+Similar to `split_model` but promises that the result only has pure models.
 Some EoS models store a list of pure models and this function allows accessing that list.
 
 """
@@ -503,10 +513,23 @@ function split_pure_model(model)
     if is_splittable(model)
         splitter = default_splitter(model)
         return split_pure_model(model,splitter)
+    elseif isone(length(model))
+        return [model]
     else
         throw(ArgumentError("$model is not splittable, try passing an explicit splitter argument (`split_pure_model(value,splitter)`)"))
     end
 end
 
 split_pure_model(model,splitter) = split_model(model,splitter)
+
+#helper to split models that already have a list of pure models created.
+split_pure_model(model::AbstractVector,splitter) = __get_pure_model_vec(model,splitter)
+__get_pure_model_vec(vec_of_models,splitter) = vec_of_models[only.(splitter)]
+__get_pure_model_vec(vec_of_models,splitter::Int) = [vec_of_models[splitter]]
+__get_pure_model_vec(vec_of_models,splitter::AbstractVector{<:Integer}) = vec_of_models[splitter]
+
+
 export split_model, split_model_binaries
+@public split_pure_model
+@public is_splittable
+@public each_split_model

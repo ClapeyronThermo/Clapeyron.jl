@@ -8,12 +8,12 @@ end
 Struct that holds two specifications for a general flash.
 The keyword arguments have the following meaning:
 
-- `T`: temperature
-- `v`: total volume
-- `p`: pressure
-- `h`: enthalpy
-- `s`: entropy
-- `u`: internal energy
+- `T`: temperature `[K]`
+- `v`: total volume `[m³]`
+- `p`: pressure `[Pa]`
+- `h`: enthalpy `[J]`
+- `s`: entropy `[J·K⁻¹]`
+- `u`: internal energy `[J]`
 - `q`: vapour fraction
 
 ## Examples:
@@ -73,7 +73,6 @@ spec_intensive(::Vfrac) = true
 
 spec_intensive(x) = false
 
-
 function normalize_spec(s::FlashSpecifications,k)
     _1 = oneunit(1/k)
     spec1,spec2,val1,val2 = s.spec1,s.spec2,s.val1,s.val2
@@ -89,34 +88,45 @@ function normalize_spec(s::FlashSpecifications,k)
         newval2 = val2/k
     end
 
-    return FlashSpecifications(spec1,newval1,spec2,newval2)
+    ordered_spec = FlashSpecifications(spec1,newval1,spec2,newval2)
+
+    # The last residual is dropped when temperature is fixed. Keep it as the
+    # temperature equation in a quality flash, even for the keyword (T,q) order.
+    new_spec = if ordered_spec.spec1 == temperature && ordered_spec.spec2 isa Vfrac
+        FlashSpecifications(ordered_spec.spec2,ordered_spec.val2,ordered_spec.spec1,ordered_spec.val1)
+    else
+        ordered_spec
+    end
+    return new_spec
 end
 
 function set_vfrac(s::FlashSpecifications,i)
     if s.spec1 isa Vfrac
         return FlashSpecifications(Vfrac(i[s.spec1.k]),s.val1,s.spec2,s.val2)
     elseif s.spec2 isa Vfrac
-        return FlashSpecifications(s.spec1,s.val1,Vfrac(s.spec2.k),s.val2)
+        return FlashSpecifications(s.spec1,s.val1,Vfrac(invperm(i)[s.spec2.k]),s.val2)
     else
         return s
     end
 end
 
-function xy_input_to_flash_vars(input,np,nc)
-    idx_comps_end = nc*np
+function xy_input_to_flash_vars(input,np,nc,comps_offset = 0)
+    idx_comps_end = np*(nc-comps_offset)
+
     idx_comps = 1:idx_comps_end
-    idx_volumes = (1:np) .+ idx_comps_end
+    idx_volumes = (1:np) .+ idx_comps[end]
     idx_β = (1:np) .+ idx_volumes[end]
+
     comps = @view input[idx_comps]
     volumes = @view input[idx_volumes]
     β = @view input[idx_β]
-    #fill last component vector
+
     return comps,β,volumes
 end
 
 function xy_input_to_result(spec,input,np,nc,z)
     compsx,βx,volumes = xy_input_to_flash_vars(input,np,nc)
-    TT = eltype(input)
+    TT = Base.promote_eltype(input,z)
     comps = Vector{Vector{TT}}(undef,np)
     β = Vector{TT}(undef,np)
     for j in 1:np
@@ -147,14 +157,14 @@ requires_st(::typeof(entropy)) = true
 requires_a(::typeof(entropy)) = false
 
 #a = a
-requires_pv(::typeof(helmholtz_free_energy)) = false
-requires_st(::typeof(helmholtz_free_energy)) = false
-requires_a(::typeof(helmholtz_free_energy)) = true
+requires_pv(::typeof(helmholtz_energy)) = false
+requires_st(::typeof(helmholtz_energy)) = false
+requires_a(::typeof(helmholtz_energy)) = true
 
 #g = a + pv
-requires_pv(::typeof(gibbs_free_energy)) = true
-requires_st(::typeof(gibbs_free_energy)) = false
-requires_a(::typeof(gibbs_free_energy)) = true
+requires_pv(::typeof(gibbs_energy)) = true
+requires_st(::typeof(gibbs_energy)) = false
+requires_a(::typeof(gibbs_energy)) = true
 
 #u = a + st
 requires_pv(::typeof(internal_energy)) = false
@@ -179,6 +189,16 @@ requires_a(x) = false
 requires_pv(x::FlashSpecifications) = requires_pv(x.spec1) | requires_pv(x.spec2)
 requires_st(x::FlashSpecifications) = requires_st(x.spec1) | requires_st(x.spec2)
 requires_a(x::FlashSpecifications) = requires_a(x.spec1) | requires_a(x.spec2)
+
+function __min(x,y)
+    if x < y
+        return x
+    elseif y < x
+        return y
+    else
+        return y
+    end
+end
 
 struct XYFlashTag end
 
@@ -254,7 +274,7 @@ function xy_flash_neq(output,model,zbulk,np,input,state::F,μconfig) where F
     #@show primalval(β)
     #@show primalval(volumes)
     β_end,j_end = β[np],np
-    w_end = viewn(ξ,nc,j_end)
+    #w_end = viewn(ξ,nc,j_end)
     x_end = viewn(frac,nc,j_end)
     v_end = volumes[j_end]
     needs_a = requires_a(state)
@@ -282,7 +302,6 @@ function xy_flash_neq(output,model,zbulk,np,input,state::F,μconfig) where F
     R = Rgas(model)
     RT = R*T
     RTinv = 1/RT
-    vs = RT/ps
 
     #fill pressure constraints:
     idx_p_constraints = 1:(np-1)
@@ -292,7 +311,7 @@ function xy_flash_neq(output,model,zbulk,np,input,state::F,μconfig) where F
         j == j_end && continue
         jj += 1
         βj = β[j]
-        wj = viewn(ξ,nc,jj)
+        # = viewn(ξ,nc,jj)
         xj = viewn(frac,nc,jj)
         vj = volumes[j]
         if needs_pv
@@ -316,11 +335,11 @@ function xy_flash_neq(output,model,zbulk,np,input,state::F,μconfig) where F
     end
     #fill chemical potential equalities:
 
-    idx_μ_constraints = (1:((np-1)*nc)) .+ (np - 1)
+    idx_μ_constraints = (1:((np-1)*nc)) .+ (idx_p_constraints[end])
     μ_constraints = @view output[idx_μ_constraints]
     μ_end = similar(output,nc)
 
-    VT_chemical_potential_res!(μ_end,model,v_end,T,x_end,μconfig)
+    VT_chemical_potential_res!(μ_end,model,v_end,T,x_end)
 
     jj = 0
     for j in 1:np
@@ -337,7 +356,7 @@ function xy_flash_neq(output,model,zbulk,np,input,state::F,μconfig) where F
         j == j_end && continue
         jj += 1
         vj = @inbounds volumes[j]
-        wj = viewn(ξ,nc,j)
+        #wj = viewn(ξ,nc,j)
         xj = viewn(frac,nc,j)
         VT_chemical_potential_res!(μ_end,model,vj,T,xj)
         Fj = viewn(μ_constraints,nc,jj)
@@ -351,11 +370,16 @@ function xy_flash_neq(output,model,zbulk,np,input,state::F,μconfig) where F
     end
 
     #fill β,extended composition constraints
-    βξspec_constraints = viewlast(output,np+nc+2)
-    ξ_constraints = @view βξspec_constraints[np+1:end-2]
-    β_constraints = @view βξspec_constraints[1:np]
+    idx_β_constraints = (1:np) .+ (idx_μ_constraints[end])
+    idx_ξ_constraints = (1:nc) .+ (idx_β_constraints[end])
+
+    β_constraints = @view output[idx_β_constraints]
+    ξ_constraints = @view output[idx_ξ_constraints]
 
     ξ_constraints .= zbulk
+
+    val1,spec1,val2,spec2 = state.val1,state.spec1,state.val2,state.spec2
+
     for j in 1:np
         ξj = viewn(ξ,nc,j)
         βj = β[j]
@@ -364,7 +388,9 @@ function xy_flash_neq(output,model,zbulk,np,input,state::F,μconfig) where F
         #there are better ways to solve MCP.
         #ben-gharbia uses a Non-Parametric-Interior-Point method (npipm)
         #there is also MixedComplementarityProblems.jl
-        β_constraints[j] = min(βj,1 - ∑ξj)
+        #@show primalval(βj),primalval(1 - ∑ξj)
+        β_constraints[j] = __min(βj,1 - ∑ξj)
+
         for i in 1:nc
             ξ_constraints[i] -= βj*ξj[i]
         end
@@ -384,7 +410,9 @@ function xy_flash_neq(output,model,zbulk,np,input,state::F,μconfig) where F
     elseif spec1 isa Vfrac
         i_spec = spec1.k
         output[end-1] = β[i_spec] - val1
-    else #general caloric term, valid for enthalpy , entropy, internal energy, gibbs, helmholtz
+    elseif spec1 == entropy
+        output[end-1] = (val1 - ∑s)/R
+    else #general caloric term, valid for enthalpy , internal energy, gibbs, helmholtz
         output[end-1] = (val1 - ∑a - p_end*∑v - T*∑s)*RTinv
     end
     if spec2 == temperature
@@ -397,7 +425,9 @@ function xy_flash_neq(output,model,zbulk,np,input,state::F,μconfig) where F
         #output[end] = vs/∑v - vs/val2
     elseif spec2 isa Vfrac
         i_spec = spec2.k
-        output[end-1] = β[i_spec] - val2
+        output[end] = β[i_spec] - val2
+    elseif spec2 == entropy
+        output[end] = (val2 - ∑s)/R
     else
         output[end] = (val2 - ∑a - p_end*∑v - T*∑s)*RTinv
     end
@@ -405,7 +435,7 @@ function xy_flash_neq(output,model,zbulk,np,input,state::F,μconfig) where F
 end
 
 #the idea is to not update the x at specification values
-function detect_and_set_slack_variables!(x,spec::FlashSpecifications,np,nc)
+function detect_and_set_slack_variables!(x,spec::FlashSpecifications,np,nc,comps_offset = 0)
     slack = similar(x,Bool)
     slack .= false
     if spec.spec1 == temperature
@@ -415,43 +445,26 @@ function detect_and_set_slack_variables!(x,spec::FlashSpecifications,np,nc)
         slack[end] = true
         x[end] = spec.val2
     end
-
-    #TODO: does fixing the vapour fractions work?
-    #=
-    _,β,_ = xy_input_to_flash_vars(x,np,nc)
-    _,βslack,_ = xy_input_to_flash_vars(slack,np,nc)
-
-    if spec.spec1 isa Vfrac
-        k,βk = spec.spec1.k,spec.val1
-        βslack[k] = true
-        if βk == 1
-            β .= 0
-            β[k] = βk
-            βslack .= true
-        elseif np == 2
-            k2 = k == 1 ? 2 : 1
-            β[k] = βk
-            β[k2] = 1 - βk
-            βslack .= true
-        end
-    end
-
-    if spec.spec2 isa Vfrac
-        k,βk = spec.spec2.k,spec.val2
-        βslack[k] = true
-        if βk == 1
-            β .= 0
-            β[k] = βk
-            βslack .= true
-        elseif np == 2
-            k2 = k == 1 ? 2 : 1
-            β[k] = βk
-            β[k2] = 1 - βk
-            βslack .= true
-        end
-    end
-    =#
     return slack
+    #FIXME: we need to perform dew temperatures correctly, and that will need extra slacks.
+    #=
+    slack_comps = @view slack[1:np*(nc-comps_offset)]
+
+    #bubbledew condition in first spec
+    if spec.spec1 isa Vfrac && np == 2 && (iszero(spec.val1) || isone(spec.val1))
+        k = spec.spec1.k
+        xk = viewn(slack_comps,nc,k)
+        xk .= true
+    end
+
+    #bubbledew condition in second spec
+    if spec.spec2 isa Vfrac && np == 2 && (iszero(spec.val2) || isone(spec.val2))
+        k = spec.spec2.k
+        xk = viewn(slack_comps,nc,k)
+        xk .= true
+    end
+    return slack
+    =#
 end
 
 #we set the value of F[slack] = 0, J[slack_i,slack_i] = 1,  J[:,slack_i] = 0, J[slack_i,:] = 0
@@ -479,7 +492,7 @@ fractions = [0.5,0.5]
 p0,T0 = NaN,NaN #in p-T flash, pressure and temperature are already specifications
 data = FlashData(p0,T0)
 result0 = FlashResult(compositions,fractions,volumes,data) #a FlashResult containing all necessary information
-result = xy_flash(model,spec,z,result) #perform the flash
+result = xy_flash(model,spec,z,result0) #perform the flash
 ```
 """
 function xy_flash end
@@ -496,10 +509,20 @@ function xy_flash(model::EoSModel,spec::FlashSpecifications,z,flash::FlashResult
     rtol = method.rtol
     atol = method.atol
     max_iters = method.max_iters
-    return xy_flash(model,spec,z,comps0,β0,volumes0,T0;rtol,atol,max_iters)
+    verbose = method.verbose
+    return xy_flash(model,spec,z,comps0,β0,volumes0,T0;rtol,atol,max_iters,verbose)
 end
 
-function xy_flash(model::EoSModel,spec::FlashSpecifications,z,flash::FlashResult;rtol = 1e-14,atol = 1e-12,max_iters = 50)
+#similar to Solvers.positive_linesearch, but it instead clips the gradient
+function positivity_modify_step!(x,s)
+    for i in eachindex(x)
+        if x[i] + s[i] < 0
+            s[i] = -0.5*x[i]
+        end
+    end
+end
+
+function xy_flash(model::EoSModel,spec::FlashSpecifications,z,flash::FlashResult;rtol = 1e-14,atol = 1e-12,max_iters = 50,verbose = false)
     if numphases(flash) == 1
         throw(ArgumentError("xy_flash cannot use single phase initial points as starting points."))
     end
@@ -507,13 +530,15 @@ function xy_flash(model::EoSModel,spec::FlashSpecifications,z,flash::FlashResult
     β0 = flash.fractions
     volumes0 = flash.volumes
     T0 = flash.data.T
-    return xy_flash(model,spec,z,comps0,β0,volumes0,T0;rtol,atol,max_iters)
+    return xy_flash(model,spec,z,comps0,β0,volumes0,T0;rtol,atol,max_iters,verbose)
 end
 
-function xy_flash(model::EoSModel,spec::FlashSpecifications,z,comps0,β0,volumes0,T0;rtol = 1e-12,atol = 1e-10,max_iters = 50)
+function xy_flash(model::EoSModel,spec::FlashSpecifications,z,comps0,β0,volumes0,T0;rtol = 1e-12,atol = 1e-10,max_iters = 50, verbose = false)
     if length(comps0) == 1
         throw(ArgumentError("xy_flash cannot use single phase initial points as starting points."))
     end
+
+    verbose && @info "start of XY flash with $spec"
     ∑z = sum(z)
     val1,val2 = spec.val1,spec.val2
     np = length(volumes0)
@@ -542,15 +567,17 @@ function xy_flash(model::EoSModel,spec::FlashSpecifications,z,comps0,β0,volumes
         for i in 1:nc
             wxj[i] = wj0[i]
         end
-        wxj ./= sum(wxj)
+        wxj ./= sum(wj0)
     end
+
     βx ./= sum(βx)
     _1 = one(eltype(input))
     #normalize to 1 mol base
     new_spec = normalize_spec(set_vfrac(spec,idx),∑z*_1)
     #variables already set by the specifications
     slacks = detect_and_set_slack_variables!(input,spec,np,nc)
-    !slacks[end] && (input[end] = T0)
+    is_temperature_updated = !slacks[end]
+    is_temperature_updated && (input[end] = T0)
     zz = z * (1/∑z*_1)
 
     J = similar(input,(l,l))
@@ -563,25 +590,20 @@ function xy_flash(model::EoSModel,spec::FlashSpecifications,z,comps0,β0,volumes
     s = copy(input)
     #config,μconfig = xy_flash_config(model,input)
     f!(output,input) = xy_flash_neq(output,model,zz,np,input,new_spec,nothing)
-    Θ(_f) = 0.5*dot(_f,_f)
-    srtol = abs2(cbrt(rtol))
     function Θ(_f,_z)
         f!(_f,_z)
         _f[slacks] .= 0
-        Θ(_f)
+        0.5*dot(_f,_f)
     end
     config = ForwardDiff.JacobianConfig(f!,F,x)
     #ForwardDiff.jacobian!(J,f!,F,x,config,Val{false}())
-    f!(F,x)
-    Θx = Θ(F)
+    Θx = Θ(F,x)
     Fnorm = sqrt(2*Θx)
     spec_norm = norm(viewlast(F,2),Inf)
     converged = Fnorm < rtol
     nan_converged = !all(isfinite,x)
     max_iters_reached = false
-    ii = 0
     for i in 1:max_iters
-        ii = i
         converged && break
         nan_converged && break
         max_iters_reached && break
@@ -591,18 +613,19 @@ function xy_flash(model::EoSModel,spec::FlashSpecifications,z,comps0,β0,volumes
         Solvers.remove_slacks!(F,J,slacks)
         Jcache .= J
         #try to do LU, if it does not work, use modified SVD
-        finite_F = all(isfinite,F)
         finite_J = all(isfinite,J)
         lu = Solvers.unsafe_LU!(J,piv)
         s .= -F
+        svd_done = false
         ldiv!(lu,s)
         finite_s = all(isfinite,s)
         if !finite_s && finite_J
+            svd_done = true
             JJ = svd(Jcache)
             S = JJ.S
-            for i in eachindex(S)
-                if S[i] == 0
-                    S[i] = 1
+            for j in eachindex(S)
+                if S[j] == 0
+                    S[j] = 1
                 end
             end
             s .= -F
@@ -610,25 +633,36 @@ function xy_flash(model::EoSModel,spec::FlashSpecifications,z,comps0,β0,volumes
             s .= JJ\-F
         end
 
-        for i in 1:length(s)
-            si = s[i]
-            abs(si) < eps(eltype(s)) && si < 0 &&  (s[i] = 0)
+        for j in eachindex(s)
+            sj = s[j]
+            abs(sj) < eps(eltype(s)) && sj < 0 &&  (s[j] = 0)
         end
 
         x_old .= x
         #bound positivity
+        #positivity_modify_step!(x,s)
+
         α0 = Solvers.positive_linesearch(x,s,decay = 0.8)
         #backtrack linesearch, so the next result is strictly better than the last
+
         α,Θx = Solvers.backtracking_linesearch!(Θ,F,x_old,s,Θx,x,α0,ignore = slacks)
-        Fnorm = sqrt(2*Θx)
+
+        if svd_done
+            iter_type = :BACKTRACKING_SVD
+        else
+            iter_type = :BACKTRACKING
+        end
+
         spec_norm = norm(viewlast(F,2),Inf)
         snorm_old = snorm
         snorm = α*norm(s,2)
         δs = max(abs(snorm-snorm_old),spec_norm)
-        Fnorm = norm(F,Inf)
         xnorm = Solvers.dnorm(x,x_old,Inf)
-        converged = (Fnorm < rtol || xnorm < atol || δs < rtol)
+        Fnorm = norm(F,Inf)
+        converged = (Fnorm < rtol || δs < rtol || xnorm < atol)
+        verbose && __xy_flash_verbose_step(i,model,spec,x,np,nc,z,α,Fnorm,δs,xnorm,iter_type)
         nan_converged = !all(isfinite,x) || !all(isfinite,s)
+
         isnan(δs) && (nan_converged = true)
         i == max_iters && (max_iters_reached = true)
     end
@@ -650,6 +684,30 @@ function xy_flash(model::EoSModel,spec::FlashSpecifications,z,comps0,β0,volumes
     return merge_duplicate_phases!(flash_result)
 end
 
+function __xy_flash_verbose_step(i,model,spec,x,np,nc,z,α,Fnorm,δs,xnorm,iter_type)
+    comps_result,β_result,volumes_result,T_result = xy_input_to_result(spec,x,np,nc,z)
+    sp1,sp2 = spec.spec1,spec.spec2
+    if sp1 == pressure
+        p_result = spec.val1
+    elseif sp2 == pressure
+        p_result = spec.val2
+    else
+        p_result = pressure(model,volumes_result[end],T_result,comps_result[end])
+    end
+    β_result .*= sum(z)
+    flash_result = FlashResult(model,p_result,T_result,comps_result,β_result,volumes_result)
+    flash_result_text = repr("text/plain",flash_result)
+    @info """iteration = $i
+
+    $flash_result_text
+
+    backtracking α = $α
+    iteration type = $iter_type
+    norm (|F(x)|)  = $Fnorm
+    |Δx - Δx_old|  = $δs
+    |x - x_old|    = $xnorm
+    """
+end
 #======================
 
 high level interface:
@@ -660,10 +718,10 @@ high level interface:
 
 Method to solve non-reactive multicomponent, two-phase flash problem, using a generalized formulation.
 
-Only two phases are supported. if `K0` is `nothing`, it will be calculated via fugacity coefficients at p,T conditions.
+Only two phases are supported. If `K0` is `nothing`, it will be calculated via fugacity coefficients at p,T conditions.
 
-### Keyword Arguments:
-- `equilibrium` (optional) = equilibrium type ":vle" for liquid vapor equilibria, ":lle" for liquid liquid equilibria, `:unknown` if not specified
+## Keyword Arguments:
+- `equilibrium` (optional) = equilibrium type ":vle" for liquid vapor equilibria, ":lle" for liquid liquid equilibria, `:unknown` if not specified.
 - `p0` (optional), initial guess pressure, ignored if pressure is one of the flash specifications.
 - `T0` (optional), initial guess temperature, ignored if temperature is one of the flash specifications.
 - `K0` (optional), initial guess for the K-values.
@@ -672,7 +730,7 @@ Only two phases are supported. if `K0` is `nothing`, it will be calculated via f
 - `vol0` = optional, initial guesses for phase x and phase y volumes.
 - `atol` = absolute tolerance to stop the calculation.
 - `rtol` = relative tolerance to stop the calculation.
-- `max_iters` = maximum number of iterations
+- `max_iters` = maximum number of iterations.
 - `flash_result::FlashResult`: can be provided instead of `x0`,`y0` and `vol0` for initial guesses.
 """
 struct GeneralizedXYFlash{P,T} <: FlashMethod
@@ -686,6 +744,22 @@ struct GeneralizedXYFlash{P,T} <: FlashMethod
     atol::Float64
     rtol::Float64
     max_iters::Int
+    verbose::Bool
+end
+
+function Solvers.primalval(method::GeneralizedXYFlash{P,T}) where {P,T}
+    if P === nothing
+        λP = Nothing
+    else
+        λP = Solvers.primal_eltype(P)
+    end
+
+    if T === nothing
+        λT = Nothing
+    else
+        λT = Solvers.primal_eltype(P)
+    end
+    return GeneralizedXYFlash{λP,λT}(method.equilibrium,primalval(method.T0),primalval(method.p0),primalval(method.K0),primalval(method.x0),primalval(method.y0),primalval(method.v0),method.atol,method.rtol,method.max_iters,method.verbose)
 end
 
 Base.eltype(method::GeneralizedXYFlash{T}) where T = T
@@ -695,8 +769,10 @@ function index_reduction(m::GeneralizedXYFlash,idx::AbstractVector)
     K0 !== nothing && (K0 = K0[idx])
     x0 !== nothing && (x0 = x0[idx])
     y0 !== nothing && (y0 = y0[idx])
-    return GeneralizedXYFlash(;equilibrium,T0,p0,K0,x0,y0,v0,atol,rtol,max_iters)
+    return GeneralizedXYFlash(;equilibrium,T0,p0,K0,x0,y0,v0,atol,rtol,max_iters,m.verbose)
 end
+
+index_reduction(m::GeneralizedXYFlash{Nothing,Nothing},idx::AbstractVector) = m
 
 numphases(::GeneralizedXYFlash) = 2
 
@@ -710,17 +786,19 @@ function GeneralizedXYFlash(;equilibrium = :unknown,
                         rtol = 1e-14,
                         atol = 1e-12,
                         max_iters = 100,
-                        flash_result = nothing)
+                        flash_result = nothing,
+                        verbose = false)
+
     !(is_vle(equilibrium) | is_lle(equilibrium) | is_unknown(equilibrium))  && throw(error("invalid equilibrium specification for GeneralizedXYFlash"))
     if flash_result isa FlashResult
-        comps,β,volumes = flash_result.compositions,flash_result.fractions,flash_result.volumes
+        comps,volumes = flash_result.compositions,flash_result.volumes
         np = numphases(flash_result)
         np != 2 && incorrect_np_flash_error(GeneralizedXYFlash,flash_result)
         w1,w2 = comps[1],comps[2]
         v = (volumes[1],volumes[2])
         P00 = flash_result.data.p
         T00 = flash_result.data.T
-        return GeneralizedXYFlash(;equilibrium = equilibrium,T0 = T00,p0 = P00,x0 = w1,y0 = w2,v0 = v,rtol = rtol,atol = atol,max_iters = max_iters)
+        return GeneralizedXYFlash(;equilibrium = equilibrium,T0 = T00,p0 = P00,x0 = w1,y0 = w2,v0 = v,rtol = rtol,atol = atol,max_iters = max_iters,verbose = verbose)
     end
 
     if K0 == x0 == y0 === nothing #nothing specified
@@ -736,10 +814,10 @@ function GeneralizedXYFlash(;equilibrium = :unknown,
         end
     end
 
-    if T == Nothing && v0 !== nothing
+    if T === Nothing && v0 !== nothing
         TT = Base.promote_eltype(v0[1],v0[2])
         _v0 = (v0[1],v0[2])
-    elseif T != nothing && v0 !== nothing
+    elseif T !== Nothing && v0 !== nothing
         TT = Base.promote_eltype(one(T),v0[1],v0[2])
         _v0 = (v0[1],v0[2])
     else
@@ -754,107 +832,99 @@ function GeneralizedXYFlash(;equilibrium = :unknown,
     else
         S = typeof(something(T0,p0))
     end
-    return GeneralizedXYFlash{S,TT}(equilibrium,T0,p0,K0,x0,y0,_v0,atol,rtol,max_iters)
+    return GeneralizedXYFlash{S,TT}(equilibrium,T0,p0,K0,x0,y0,_v0,atol,rtol,max_iters,verbose)
 end
 
-function px_flash_x0(model,p,x,z,spec::F,method::GeneralizedXYFlash) where F
-    if method.T0 === nothing
-        T,_phase = _Tproperty(model,p,x,z,spec)
+function check_generalized_xy_flash(model)
+    has_a_res(model) && return nothing
+    throw(ArgumentError("GeneralizedXYFlash requires a model with a residual Helmholtz energy, $(nameof(typeof(model))) does not have one. Use RRXYFlash (or RRQXFlash for vapour-fraction specifications) instead."))
+end
+
+function px_flash_x0(model,p,x,z,spec::F,method) where F
+    verbose = get_verbosity(method)
+    if spec == temperature
+        verbose && @info "specification results in a P-T flash, no work is needed to find temperature"
+        T,_phase = x,:eq #we suppose equilibria
+    elseif method.T0 === nothing
+        verbose && @info "calculating temperature via Tproperty"
+        T,_phase = _Tproperty(model,p,x,z,spec;verbose)
     else
-        T = method.T0
-        _phase = :eq #we suppose this
+        verbose && @info "temperature already provided"
+        T,_phase = method.T0,:eq #we suppose equilibria
     end
 
-    TT = Base.promote_eltype(model,p,x,z,T)
+    verbose && @info "p = $p, T = $T, equilibrium status = :$_phase"
+    if is_lle(method) && is_liquid(_phase) #Tproperty converged to a liquid phase, but we can split it via tpd
+        _phase = :eq
+    end
+
+    update_temperature!(model,T)
+
     if _phase != :eq
+        verbose && @info "using pure phase initial point"
         return FlashResult(model,p,T,z,phase = _phase)
     end
-
-    return pt_flash_x0(model,p,T,z,method;k0 = :suggest)
+    verbose && @info "using PT-flash 2-phase initial point"
+    return pt_flash_x0(model,p,T,z,method)
 end
 
-function px_flash_pure(model,p,x,z,spec::F,T0 = nothing) where F
-
+function px_flash_pure(model,p,x,z,spec::F,T0 = nothing,verbose = false) where F
+    T,new_phase,data = Tproperty_pure(model,p,x,z,spec,:unknown,T0,verbose)
+    βv,vl,vv = data
     ∑z = sum(z)
-    x1 = SA[1.0*one(∑z)]
+    x1 = SVector(1.0*one(∑z))
+    TT = Base.promote_eltype(model,p,x,z)
 
-    sat,crit,status = _extended_saturation_temperature(model,p)
-
-    if status == :fail
-        return FlashResultInvalid(1,sat[1])
+    if is_liquid(new_phase) || is_vapour(new_phase)
+        return FlashResult(model,p,T,SA[∑z*one(p)*one(T)],phase = new_phase)
     end
 
-    if status == :supercritical
-        Tc,Pc,Vc = crit
-        T,_phase = _Tproperty(model,p,x/∑z,x1,spec,T0 = Tc)
-        return FlashResult(model,p,T,SA[∑z*one(p)*one(T)],phase = _phase)
+    if new_phase == :eq
+        return FlashResult(model,p,T,[x1,x1],[∑z-∑z*βv,∑z*βv],[vl,vv];sort = false,vapour_phase_index = 2)
     end
 
-    Ts,vl,vv = sat
-
-    spec_to_vt(model,vl,Ts,x1,spec)
-    xl = ∑z*spec_to_vt(model,vl,Ts,x1,spec)
-    xv = ∑z*spec_to_vt(model,vv,Ts,x1,spec)
-    βv = (x - xl)/(xv - xl)
-
-    if !isfinite(βv)
-        return FlashResultInvalid(1,βv)
-    elseif βv < 0 || βv > 1
-        phase0 = βv < 0 ? :liquid : :vapour
-        T,_phase = _Tproperty(model,p,x/∑z,x1,spec,T0 = T0,phase = phase0)
-        return FlashResult(model,p,T,SA[∑z*one(p)*one(T)],phase = _phase)
-    else
-        return FlashResult(model,p,Ts,[x1,x1],[∑z-∑z*βv,∑z*βv],[vl,vv];sort = false)
-    end
+    return FlashResultInvalid(x1,one(TT))
 end
 
-function tx_flash_x0(model,T,x,z,spec::F,method::GeneralizedXYFlash) where F
-    if method.p0 === nothing
-        p,_phase = _Pproperty(model,T,x,z,spec)
+function tx_flash_x0(model,T,x,z,spec::F,method) where F
+    verbose = get_verbosity(method)
+    if spec == pressure
+        verbose && @info "specification results in a P-T flash, no work is needed to find pressure"
+        p,_phase = x,:eq #we suppose equilibria
+    elseif method.p0 === nothing
+        verbose && @info "calculating pressure via Pproperty"
+        p,_phase = _Pproperty(model,T,x,z,spec;verbose)
     else
-        p = method.p0
-        _phase = :eq #we suppose this
+        verbose && @info "pressure already provided"
+        p,_phase = x,:eq #we suppose equilibria
     end
 
-    TT = Base.promote_eltype(model,T,x,z,T)
+    verbose && @info "p = $p, T = $T, equilibrium status = :$_phase"
+
     if _phase != :eq
+        verbose && @info "using pure phase initial point"
         return FlashResult(model,p,T,z,phase = _phase)
     end
-
-    return pt_flash_x0(model,p,T,z,method;k0 = :suggest)
+    verbose && @info "using PT-flash 2-phase initial point"
+    return pt_flash_x0(model,p,T,z,method)
 end
 
-function tx_flash_pure(model,T,x,z,spec::F,P0 = nothing) where F
-
+function tx_flash_pure(model,T,x,z,spec::F,P0 = nothing,verbose = false) where F
+    p,new_phase,data = Pproperty_pure(model,T,x,z,spec,:unknown,P0,verbose)
+    βv,vl,vv = data
     ∑z = sum(z)
     x1 = SA[1.0*one(∑z)]
+    TT = Base.promote_eltype(model,T,x,z)
 
-    sat,crit,status = _extended_saturation_pressure(model,T)
-
-    if status == :fail
-        return FlashResultInvalid(1,sat[1])
+    if is_liquid(new_phase) || is_vapour(new_phase)
+        return FlashResult(model,p,T,SA[∑z*one(p)*one(T)],phase = new_phase)
     end
 
-    if status == :supercritical
-        Tc,Pc,Vc = crit #TODO: maybe use sat[1] instead?
-        T,_phase = _Pproperty(model,T,x/∑z,x1,spec,p0 = Pc)
-        return FlashResult(model,p,T,SA[∑z*one(p)*one(T)])
+    if new_phase == :eq
+        return FlashResult(model,p,T,[x1,x1],[∑z-∑z*βv,∑z*βv],[vl,vv];sort = false,vapour_phase_index = 2)
     end
 
-    ps,vl,vv = sat
-    spec_to_vt(model,vl,T,x1,spec)
-    xl = ∑z*spec_to_vt(model,vl,T,x1,spec)
-    xv = ∑z*spec_to_vt(model,vv,T,x1,spec)
-    βv = (x - xl)/(xv - xl)
-    if !isfinite(βv)
-        return FlashResultInvalid(1,βv)
-    elseif βv < 0 || βv > 1
-        phase0 = βv < 0 ? :liquid : :vapour
-        p,_phase = _Pproperty(model,T,x/∑z,SA[1.0],spec,p0 = P0)
-        return FlashResult(model,p,T,SA[∑z*one(p)*one(T)],phase = _phase)
-    else
-        return FlashResult(model,ps,T,[x1,x1],[∑z-∑z*βv,∑z*βv],[vl,vv];sort = false)
-    end
+    return FlashResultInvalid(x1,one(TT))
 end
 
 function qflash_pure(model,spec::F,x,βv,z) where F
@@ -872,16 +942,24 @@ function qflash_pure(model,spec::F,x,βv,z) where F
 
     #over critical point, or bad input
     if !isfinite(βv) || !isfinite(p) || !isfinite(T)
-        return FlashResultInvalid(1,βv)
-    elseif βv == 1
-        return FlashResult([x1],[∑z],[vv],FlashData(p,T))
-    elseif βv == 0
-        return FlashResult([x1],[∑z],[vl],FlashData(p,T))
+        return FlashResultInvalid(x1,βv)
+    elseif isone(primalval(βv))
+        g,_ = modified_gibbs(model,p,T,x1,:vapour,vv)
+        return FlashResult([x1],[∑z*oneunit(vv)],[vv],FlashData(p,T,g,1))
+    elseif iszero(primalval(βv))
+        g,_ = modified_gibbs(model,p,T,x1,:liquid,vl)
+        return FlashResult([x1],[∑z*oneunit(vv)],[vl],FlashData(p,T,g,-1))
     elseif βv < 0 || βv > 1
         throw(error("invalid specification of vapour fraction, it must be between 0 and 1."))
     else
-        return FlashResult(model,p,T,[x1,x1],[∑z-∑z*βv,∑z*βv],[vl,vv];sort = false)
+        comps = [x1,x1]
+        vols = [vl,vv]
+        fracs = [∑z-∑z*βv,∑z*βv]
+        data = FlashData(p,T,zero(vv),2)
+        flash0 = FlashResult(comps,fracs,vols,data)
+        g,_ = modified_gibbs(model,flash0)
+        return FlashResult(comps,fracs,vols,FlashData(p,T,g,2))
     end
 end
 
-export GeneralizedXYFlash,xy_flash
+export GeneralizedXYFlash, xy_flash

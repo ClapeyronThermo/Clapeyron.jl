@@ -27,18 +27,18 @@ end
     translation_userlocations = String[],
     verbose = false,
     reference_state = nothing)
-    
+
 ## Input parameters
 - `Tc`: Single Parameter (`Float64`) - Critical Temperature `[K]`
 - `Pc`: Single Parameter (`Float64`) - Critical Pressure `[Pa]`
-- `Mw`: Single Parameter (`Float64`) - Molecular Weight `[g/mol]`
-- `k`: Pair Parameter (`Float64`) (optional)
+- `Mw`: Single Parameter (`Float64`) - Molecular Weight `[g·mol⁻¹]`
+- `k`: Pair Parameter (`Float64`) (optional) - Binary Interaction Parameter (no units)
 - `l`: Pair Parameter (`Float64`) (optional)
 
 ## Model Parameters
 - `Tc`: Single Parameter (`Float64`) - Critical Temperature `[K]`
 - `Pc`: Single Parameter (`Float64`) - Critical Pressure `[Pa]`
-- `Mw`: Single Parameter (`Float64`) - Molecular Weight `[g/mol]`
+- `Mw`: Single Parameter (`Float64`) - Molecular Weight `[g·mol⁻¹]`
 - `a`: Pair Parameter (`Float64`)
 - `b`: Pair Parameter (`Float64`)
 ## Input models
@@ -81,7 +81,7 @@ model = PR(["neon","hydrogen"];
                         Pc = [2679000, 1296400],
                         Mw = [20.17, 2.],
                         acentricfactor = [-0.03,-0.21]
-                        k = [0. 0.18; 0.18 0.], #k,l can be ommited in single-component models.
+                        k = [0. 0.18; 0.18 0.], #k,l can be omitted in single-component models.
                         l = [0. 0.01; 0.01 0.])
                     )
 ```
@@ -109,7 +109,7 @@ function PR(components;
     params = getparams(formatted_components, ["properties/critical.csv", "properties/molarmass.csv","SAFT/PCSAFT/PCSAFT_unlike.csv"];
         userlocations = userlocations,
         verbose = verbose,
-        ignore_missing_singleparams = __ignored_crit_params(alpha))
+        ignore_missing_singleparams = ["Vc","acentricfactor"])
 
     model = CubicModel(PR,params,formatted_components;
                         idealmodel,alpha,mixing,activity,translation,
@@ -129,6 +129,8 @@ default_references(::Type{PR}) = ["10.1021/I160057A011"]
     sqrt2 = sqrt(2)
     return (-1+sqrt2,-1-sqrt2)
 end
+
+#! format: off
 
 const PR_p = Solvers.ChebyshevRange(
     (0.01701444200703503,0.021799753821513633,0.026585065635992236,0.03615568926494944,0.05529693652286385,0.09357943103869266,0.1701444200703503),
@@ -196,6 +198,6 @@ const PR_vl = Solvers.ChebyshevRange(
     [0.2534505731297395,-0.0002500072500517137,-5.0354704169240996e-05,-2.1857266697599895e-05,-1.2362119302880212e-05,-8.050616357132764e-06,-5.733928410302583e-06,-4.349213592566223e-06,-3.4589470396875766e-06,-2.8560128366005716e-06,-2.4320743329617894e-06,-2.1260747717823797e-06,-1.9015873038465136e-06,-1.7359216248312437e-06,-1.614505523557519e-06,-1.527824145619236e-06,-1.4696851454113619e-06,-1.4362147074710452e-06,-7.126421265844785e-07])
 )
 
-_cheb_vlsat(model::PR) = PR_vl
-_cheb_vvsat(model::PR) = PR_vv
-_cheb_psat(model::PR) = PR_p
+SuperAncillaries.data(::PR,::typeof(saturation_pressure)) = (PR_p,PR_vl,PR_vv),true
+SuperAncillaries.saturation_pressure(model::PR,T,method::SuperAncSaturation) = cubic_superanc_saturation_pressure(model,T,method.data)
+SuperAncillaries.saturation_temperature(model::PR,p,method::SuperAncSaturation) = cubic_superanc_saturation_temperature(model,p,method.data)

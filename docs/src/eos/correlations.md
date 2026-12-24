@@ -31,24 +31,38 @@ function Clapeyron.saturation_pressure_impl(model::MySaturationModel <: Saturati
 end
 ```
 
-## Saturation Models and Types
+## Saturation models and types
 
 ```@docs
 Clapeyron.SaturationModel
 Clapeyron.SaturationCorrelation
 Clapeyron.LeeKeslerSat
 Clapeyron.DIPPR101Sat
+Clapeyron.AntoineEqSat
+```
+
+### ML-based saturation models
+
+!!! note
+    The following methods are provided by the companion package `MLThermoProperties`.
+
+```@docs ;canonical = false
+Main.MLThermoProperties.GRAPPA
 ```
 
 # Liquid Volume Correlations
 
-Liquid Volume Correlations are any `EoSModel` that are subtypes of `LiquidVolumeModel`.
-They return `volume(model,p,T,z, phase = :liquid)`.
+Liquid volume correlations are any `EoSModel` that are subtypes of `LiquidVolumeModel`.
+
+Most liquid volume correlations are only defined by a volume equation, but some models are defined in terms of the gibbs free energy.
 
 ```@docs
 RackettLiquid
 YamadaGunnLiquid
 COSTALD
+GrenkeElliottWater
+HoltenWater
+ZeroLiquid
 ```
 
 # Virial Models
@@ -69,9 +83,11 @@ EoSVirial2
 # Solid Models
 
 Solid models provide simple approximations to the excess chemical potential in the solid phase.
-Intended to be used in conjunction with a liquid model within a CompositeModel.
+Intended to be used in conjunction with a liquid model within a [`CompositeModel`](@ref).
 
 ```@docs
 SolidHfus
 SolidKs
+IAPWS06
+JagerSpanSolidCO2
 ```

@@ -16,8 +16,11 @@ end
         neutralmodel::EoSModel = pharmaPCSAFT,
         ionmodel::IonModel = DH,
         RSPmodel::RSPModel = ConstRSP,
-        userlocations::Vector{String} = [],
-        ideal_userlocations::Vector{String} = [],
+        charge = String[], 
+        ideal_userlocations = String[],
+        neutralmodel_userlocations = String[],
+        ionmodel_userlocations = String[],
+        RSPmodel_userlocations = String[],
         assoc_options::AssocOptions = AssocOptions(),
         verbose::Bool = false,
         reference_state = nothing)
@@ -27,13 +30,13 @@ This function is used to create an ePCSAFT model which is a combination of the P
 
 ## Input parameters
 ### PC-SAFT Parameters
-- `Mw`: Single Parameter (`Float64`) - Molecular Weight `[g/mol]`
+- `Mw`: Single Parameter (`Float64`) - Molecular Weight `[g·mol⁻¹]`
 - `segment`: Single Parameter (`Float64`) - Number of segments (no units)
-- `sigma`: Single Parameter (`Float64`) - Segment Diameter [`A°`]
-- `epsilon`: Single Parameter (`Float64`) - Reduced dispersion energy  `[K]`
-- `k`: Pair Parameter (`Float64`) (optional) - Binary Interaction Paramater (no units)
+- `sigma`: Single Parameter (`Float64`) - Segment Diameter `[Å]`
+- `epsilon`: Single Parameter (`Float64`) - Reduced dispersion energy `[K]`
+- `k`: Pair Parameter (`Float64`) (optional) - Binary Interaction Parameter (no units)
 - `epsilon_assoc`: Association Parameter (`Float64`) - Reduced association energy `[K]`
-- `bondvol`: Association Parameter (`Float64`) - Association Volume `[m^3]`
+- `bondvol`: Association Parameter (`Float64`) - Association Volume `[m³]`
 ### Debye-Hückel Parameters
 - `sigma`: Single Parameter (`Float64`) - Diameter of closest approach `[m]`
 - `charge`: Single Parameter (`Float64`) - Charge `[-]`
@@ -51,29 +54,32 @@ function ePCSAFT(solvents,ions;
     neutralmodel = pharmaPCSAFT,
     ionmodel = hsdDH,
     RSPmodel = ConstRSP,
-    userlocations=String[], 
-    ideal_userlocations=String[],
+    charge = String[],
+    ideal_userlocations = String[],
+    neutralmodel_userlocations = String[],
+    ionmodel_userlocations = String[],
+    RSPmodel_userlocations = String[],
     assoc_options = AssocOptions(),
     verbose = false,
     reference_state = nothing)
+
+    solvents = format_components(solvents)
+    ions = format_components(ions)
     components = deepcopy(ions)
     prepend!(components,solvents)
 
-    params = getparams(format_components(components), ["Electrolytes/properties/charges.csv"]; userlocations=userlocations, verbose=verbose)
-    _charge = params["charge"]
-    charge = _charge.values
+    Z = init_charge(components,charge;verbose)
 
     neutral_path = DB_PATH.*["/SAFT/PCSAFT","/SAFT/PCSAFT/ePCSAFT","/SAFT/PCSAFT/pharmaPCSAFT"]
 
     init_idealmodel = init_model(idealmodel,components,ideal_userlocations,verbose)
-    init_neutralmodel = neutralmodel(components;userlocations=append!(userlocations,neutral_path),verbose=verbose,assoc_options=assoc_options)
-    init_ionmodel = ionmodel(solvents,ions;RSPmodel=RSPmodel,userlocations=append!(userlocations,neutral_path),verbose=verbose)
+    init_neutralmodel = neutralmodel(components;userlocations=append!(neutralmodel_userlocations,neutral_path),verbose=verbose,assoc_options=assoc_options)
+    init_ionmodel = ionmodel(solvents,ions;RSPmodel=RSPmodel,userlocations=append!(ionmodel_userlocations,neutral_path),verbose=verbose)
 
-
-    for i in ions
+    for i in @iions
         init_neutralmodel.params.epsilon[i] = 0. #pure ion has ϵi 
-        for j in ions
-            if sign(_charge[i]) == sign(_charge[j]) #cation-cation and anion-anion interactions are neglected.
+        for j in @iions
+            if sign(Z[i]) == sign(Z[j]) #cation-cation and anion-anion interactions are neglected.
                 init_neutralmodel.params.epsilon[i,j] = 0.
             end
         end
@@ -81,7 +87,7 @@ function ePCSAFT(solvents,ions;
 
     references = ["10.1016/j.cherd.2014.05.017"]
     components = format_components(components)
-    model = ePCSAFT(components,charge,init_idealmodel,init_neutralmodel,init_ionmodel,references)
+    model = ePCSAFT(components,Z,init_idealmodel,init_neutralmodel,init_ionmodel,references)
     set_reference_state!(model,reference_state;verbose)
     return model
 end

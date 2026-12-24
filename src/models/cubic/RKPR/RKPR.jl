@@ -3,7 +3,7 @@ abstract type RKPRModel <: ABCubicModel end
 struct RKPRParam <: EoSParam
     a::PairParam{Float64}
     b::PairParam{Float64}
-    c::SingleParam{Float64}
+    delta::SingleParam{Float64}
     Tc::SingleParam{Float64}
     Pc::SingleParam{Float64}
     Vc::SingleParam{Float64}
@@ -16,8 +16,8 @@ function transform_params(::Type{RKPRParam},params,components)
     Tc = params["Tc"]
     Pc = params["Pc"]
     Vc = get(params,"Vc",1.0)
-    c = get!(params,"c") do
-        SingleParam("c",components,zeros(Base.promote_eltype(Pc,Tc,Vc),n),fill(true,n))
+    delta = get!(params,"delta") do
+        SingleParam("delta",components,zeros(Base.promote_eltype(Pc,Tc,Vc),n),fill(true,n))
     end
     return params
 end
@@ -53,20 +53,20 @@ export RKPR
 ## Input parameters
 - `Tc`: Single Parameter (`Float64`) - Critical Temperature `[K]`
 - `Pc`: Single Parameter (`Float64`) - Critical Pressure `[Pa]`
-- `Vc`: Single Parameter (`Float64`) (optional) - Critical Volume `[m3/mol]`
-- `c`: Single Parameter (`Float64`) (optional) - constant parameter (no units)
-- `Mw`: Single Parameter (`Float64`) - Molecular Weight `[g/mol]`
-- `k`: Pair Parameter (`Float64`) (optional)
+- `Vc`: Single Parameter (`Float64`) (optional) - Critical Volume `[m³·mol⁻¹]`
+- `delta`: Single Parameter (`Float64`) (optional) - constant parameter (no units)
+- `Mw`: Single Parameter (`Float64`) - Molecular Weight `[g·mol⁻¹]`
+- `k`: Pair Parameter (`Float64`) (optional) - Binary Interaction Parameter (no units)
 - `l`: Pair Parameter (`Float64`) (optional)
 
 ## Model Parameters
 - `Tc`: Single Parameter (`Float64`) - Critical Temperature `[K]`
 - `Pc`: Single Parameter (`Float64`) - Critical Pressure `[Pa]`
-- `Vc`: Single Parameter (`Float64`) - Critical Volume `[m3/mol]`
-- `Mw`: Single Parameter (`Float64`) - Molecular Weight `[g/mol]`
+- `Vc`: Single Parameter (`Float64`) - Critical Volume `[m³·mol⁻¹]`
+- `Mw`: Single Parameter (`Float64`) - Molecular Weight `[g·mol⁻¹]`
 - `a`: Pair Parameter (`Float64`)
 - `b`: Pair Parameter (`Float64`)
-- `c`: Single Parameter (`Float64`) - constant parameter (no units)
+- `delta`: Single Parameter (`Float64`) - constant parameter (no units)
 
 ## Input models
 - `idealmodel`: Ideal Model
@@ -129,7 +129,7 @@ model = RKPR(["neon","hydrogen"];
                         Vc = [4.25e-5, 6.43e-5],
                         Mw = [20.17, 2.],
                         acentricfactor = [-0.03,-0.21]
-                        k = [0. 0.18; 0.18 0.], #k,l can be ommited in single-component models.
+                        k = [0. 0.18; 0.18 0.], #k,l can be omitted in single-component models.
                         l = [0. 0.01; 0.01 0.])
                     )
 ```
@@ -153,10 +153,10 @@ function RKPR(components;
     translation_userlocations = String[],
     reference_state = nothing,
     verbose = false)
-    
+
     formatted_components = format_components(components)
     params = getparams(formatted_components, ["properties/critical.csv", "properties/molarmass.csv","SAFT/PCSAFT/PCSAFT_unlike.csv"]; userlocations = userlocations, verbose = verbose,ignore_missing_singleparams = ["Vc"])
-    
+
     model = CubicModel(RKPR,params,formatted_components;
                         idealmodel,alpha,mixing,activity,translation,
                         userlocations,ideal_userlocations,alpha_userlocations,activity_userlocations,mixing_userlocations,translation_userlocations,
@@ -190,50 +190,63 @@ function ab_premixing(model::RKPRModel,mixing::MixingRule,k, l)
     _Vc = model.params.Vc
     a = model.params.a
     b = model.params.b
-    c = model.params.c
-    prob = Roots.ZeroProblem(__rkpr_f0_δ,0.41*oneunit(eltype(c))) #TODO: find a more stable way to solve this
+    delta = model.params.delta
     for i in @comps
         pci,Tci,Vci = _pc[i],_Tc[i],_Vc[i]
-        if !_Vc.ismissingvalues[i] && c.ismissingvalues[i]
-            Zci = pci * Vci / (R̄ * Tci)
-            #Roots.find_zero(x -> Clapeyron.__rkpr_f0_δ(sqrt(2) - 1,1.168*x),0.29)
-            #0.2897160510687658
-            if Zci > 0.2897160510687658
-                δ = sqrt(2) - 1
-            else
-                Zci_eos = 1.168*Zci
-                δ = Roots.solve(prob,Roots.Order0(),Zci_eos)
-            end
-            c[i] = δ
-        elseif !c.ismissingvalues[i]
-            δ = c[i]
-        else
-            throw(MissingException("RKPR: Vc or c needs to be specified."))
-        end
+        δ = delta[i]
         Δ1 = -δ
         Δ2 = -(1 - δ)/(1 + δ)
         Ωa,Ωb = ab_consts(Δ1,Δ2)
-        a[i] = Ωa*R̄^2*Tci^2/pci
-        b[i] = Ωb*R̄*Tci/pci
+        if a.ismissingvalues[i,i]
+            a[i] = Ωa*R̄^2*Tci^2/pci
+        end
+        if b.ismissingvalues[i,i]
+            b[i] = Ωb*R̄*Tci/pci
+        end
     end
     epsilon_LorentzBerthelot!(a,k)
     sigma_LorentzBerthelot!(b,l)
     return a,b
 end
 
-#premixing of c is done at ab_premixing level
-c_premixing(model::RKPRModel) = model.params.c
+function c_premixing(model::RKPRModel)
+    _Tc = model.params.Tc
+    _pc = model.params.Pc
+    _Vc = model.params.Vc
+    delta = model.params.delta
+    prob = Roots.ZeroProblem(__rkpr_f0_δ,0.41*oneunit(eltype(delta))) #TODO: find a more stable way to solve this
+    for i in @comps
+        pci,Tci,Vci = _pc[i],_Tc[i],_Vc[i]
+        if !_Vc.ismissingvalues[i] && delta.ismissingvalues[i]
+            Zci = pci * Vci / (R̄ * Tci)
+            #Roots.find_zero(x -> Clapeyron.__rkpr_f0_δ(sqrt(2) - 1,1.168*x),0.29)
+            #0.2897160510687658
+            if Zci > 0.2897160510687658
+                δ = 1 - sqrt(2)
+            else
+                Zci_eos = 1.168*Zci
+                δ = Roots.solve(prob,Roots.Order0(),Zci_eos)
+            end
+            delta[i] = δ
+        elseif !delta.ismissingvalues[i]
+
+        else
+            throw(MissingException("RKPR: Vc or delta needs to be specified."))
+        end
+    end
+    return delta
+end
 
 function cubic_Δ(model::RKPRModel,z)
-    c = diagvalues(model.params.c)
+    δ = diagvalues(model.params.delta)
     z⁻¹ = sum(z)^-1
     Δ1 = zero(eltype(z))
     Δ2 = zero(Δ1)
     for i in @comps
-        δi = c[i]
+        δi = δ[i]
         zi = z[i]
         Δ2 += zi*δi
-        Δ1 += z[i]*((1 - δi)/(1 + δi))
+        Δ1 += zi*((1 - δi)/(1 + δi))
     end
     return  -Δ2*z⁻¹, -Δ1*z⁻¹
 end

@@ -8,26 +8,21 @@ CurrentModule = Clapeyron
 Pages = ["misc.md"]
 ```
 
-## Extended Corresponding states Model
-
-```@docs
-Clapeyron.ECS
-Clapeyron.shape_factors
-Clapeyron.SPUNG
-Clapeyron.LKP
-```
-
 ## Sanchez–Lacombe Model
 
 ```@docs
 Clapeyron.SanchezLacombe
+Clapeyron.SL
 Clapeyron.mix_vε
 Clapeyron.SLKRule
 Clapeyron.SLk0k1lMixingRule
 ```
 
-# Other molecular Models
+# Composite and Utility Models
 
 ```@docs
-Clapeyron.PeTS
+Clapeyron.CompositeModel
+Clapeyron.FluidCorrelation
+Clapeyron.GammaPhi
+Clapeyron.ZeroResidual
 ```

@@ -10,7 +10,7 @@
     reference_state = nothing,
     verbose = false)
 
-consistent Peng Robinson equation of state. it uses the following models:
+Consistent Peng Robinson equation of state. It uses the following models:
 - Translation Model: [`NoTranslation`](@ref)
 - Alpha Model: [`TwuAlpha`](@ref)
 - Mixing Rule Model: [`vdW1fRule`](@ref)
@@ -37,9 +37,9 @@ function cPR(components;
     #just read once if allowed.
 
     userlocations_cpr = String[]
-    append!(userlocations_cpr,userlocations)
+    userlocations_cpr = userlocation_merge(userlocations_cpr,userlocations)
     if alpha === TwuAlpha
-        userlocations_cpr = userlocation_merge(userlocations_cpr,userlocations)
+        userlocations_cpr = userlocation_merge(userlocations_cpr,alpha_userlocations)
     end
 
     params = getparams(formatted_components, ["cubic/cPR/cPR_single.csv"];
@@ -52,14 +52,14 @@ function cPR(components;
     pc = params["Pc"]
     Mw = params["Mw"]
     Tc = params["Tc"]
-
+    n = length(formatted_components)
     init_mixing = init_model(mixing,components,activity,mixing_userlocations,activity_userlocations,verbose)
-    a = PairParam("a",formatted_components,zeros(length(formatted_components)))
-    b = PairParam("b",formatted_components,zeros(length(formatted_components)))
-    init_idealmodel = init_model(idealmodel,formatted_components,ideal_userlocations,verbose,reference_state)
+    a = PairParam("a",formatted_components,zeros(n,n),ones(Bool,n,n))
+    b = PairParam("b",formatted_components,zeros(n,n),ones(Bool,n,n))
+    init_idealmodel = init_model(idealmodel,formatted_components,ideal_userlocations,verbose)
 
     if alpha !== TwuAlpha
-        init_alpha = init_alphamodel(alpha,formatted_components,w,alpha_userlocations,verbose)
+        init_alpha = init_alphamodel(alpha,formatted_components,params,alpha_userlocations,verbose)
     else
         M = params["M"]
         N = params["N"]

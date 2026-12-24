@@ -13,18 +13,18 @@ dCₚdP|T = dCₚdV|T * dPdV|T
 
 Calculate the Widom pressure and corresponding volume at a given temperature for a thermodynamic model.
 
-The Widom point represents the temperature where maxima of the isobaric heat capacity occurs along an isobar in the supercritical region.
+The Widom point represents the temperature `T` where maxima of the isobaric heat capacity occurs along an isobar in the supercritical region.
 In particular, `widom_pressure` calculates the widom point at a specified temperature.
 
 # Arguments
-- `model`: Thermodynamic model used for calculations
-- `T`: Temperature at which to calculate the Widom pressure
-- `p0`: Optional initial pressure guess. If not provided, a default value will be used
-- `v0`: Optional initial volume guess. If not provided, a default value will be used
+- `model`: Thermodynamic model used for calculations.
+- `T`: Temperature at which to calculate the Widom pressure `[K]`.
+- `p0`: Optional initial pressure guess `[Pa]`. If not provided, a default value will be used.
+- `v0`: Optional initial volume guess `[m³]`. If not provided, a default value will be used.
 
 # Returns
-- `pw`: Widom pressure at the specified temperature
-- `vw`: Volume at the Widom pressure and specified temperature
+- `pw`: Widom pressure at the specified temperature `[Pa]`.
+- `vw`: Volume at the Widom pressure and specified temperature `[m³]`.
 
 # Example
 ```julia
@@ -66,18 +66,18 @@ end
 
 Calculate the Widom temperature and corresponding volume at a given pressure for a thermodynamic model.
 
-The Widom point represents the temperature where maxima of the isobaric heat capacity occurs along an isobar in the supercritical region.
+The Widom point represents the temperature `T` where maxima of the isobaric heat capacity occurs along an isobar in the supercritical region.
 In particular, `widom_temperature` calculates the widom point at a specified temperature.
 
 # Arguments
 - `model`: Thermodynamic model used for calculations
-- `p`: Pressure at which to calculate the Widom temperature
-- `T0`: Optional initial temperature guess. If not provided, a default value will be used
-- `v0`: Optional initial volume guess. If not provided, a default value will be used
+- `p`: Pressure at which to calculate the Widom temperature `[Pa]`
+- `T0`: Optional initial temperature guess `[K]`. If not provided, a default value will be used.
+- `v0`: Optional initial volume guess `[m³]`. If not provided, a default value will be used.
 
 # Returns
-- `Tw`: Widom temperature at the specified pressure
-- `vw`: Volume at the Widom temperature and specified pressure
+- `Tw`: Widom temperature at the specified pressure `[K]`.
+- `vw`: Volume at the Widom temperature and specified pressure `[m³]`.
 
 # Example
 ```julia
@@ -104,7 +104,7 @@ function widom_temperature(model,p;T0 = nothing,v0 = nothing)
         _T0 = T0*_1
     end
 
-    function f_wp(x::AbstractVector)
+    function f_wp_vec(x::AbstractVector)
         v,T = exp(x[1]),x[2]
         Cₚ(∂v,∂T) = VT_isobaric_heat_capacity(model,∂v,∂T,SA[1.0])
         fp(∂v,∂T) = pressure(model,∂v,∂T,SA[1.0])
@@ -119,12 +119,12 @@ function widom_temperature(model,p;T0 = nothing,v0 = nothing)
     #we do a refinement of the initial value first. it improves convergence near the critical point
     function f_wp(T)
         v = volume(model,p,T,phase = :l,vol0 = _v0)
-        return f_wp(SVector(log(v),T))[1]
+        return f_wp_vec(SVector(log(v),T))[1]
     end
     prob = Roots.ZeroProblem(f_wp,_T0)
     _T00 = Roots.solve(prob,Roots.Order2(),atol = 1e-1)
     _v00 = volume(model,p,_T00,phase = :l, vol0 = _v0)
-    res = Solvers.nlsolve2(f_wp,SVector(log(_v00),_T00),Solvers.Newton2Var())
+    res = Solvers.nlsolve2(f_wp_vec,SVector(log(_v00),_T00),Solvers.Newton2Var())
     log_v_widom,T_widom = res
     return T_widom,exp(log_v_widom)
 end
@@ -138,14 +138,14 @@ The CIIC represents points of maximum isobaric heat capacity (Cp) along isotherm
 Widom lines which represent maxima of Cp along isobars.
 
 # Arguments
-- `model`: Thermodynamic model used for calculations
-- `T`: Temperature at which to calculate the CIIC pressure
-- `p0`: Optional initial pressure guess. If not provided, a default value will be used
-- `v0`: Optional initial volume guess. If not provided, a default value will be used
+- `model`: Thermodynamic model used for calculations.
+- `T`: Temperature at which to calculate the CIIC pressure `[K]`.
+- `p0`: Optional initial pressure guess `[Pa]`. If not provided, a default value will be used.
+- `v0`: Optional initial volume guess `[m³]`. If not provided, a default value will be used.
 
 # Returns
-- `p_ciic`: Pressure at the CIIC point for the specified temperature
-- `v_ciic`: Volume at the CIIC point
+- `p_ciic`: Pressure at the CIIC point for the specified temperature `[Pa]`.
+- `v_ciic`: Volume at the CIIC point `[m³]`.
 
 # Example
 ```julia
@@ -196,14 +196,14 @@ The CIIC represents points of maximum isobaric heat capacity (Cp) along isotherm
 Widom lines which represent maxima of Cp along isobars.
 
 # Arguments
-- `model`: Thermodynamic model used for calculations
-- `p`: Pressure at which to calculate the CIIC temperature
-- `T0`: Optional initial temperature guess. If not provided, a default value will be used
-- `v0`: Optional initial volume guess. If not provided, a default value will be used
+- `model`: Thermodynamic model used for calculations.
+- `p`: Pressure at which to calculate the CIIC temperature `[Pa]`.
+- `T0`: Optional initial temperature guess `[K]`. If not provided, a default value will be used.
+- `v0`: Optional initial volume guess `[m³]`. If not provided, a default value will be used.
 
 # Returns
-- `T_ciic`: Temperature at the CIIC point for the specified pressure
-- `v_ciic`: Volume at the CIIC point
+- `T_ciic`: Temperature at the CIIC point for the specified pressure `[K]`.
+- `v_ciic`: Volume at the CIIC point `[m³]`.
 
 # Example
 ```julia
@@ -231,9 +231,9 @@ function ciic_temperature(model,p;T0 = nothing,v0 = nothing)
     end
 
     lb_v = lb_volume(model,_T0,SA[1.0])
-    scale = p*p/_T0/lb_volume(model,_T0,SA[1.0])
+    scale = p*p/_T0/lb_v
     #P*P/(T*v)
-    function f_ciic(x::AbstractVector)
+    function f_ciic_vec(x::AbstractVector)
         v,T = exp(x[1]),x[2]
         Cₚ(∂v) = VT_isobaric_heat_capacity(model,∂v,T,SA[1.0])
         fp(∂v) = pressure(model,∂v,T,SA[1.0])
@@ -247,13 +247,13 @@ function ciic_temperature(model,p;T0 = nothing,v0 = nothing)
     #we do a refinement of the initial value first. it improves convergence near the critical point
     function f_ciic(T)
         v = volume(model,p,T,phase = :l,vol0 = _v0)
-        return f_ciic(SVector(log(v),T))[1]
+        return f_ciic_vec(SVector(log(v),T))[1]
     end
     prob = Roots.ZeroProblem(f_ciic,_T0)
     _T00 = Roots.solve(prob,Roots.Order2(),atol = 1e-1)
     _v00 = volume(model,p,_T00,phase = :l, vol0 = _v0)
 
-    res = Solvers.nlsolve2(f_ciic,SVector(log(_v00),_T00),Solvers.Newton2Var())
+    res = Solvers.nlsolve2(f_ciic_vec,SVector(log(_v00),_T00),Solvers.Newton2Var())
     v_ciic,T_ciic = exp(res[1]),res[2]
     return T_ciic,v_ciic
 end

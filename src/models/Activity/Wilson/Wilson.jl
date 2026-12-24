@@ -30,15 +30,15 @@ export Wilson
 - `Tc`: Single Parameter (`Float64`) - Critical Temperature `[K]`
 - `Pc`: Single Parameter (`Float64`) - Critical Pressure `[Pa]`
 - `acentricfactor`: Single Parameter (`Float64`) - Acentric Factor
-- `Mw`: Single Parameter (`Float64`) - Molecular Weight `[g/mol]`
-- `g`: Pair Parameter (`Float64`, asymetrical, defaults to `0`) - Interaction Parameter
+- `Mw`: Single Parameter (`Float64`) - Molecular Weight `[g·mol⁻¹]`
+- `g`: Pair Parameter (`Float64`, asymetrical, defaults to `0`) - Binary Interaction Parameter
 
 ## model parameters
 - `Tc`: Single Parameter (`Float64`) - Critical Temperature `[K]`
 - `Pc`: Single Parameter (`Float64`) - Critical Pressure `[Pa]`
 - `ZRA`: Single Parameter (`Float64`) - Rackett compresibility factor
-- `Mw`: Single Parameter (`Float64`) - Molecular Weight `[g/mol]`
-- `g`: Pair Parameter (`Float64`, asymetrical, defaults to `0`) - Interaction Parameter
+- `Mw`: Single Parameter (`Float64`) - Molecular Weight `[g·mol⁻¹]`
+- `g`: Pair Parameter (`Float64`, asymetrical, defaults to `0`) - Binary Interaction Parameter
 
 ## Input models
 - `puremodel`: model to calculate pure pressure-dependent properties
@@ -103,14 +103,14 @@ function Wilson(components;
     ZRA.values .*= -0.08775
     ZRA.values .+= 0.29056
     
-    _puremodel = init_puremodel(puremodel,components,pure_userlocations,verbose)
+    _puremodel = init_puremodel(puremodel,formatted_components,pure_userlocations,verbose)
     packagedparams = WilsonParam(g,Tc,pc,ZRA,Mw)
     references = String["10.1021/ja01056a002"]
     model = Wilson(formatted_components,packagedparams,_puremodel,references)
     set_reference_state!(model,reference_state,verbose = verbose)
     return model
 end
-
+#=
 function activity_coefficient(model::WilsonModel,p,T,z)
     return activity_coefficient_wilson(model,p,T,z)
 end
@@ -121,24 +121,17 @@ function activity_coefficient_wilson(model::WilsonModel,p,T,z,Vi = wilson_volume
     lnγ = 1 .- log.(sum(x[i]*Λ[:,i] for i ∈ @comps)) .-sum(x[j] .*Λ[j,:] ./(sum(x[i]*Λ[j,i] for i ∈ @comps)) for j ∈ @comps)
     return exp.(lnγ)
 end
+=#
 
-function excess_gibbs_free_energy(model::WilsonModel,p,T,z)
-    excess_g_wilson(model::WilsonModel,p,T,z)
-end
+excess_gibbs_free_energy(model::WilsonModel,p,T,z) = excess_g_wilson(model::WilsonModel,p,T,z)
 
-function excess_g_res(model::WilsonModel,p,T,z)
-    excess_g_res_wilson(model,p,T,z)
-end
+excess_g_res(model::WilsonModel,p,T,z) = excess_g_res_wilson(model,p,T,z)
+excess_g_comb(model::WilsonModel,p,T,z) = excess_g_comb(model,p,T,z,wilson_volume(model,T))
+excess_g_comb(model::WilsonModel,p,T,z,V) = Rgas(model)*T*gE_rt_FH(z,V)
 
 function excess_g_res_wilson(model::WilsonModel,p,T,z,V = wilson_volume(model,T))
     g_E = excess_g_wilson(model,p,T,z,V)
-    g_comb = zero(g_E)
-    zV = dot(z,V)
-    zVinv = 1/zV
-    for i in 1:length(model)
-        g_comb += z[i]*(log(V[i]*zVinv))
-    end
-    g_comb = g_comb*Rgas(model)*T
+    g_comb = excess_g_comb(model,p,T,z,V)
     return g_E - g_comb
 end
 
@@ -147,20 +140,22 @@ function excess_g_wilson(model::WilsonModel,p,T,z,V = wilson_volume(model,T))
     _0 = zero(T+first(z))
     n = sum(z)
     invn = 1/n
-    invRT = 1/(R̄*T)
+    #1/RT for normal wilson, 1/T for tcPRWilsonRes
+    f = wilson_inv_scale(model,T)
     res = _0
     for i ∈ @comps
         ∑xΛ = _0
         xi = z[i]*invn
         for j ∈ @comps
-            Λij = exp(-g[i,j]*invRT)*V[j]/V[i]
-
+            Λij = exp(-g[i,j]*f)*V[j]/V[i]
             ∑xΛ += Λij*z[j]*invn
         end
         res += xi*log(∑xΛ)
     end
     return -n*res*R̄*T
 end
+
+wilson_inv_scale(model::WilsonModel,T) = 1/(Rgas(model)*T)
 
 function wilson_volume(model::Wilson,T)
     #a^b^c is too slow to be done on a quadratic loop

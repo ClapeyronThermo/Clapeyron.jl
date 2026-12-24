@@ -33,14 +33,14 @@ export vdW
 ## Input parameters
 - `Tc`: Single Parameter (`Float64`) - Critical Temperature `[K]`
 - `Pc`: Single Parameter (`Float64`) - Critical Pressure `[Pa]`
-- `Mw`: Single Parameter (`Float64`) - Molecular Weight `[g/mol]`
-- `k`: Pair Parameter (`Float64`) (optional)
+- `Mw`: Single Parameter (`Float64`) - Molecular Weight `[g·mol⁻¹]`
+- `k`: Pair Parameter (`Float64`) (optional) - Binary Interaction Parameter (no units)
 - `l`: Pair Parameter (`Float64`) (optional)
 
 ## Model Parameters
 - `Tc`: Single Parameter (`Float64`) - Critical Temperature `[K]`
 - `Pc`: Single Parameter (`Float64`) - Critical Pressure `[Pa]`
-- `Mw`: Single Parameter (`Float64`) - Molecular Weight `[g/mol]`
+- `Mw`: Single Parameter (`Float64`) - Molecular Weight `[g·mol⁻¹]`
 - `a`: Pair Parameter (`Float64`)
 - `b`: Pair Parameter (`Float64`)
 
@@ -53,7 +53,7 @@ export vdW
 
 ## Description
 
-van der Wals Equation of state.
+Van der Waals Equation of state.
 
 ```
 P = RT/(V-Nb) + a•α(T)/V²
@@ -86,14 +86,14 @@ model = vdW(["neon","hydrogen"];
                         Pc = [2679000, 1296400],
                         Mw = [20.17, 2.],
                         acentricfactor = [-0.03,-0.21]
-                        k = [0. 0.18; 0.18 0.], #k,l can be ommited in single-component models.
+                        k = [0. 0.18; 0.18 0.], #k,l can be omitted in single-component models.
                         l = [0. 0.01; 0.01 0.])
                     )
 ```
 
 ## References
 
-1. van der Waals JD. Over de Continuiteit van den Gasen Vloeistoftoestand. PhD thesis, University of Leiden; 1873
+1. Van der Waals JD. Over de Continuiteit van den Gasen Vloeistoftoestand. PhD thesis, University of Leiden; 1873
 
 """
 vdW
@@ -118,13 +118,13 @@ function vdW(components;
     params = getparams(formatted_components, ["properties/critical.csv", "properties/molarmass.csv","SAFT/PCSAFT/PCSAFT_unlike.csv"];
                         userlocations = userlocations,
                         verbose = verbose,
-                        ignore_missing_singleparams = __ignored_crit_params(alpha))
+                        ignore_missing_singleparams = ["Vc","acentricfactor"])
 
     model = CubicModel(vdW,params,formatted_components;
                         idealmodel,alpha,mixing,activity,translation,
                         userlocations,ideal_userlocations,alpha_userlocations,activity_userlocations,mixing_userlocations,translation_userlocations,
                         reference_state, verbose)
-    
+
     k = get(params,"k",nothing)
     l = get(params,"l",nothing)
     recombine_cubic!(model,k,l)
@@ -143,6 +143,8 @@ function a_res(model::vdWModel, V, T, z,_data = data(model,V,T,z))
     #
     #return -log(V-n*b̄) - ā*n/(R̄*T*V) + log(V)
 end
+
+#! format: off
 
 const vdW_p = Solvers.ChebyshevRange(
     (0.02962962962962963,0.03796296296296296,0.0462962962962963,0.06296296296296297,0.0962962962962963,0.16296296296296295,0.2962962962962963),
@@ -209,6 +211,6 @@ const vdW_vl = Solvers.ChebyshevRange(
     [0.33372633790262984,-0.0002626883492755708,-5.29284541328362e-05,-2.2974444177099873e-05,-1.2993976963245751e-05,-8.462102700595303e-06,-6.027003266417114e-06,-4.5715123450466855e-06,-3.63574215444043e-06,-3.001990554286904e-06,-2.5563835181763306e-06,-2.2347435701189355e-06,-1.9987819929248585e-06,-1.8246487468939754e-06,-1.6970267719754184e-06,-1.6059148805584733e-06,-1.544804257274518e-06,-1.5096230361819063e-06,-7.490669524691518e-07])
 )
 
-_cheb_vlsat(model::vdW) = vdW_vl
-_cheb_vvsat(model::vdW) = vdW_vv
-_cheb_psat(model::vdW) = vdW_p
+SuperAncillaries.data(::vdW,::typeof(saturation_pressure)) = (vdW_p,vdW_vl,vdW_vv),true
+SuperAncillaries.saturation_pressure(model::vdW,T,method::SuperAncSaturation) = cubic_superanc_saturation_pressure(model,T,method.data)
+SuperAncillaries.saturation_temperature(model::vdW,p,method::SuperAncSaturation) = cubic_superanc_saturation_temperature(model,p,method.data)

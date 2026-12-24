@@ -1,5 +1,3 @@
-const FIJ_TYPE = Clapeyron.PairParameter{Float64, SparseArrays.SparseMatrixCSC{Float64, Int64}}
-
 #= in structs.jl
 struct EmpiricDepartureValues <: MultiParameterParam
     polexpgauss::PolExpGaussTerm
@@ -10,15 +8,15 @@ __type_string(ℙ::Type{EmpiricDepartureValues}) = "Departure"
 
 #for showing in SparseMatrix context.
 Base.zero(x::EmpiricDepartureValues) = zero(typeof(x))
-Base.zero(::Type{EmpiricDepartureValues}) = EmpiricDepartureValues(0.,Float64[],Float64[],Int[],Int[])
+Base.zero(::Type{EmpiricDepartureValues}) = EmpiricDepartureValues(PolExpGaussTerm(),0.0)
 Base.iszero(x::EmpiricDepartureValues) = iszero(x.F)
-
+ 
 #for deleting a departure model
 Base.convert(::Type{EmpiricDepartureValues},::Nothing) = zero(EmpiricDepartureValues)
 function Base.show(io::IO,x::EmpiricDepartureValues) 
-    print(io,"aij(")
+    print(io,"aᵢⱼ(")
     Fij = x.F
-    Fij != 0 && print(io,"F=$Fij,")
+    Fij != 0 && print(io,"F = $Fij, ")
     term = x.polexpgauss
     k_pol,k_exp,k_gauss = term.iterators
     l_pol,l_exp,l_gauss = length(k_pol),length(k_exp),length(k_gauss)
@@ -28,7 +26,7 @@ function Base.show(io::IO,x::EmpiricDepartureValues)
     l_pol != 0 && (push!(text,"pow"),push!(vals,l_pol))
     l_exp != 0 &&  (push!(text,"exp"),push!(vals,l_exp))
     l_gauss != 0 && (push!(text,"gauss"),push!(vals,l_gauss))
-    show_pairs(io,text,vals,"=",quote_string = false,pair_separator = ", ",)
+    show_pairs(io,text,vals," = ",quote_string = false,pair_separator = ", ",)
     print(io,")")
 end
 
@@ -37,7 +35,7 @@ end
 
 Creates a departure model for use in a `MultiFluid` model with `EmpiricDeparture`.
 
-If `data` is a `String` and starts with `{` or `[`, it will be recognized as JSON text. the text will be parsed as a file location otherwise. 
+If `data` is a `String` and starts with `{` or `[`, it will be recognized as JSON text. The text will be parsed as a file location otherwise. 
 You can pass a `Dict` or `NamedTuple` if you want to skip the JSON parsing.
 
 ## Examples
@@ -62,13 +60,13 @@ function create_departure(x,F = 1.0;verbose = false)
     X = typeof(x)
     if X <: AbstractString
         if first(x) in ('{','[') #inline JSON
-            data = JSON3.read(x)
+            data = JSON.parse(x; dicttype=Dict{Symbol,Any})
             return create_departure(data,F;verbose = verbose)
         else #location
             paths = flattenfilepaths(String[],x)
             length(paths) != 1 && throw(error("multiple files detected for $x"))
             json_string = read(only(path), String)
-            data = JSON3.read(json_string)
+            data = JSON.parse(json_string; dicttype=Dict{Symbol,Any})
             return create_departure(data,F;verbose = verbose)
         end 
     else
@@ -92,8 +90,8 @@ EmpiricDeparture <: MultiFluidDepartureModel
 
 ## Input parameters
 none
-- `F`: Pair Parameter (`Float64`) - binary interaction parameter (no units)
-- `parameters`: Pair Parameter (`String`) - JSON data containing the departure terms for the binary pair
+- `F`: Pair Parameter (`Float64`) - Binary Interaction Parameter (no units).
+- `parameters`: Pair Parameter (`String`) - JSON data containing the departure terms for the binary pair.
 
 ## Description
 
@@ -118,7 +116,7 @@ function transform_params(::Type{EmpiricDeparture},params,components,verbose)
     F = params["F"]
     s1,s2 = size(F.values)
     𝕊 = sparse((!).(raw_parameters.ismissingvalues))
-    dropzeros!(𝕊)
+    SparseArrays.dropzeros!(𝕊)
     parsed_parameters = SparseMatrixCSC{EmpiricDepartureValues,Int}(𝕊.m, 𝕊.n, 𝕊.colptr, 𝕊.rowval, similar(𝕊.nzval,EmpiricDepartureValues))
     #parse JSON string to create EmpiricDepartureValues
     for i in 1:s1
@@ -172,7 +170,7 @@ end
 """
     departure_functions(model::MultiFluid)
 
-if the model is using a `EmpiricDeparture` departure model, return the matrix of departure functions. you can set a departure in the following way:
+If the model is using a `EmpiricDeparture` departure model, return the matrix of departure functions. You can set a departure in the following way:
 
 ```
 using CoolProp #load CoolProp models

@@ -20,8 +20,8 @@ export Schreckenberg
          verbose::Bool=false)
 
 ## Input parameters
-- `d_T::Float64`: Single Parameter - Temperature dependent dielectric constant `[-]`
-- `d_V::Float64`: Single Parameter - Volume dependent dielectric constant `[-]`
+- `d_T::Float64`: Single Parameter - Temperature dependent parameter `[K]`
+- `d_V::Float64`: Single Parameter - Volume dependent parameter `[m³·mol⁻¹]`
 
 ## Description
 This function is used to create a Schreckenberg model. The Schreckenberg term estimates the dielectric constant for a mixture of solvents.
@@ -29,10 +29,12 @@ This function is used to create a Schreckenberg model. The Schreckenberg term es
 ## References
 1. Schreckenberg, J., Dufal, S., Haslam, A.J., Adjiman, C.S., Jackson, G., Galindo, A. (2014). Modelling of the thermodynamic and solvation properties of electrolyte solutions with the statistical associating fluid theory for potentials of variable range. Molecular Physics, 112(17), 2339-2364.
 """
-function Schreckenberg(solvents,ions; userlocations::Vector{String}=String[], verbose::Bool=false)
-    components = deepcopy(ions)
-    prepend!(components,solvents)
-    components = format_components(components)
+function Schreckenberg(solvents,ions; userlocations=String[], verbose::Bool=false)
+    solvents = format_components(solvents)
+    ions = format_components(ions)
+    components = vcat(solvents, ions)
+
+    userlocations = normalize_userlocations(userlocations)
 
     params = getparams(components, ["Electrolytes/RSP/Schreckenberg.csv"]; userlocations=userlocations, verbose=verbose, ignore_missing_singleparams=["d_T","d_V"])
     d_T = params["d_T"]
@@ -46,29 +48,29 @@ function Schreckenberg(solvents,ions; userlocations::Vector{String}=String[], ve
 end
 
 function dielectric_constant(model::SchreckenbergModel, V, T, z, Z)
-        d_T = model.params.d_T.values
-        d_V = model.params.d_V.values
-        ineutrals = @ineutral()
-        if all(!iszero,Z)
-            return zero(Base.promote_eltype(model,V,T,z))
-        end
+    d_T = model.params.d_T.values
+    d_V = model.params.d_V.values
+    ineutrals = @ineutral()
+    if all(!iszero,Z)
+        return zero(Base.promote_eltype(model,V,T,z))
+    end
 
-        n_solv = sum(z[i] for i ∈ ineutrals)
-        ρ_solv = n_solv / V
-        d̄ = zero(Base.promote_eltype(model,T,z))
+    n_solv = sum(z[i] for i ∈ ineutrals)
+    ρ_solv = n_solv / V
+    d̄ = zero(Base.promote_eltype(model,T,z))
 
-        for i ∈ ineutrals
-            di = d_V[i]*(d_T[i]/T - 1)
-            dij,zi = di,z[i]
-            d̄ += dij*zi*zi
-            for j in ineutrals
-                if j != i
-                    dj = d_V[j]*(d_T[j]/T-1)
-                    dij,zj = 0.5*(di+dj),z[j]
-                    d̄ += dij*zi*zj
-                end
+    for i ∈ ineutrals
+        di = d_V[i]*(d_T[i]/T - 1)
+        dij,zi = di,z[i]
+        d̄ += dij*zi*zi
+        for j in ineutrals
+            if j != i
+                dj = d_V[j]*(d_T[j]/T-1)
+                dij,zj = 0.5*(di+dj),z[j]
+                d̄ += dij*zi*zj
             end
         end
+    end
     d̄ = d̄/(n_solv*n_solv)
     return 1+ρ_solv*d̄
 end

@@ -4,16 +4,19 @@ import Clapeyron
 const C = Clapeyron
 const ES = EoSSuperancillaries
 #(:PCSAFT,:PCPSAFT,:QPCPSAFT),
-const SuperancPCSAFT = Union{C.PCSAFT,C.PCPSAFT,C.QPCPSAFT,C.pharmaPCSAFT}
+const SuperancPCSAFT = Union{C.PCSAFT,C.PCPSAFT,C.QPCPSAFT,C.pharmaPCSAFT,C.iPCSAFT}
 
 function can_superanc(model::SuperancPCSAFT)
     val = true
-    val = val & (length(model.params.epsilon_assoc.values.values) == 0)
+    val = val & iszero(length(model.params.epsilon_assoc.values.values))
     if hasfield(typeof(model.params),:dipole)
         val = val & all(iszero,model.params.dipole.values)
     end
-    return val && C.SUPERANC_ENABLED[]
+    return val
 end
+
+pcsaft_translation(model) = zero(eltype(model))
+pcsaft_translation(model::C.iPCSAFT) = model.params.v_shift.values[1]
 
 function Δσ(model,T)
     if model isa C.pharmaPCSAFT
@@ -32,6 +35,7 @@ function get_pcsaft_consts(model)
     return m,ϵ,σ
 end
 
+#=
 function C.x0_sat_pure(model::SuperancPCSAFT,T,crit = nothing)
     if !can_superanc(model)
         if crit === nothing
@@ -78,92 +82,77 @@ function C.x0_sat_pure(model::SuperancPCSAFT,T,crit = nothing)
         return N_Aσ3/ρ̃l,N_Aσ3/ρ̃v
     end
 end
+=#
+struct SuperAncPCSAFTViaEoSAncillaries end
 
-function C.x0_crit_pure(model::SuperancPCSAFT)
-    if !can_superanc(model) 
-        lb_v = C.lb_volume(model)
-        return (2.0*oneunit(lb_v), log10(lb_v/0.3))
-    end
-    m,ϵ,σ = get_pcsaft_consts(model)
-    if 1.0 <= m <= 64.0
-        Tc = ES.pcsaft_tc(m,ϵ)
-        vc = ES.pcsaft_vc(m,σ + Δσ(model,Tc))
-        return Tc/ϵ,log10(vc)
-    else
-        lb_v = C.lb_volume(model)
-        return (2.0*oneunit(lb_v), log10(lb_v/0.3))
-    end
-end
+C.SuperAncillaries.data(model::SuperancPCSAFT,::typeof(C.saturation_pressure)) = SuperAncPCSAFTViaEoSAncillaries(),can_superanc(model)
 
-function C.crit_pure(model::SuperancPCSAFT)
-    can_superanc(model) || return C.crit_pure(model,C.x0_crit_pure(model))
-    m,ϵ,σ = get_pcsaft_consts(model)
-    if 1.0 <= m <= 64.0 && eltype(model) === Float64
-        Tc = ES.pcsaft_tc(m,ϵ)
-        vc = ES.pcsaft_vc(m,σ + Δσ(model,Tc))
-        pc = C.pressure(model,vc,Tc)
-        return Tc,pc,vc
-    else
-        return C.crit_pure(model,C.x0_crit_pure(model))
-    end
-end
 
-function C.x0_psat(model::SuperancPCSAFT,T,crit = nothing)
-    can_superanc(model) || return C.x0_psat(model, T, nothing)
-    m,ϵ,σ = get_pcsaft_consts(model)
-    if 1.0 <= m <= 64.0
-        vl = ES.pcsaft_vlsat(T,m,ϵ,σ)
-        return C.pressure(model,vl,T)
-    else
-        return C.x0_psat(model, T, crit)
-    end
-end
-
-function C.saturation_pressure_impl(model::SuperancPCSAFT,T,method::C.SuperAncSaturation)
-    _0 = zero(T + 1.0 + oneunit(eltype(model)))
-    nan = _0/_0
-    fail = (nan,nan,nan)
-    can_superanc(model) || return fail
+function C.SuperAncillaries.saturation_pressure(model::SuperancPCSAFT,T,method::C.SuperAncSaturation)
     m,ϵ,σ = get_pcsaft_consts(model)
     σ += Δσ(model,T)
-    vl,vv = ES.pcsaft_vsat(T,m,ϵ,σ)
+    T̃ = T/ϵ
+    θ,status = ES.pcsaft_theta(T̃,m)
+    if status !== :inrange
+        nan = oftype(θ,NaN)
+        return nan,nan,nan
+    end
+    c = pcsaft_translation(model)
+    ρ̃l,ρ̃v = ES.pcsaft_rhosat_reduced(θ,m)
+    N_Aσ3 = C.N_A*σ*σ*σ
+    vl,vv = N_Aσ3/ρ̃l + c ,N_Aσ3/ρ̃v + c
     p = C.pressure(model,vv,T)
     return p,vl,vv
 end
 
-const SuperancCubic = Union{C.vdW,C.PR,C.RK}
 
-function can_superanc(model::SuperancCubic)
-    return C.SUPERANC_ENABLED[]
-end
+function C.SuperAncillaries.saturation_temperature(model::SuperancPCSAFT,p,method::C.SuperAncSaturation)
+    m,ϵ,σ0 = get_pcsaft_consts(model)
+    m⁻¹ = 1/m
 
-function C.x0_sat_pure(model::SuperancCubic,T,crit = nothing)
-    if !can_superanc(model) 
-        _,vl,vv = C.x0_sat_pure_crit(model,T,C.crit_pure(model))
-        return vl,vv
-    end
-    a,b,c = C.cubic_ab(model,1e-3,T,C.SA[1.0])
-    ac,bc = model.params.a[1],model.params.b[1]
-    _0 = zero(a)
-    Tc = model.params.Tc.values[1]
-    if T > Tc
-        nan = _0/_0
-        return nan,nan
-    end
-    T̃ = T*C.Rgas(model)*b/a
-    T̃c = Tc*C.Rgas(model)*bc/ac
-    T̃ < 0.1*T̃c && return C.x0_sat_pure_cubic_ab(model,T)
-    if model isa C.vdW
-        return ES.vdw_vsat(T,a,b) .- c
-    elseif model isa C.RK
-        return ES.rk_vsat(T,a,b) .- c
-    else #model isa C.PR
-        return ES.pr_vsat(T,a,b) .- c
-    end
-end
+    tc_anc,rhoc_anc = C.SuperAncillaries.data(model,C.crit_pure)
+    ρ̃c = C.Solvers.cheb_eval(rhoc_anc,m⁻¹)
+    T̃c = C.Solvers.cheb_eval(tc_anc,m⁻¹)
 
-function __init__()
-    C.use_superancillaries!(true)
+    #the segment diameter correction is temperature dependent, evaluate it at the critical temperature
+    Tc = T̃c*ϵ
+    σ = σ0 + Δσ(model,Tc)
+    N_Aσ3 = C.N_A*σ*σ*σ
+
+    c = pcsaft_translation(model)
+    vc =  N_Aσ3/ρ̃c
+    Pc = C.pressure(model,vc - c,Tc)
+    nan = oftype(Pc,NaN)
+    Pc < p && return nan,nan,nan
+
+    T̃min = T̃c*exp(-2.20078778)*m⁻¹^-0.37627892
+    Tlo = T̃min*ϵ
+    ρ̃l_lo = ES._pcsaft_rholsat(zero(Pc),m⁻¹)
+    vl_lo = N_Aσ3/ρ̃l_lo
+    plo = C.pressure(model,vl_lo - c,Tlo)
+    plo > p && return nan,nan,nan
+    ps = N_Aσ3/(C.Rgas(model)*ϵ)
+    p̄ = p*ps
+    
+    #solve: find theta such as pressure(model,superancillary(v),T) == p_obj
+    function f0(θ)
+        ρ̃vi = ES._pcsaft_rhovsat(θ,m⁻¹)
+        vli = N_Aσ3/ρ̃vi
+        T̃i = T̃min + θ*(T̃c - T̃min)
+        Ti = T̃i*ϵ
+        p̄_i = C.pressure(model,vli - c,Ti)*ps
+        return p̄ - p̄_i 
+    end
+
+    _0 = zero(p̄)
+
+    prob = C.Roots.ZeroProblem(f0,_0,one(_0))
+    θ_sol = C.Roots.solve(prob)
+    ρ̃l,ρ̃v = ES.pcsaft_rhosat_reduced(θ_sol,m)
+    vl,vv = N_Aσ3/ρ̃l,N_Aσ3/ρ̃v
+    T̃ = T̃min + θ_sol*(T̃c - T̃min)
+    T = T̃*ϵ
+    return T,vl - c,vv - c
 end
 
 end #module

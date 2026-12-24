@@ -7,7 +7,7 @@ CurrentModule = Clapeyron
 Within `Clapeyron`, we provide a few methods which we use to obtain thermodynamic properties (you can find out more details on how we implement these methods in our background information):
 
 - `[volume(model, p, T, z)](@ref Clapeyron.volume)`: Obtains the volume of a system at a given temperature, pressure and composition.
-  If the phase is unknown, it will find the vapour and liquid roots and return the one that minimises the Gibbs free energy.
+  If the phase is unknown, it will find the vapour and liquid roots and return the one that minimises the Gibbs energy.
   This function is called by all of our bulk property methods.
 - `[saturation_pressure(model, T)](@ref Clapeyron.saturation_pressure)`: Obtains the saturation pressures and volumes for a pure species.
 - `[crit_pure(model)](@ref Clapeyron.crit_pure)`: Obtains the critical point for a pure species.
@@ -23,7 +23,7 @@ If you are experiencing issues with our `saturation_pressure` method specificall
 ```julia
 function Clapeyron.x0_sat_pure(model::PCSAFTModel,T,z=SA[1.0])
   # Obtain the volume lower bound for that particular system
-  Vlb = lb_volume(model,z)*one(T)
+  Vlb = lb_volume(model,T,z)*one(T)
 
   # Relative to the lower bound, define your initial guesses.
   return Vlb*1.5,Vlb*100
@@ -80,7 +80,7 @@ end
 ```
 
 You can now call `saturation_pressure(model,T,method)` where `method = DirectAntoine(A,B,C)`.
-At the moment, the default algorithm iterates directly over volumes ([`ChemPotVSaturation`](@ref)), but we also have saturation via isofugacity ([`IsofugacitySaturation`](@ref)) and superancillaries for cubics ([`SuperAncSaturation`](@ref)).
+At the moment, the default algorithm iterates directly over volumes ([`ChemPotVSaturation`](@ref)), but we also have saturation via isofugacity ([`IsoFugacitySaturation`](@ref)) and superancillaries for cubics ([`SuperAncSaturation`](@ref)).
 The same thing can be done with `saturation_temperature`.
 
 ## Custom TP-Flash solver
@@ -102,11 +102,11 @@ end
 function Clapeyron.tp_flash_impl(model::EoSModel,p,T,z,method::MyRachfordRice)
   # perform Rachford–Rice,returns x, y, α₀
   # ...
-  X = vcat(x',y')
-  n = X.*[1-α₀
-                α₀]  .* sum(z)
-  g = (gibbs_free_energy(model,p,T,x)*(1-α₀)+gibbs_free_energy(model,p,T,y)*α₀)/R̄/T
-  return X,n,g
+
+  #empty volumes for now.
+  vx = 0.0
+  vy = 0.0
+  return Clapeyron.FlashResult([x,y],[1 - α₀,α₀],[vx,vy],Clapeyron.FlashData(p,T))
 end
 ```
 

@@ -11,15 +11,15 @@
         verbose::Bool = false)
 
 ## Description
-This function is used to create an SAFT-gammaE Mie model which is a combination of the SAFT-gamma Mie, MSA and Born models.
+This function is used to create an SAFT-gamma-E Mie model which is a combination of the SAFT-gamma Mie, MSA and Born models.
 
 ## Input parameters
-### SAFT-VR Mie Parameters
-- `Mw`: Single Parameter (`Float64`) - Molecular Weight `[g/mol]`
+### SAFT-gamma-Mie Parameters
+- `Mw`: Single Parameter (`Float64`) - Molecular Weight `[g·mol⁻¹]`
 - `vst`: Single Parameter (`Float64`) - Number of segments (no units)
 - `S`: Single Parameter (`Float64`) - Shape factor for segment (no units)
-- `sigma`: Single Parameter (`Float64`) - Segment Diameter [`A°`]
-- `epsilon`: Single Parameter (`Float64`) - Reduced dispersion energy  `[K]`
+- `sigma`: Single Parameter (`Float64`) - Segment Diameter `[Å]`
+- `epsilon`: Single Parameter (`Float64`) - Reduced dispersion energy `[K]`
 - `lambda_a`: Pair Parameter (`Float64`) - Atractive range parameter (no units)
 - `lambda_r`: Pair Parameter (`Float64`) - Repulsive range parameter (no units)
 - `epsilon_assoc`: Association Parameter (`Float64`) - Reduced association energy `[K]`
@@ -44,8 +44,10 @@ function SAFTgammaEMie(solvents,ions;
     neutralmodel = SAFTgammaMie,
     ionmodel = GCMSABorn,
     RSPmodel = Schreckenberg,
-    userlocations = String[], 
-    ideal_userlocations=String[],
+    charge = String[], 
+    ideal_userlocations = String[],
+    neutralmodel_userlocations = String[],
+    ionmodel_userlocations = String[],
     RSPmodel_userlocations = String[],
     assoc_options = AssocOptions(),
     reference_state = nothing,
@@ -53,7 +55,7 @@ function SAFTgammaEMie(solvents,ions;
 
     return ESElectrolyte(solvents,ions;
     idealmodel,neutralmodel,ionmodel,RSPmodel,
-    userlocations,ideal_userlocations,RSPmodel_userlocations,assoc_options,reference_state,verbose)
+    charge,ideal_userlocations,neutralmodel_userlocations,ionmodel_userlocations,RSPmodel_userlocations,assoc_options,reference_state,verbose)
     
 end
 

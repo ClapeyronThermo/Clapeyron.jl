@@ -15,7 +15,7 @@ end
 
 struct gcsPCSAFT{I,T} <: gcsPCSAFTModel
     components::Vector{String}
-    groups::GroupParam
+    groups::GroupParam{T}
     sites::SiteParam
     params::gcsPCSAFTParam{T}
     idealmodel::I
@@ -24,11 +24,17 @@ struct gcsPCSAFT{I,T} <: gcsPCSAFTModel
     references::Array{String,1}
 end
 
+function gcsPCSAFT(comps,groups,sites,params,idealmodel,pcsaftmodel,assoc,refs)
+    T = eltype(params)
+    I = typeof(idealmodel)
+    return gcsPCSAFT{I,T}(comps,groups,sites,params,idealmodel,pcsaftmodel,assoc,refs)
+end
+
 export gcsPCSAFT
 
 """
     gcsPCSAFT <: PCSAFTModel
-    gcsPCSAFT(components; 
+    gcsPCSAFT(components;
     idealmodel = BasicIdeal,
     userlocations = String[],
     ideal_userlocations = String[],
@@ -37,20 +43,20 @@ export gcsPCSAFT
     assoc_options = AssocOptions())
 
 ## Input parameters
-- `Mw`: Single Parameter (`Float64`) - Molecular Weight `[g/mol]`
+- `Mw`: Single Parameter (`Float64`) - Molecular Weight `[g·mol⁻¹]`
 - `m`: Single Parameter (`Float64`) - Number of segments (no units)
-- `sigma`: Single Parameter (`Float64`) - Segment Diameter [`A°`]
-- `epsilon`: Single Parameter (`Float64`) - Reduced dispersion energy  `[K]`
-- `k`: Pair Parameter (`Float64`) - Binary Interaction Paramater (no units)
+- `sigma`: Single Parameter (`Float64`) - Segment Diameter `[Å]`
+- `epsilon`: Single Parameter (`Float64`) - Reduced dispersion energy `[K]`
+- `k`: Pair Parameter (`Float64`) - Binary Interaction Parameter (no units). Interaction parameter is component-based.
 - `epsilon_assoc`: Association Parameter (`Float64`) - Reduced association energy `[K]`
-- `bondvol`: Association Parameter (`Float64`) - Association Volume `[m^3]`
+- `bondvol`: Association Parameter (`Float64`) - Association Volume `[m³]`
 ## Model Parameters
-- `Mw`: Single Parameter (`Float64`) - Molecular Weight `[g/mol]`
+- `Mw`: Single Parameter (`Float64`) - Molecular Weight `[g·mol⁻¹]`
 - `segment`: Single Parameter (`Float64`) - Number of segments (no units)
 - `sigma`: Pair Parameter (`Float64`) - Mixed segment Diameter `[m]`
 - `epsilon`: Pair Parameter (`Float64`) - Mixed reduced dispersion energy`[K]`
 - `epsilon_assoc`: Association Parameter (`Float64`) - Reduced association energy `[K]`
-- `bondvol`: Association Parameter (`Float64`) - Association Volume
+- `bondvol`: Association Parameter (`Float64`) - Association Volume `[m³]`
 ## Input models
 - `idealmodel`: Ideal Model
 ## Description
@@ -68,52 +74,83 @@ function gcsPCSAFT(components;
     reference_state = nothing,
     verbose = false,
     assoc_options = AssocOptions())
-    
+
     groups = GroupParam(components,["SAFT/PCSAFT/gcsPCSAFT/gcsPCSAFT_groups.csv"]; group_userlocations = group_userlocations,verbose = verbose)
-    gc_params = getparams(groups, ["SAFT/PCSAFT/gcsPCSAFT/","properties/molarmass_groups.csv"]; userlocations = userlocations, verbose = verbose)
+    params = getparams(groups, ["SAFT/PCSAFT/gcsPCSAFT/","properties/molarmass_groups.csv"]; userlocations = userlocations, verbose = verbose)
     components = groups.components
-    params = getparams(components, ["SAFT/PCSAFT/sPCSAFT/sPCSAFT_unlike.csv"]; userlocations = userlocations, verbose = verbose)
+    k_params = getparams(components, ["SAFT/PCSAFT/sPCSAFT/sPCSAFT_unlike.csv"]; userlocations = userlocations, verbose = verbose)
+    params["k"] = get(k_params,"k") do
+        PairParam("k",components)
+    end
+
+    return gcsPCSAFT(groups,params;idealmodel,ideal_userlocations,reference_state,verbose,assoc_options)
+end
+
+default_references(::Type{gcsPCSAFT}) = ["10.1021/ie020753p"]
+
+function gcsPCSAFT(groups::GroupParam, params::Dict{String,ClapeyronParam};
+    idealmodel = BasicIdeal,
+    ideal_userlocations = String[],
+    reference_state = nothing,
+    verbose = false,
+    assoc_options = AssocOptions())
+
+    components = groups.components
+
+    sites = params["sites"]
+    mw = params["Mw"]
+    segment = params["segment"]
+    msigma3 = params["msigma3"]
+    msigma3.values .*= 1E-30
+    mepsilon = params["mepsilon"]
+    gc_epsilon_assoc = params["epsilon_assoc"]
+    gc_bondvol = params["bondvol"]
+    k = get(params,"k",nothing)
     
-    sites = gc_params["sites"]
+    bondvol,epsilon_assoc = assoc_mix(gc_bondvol,gc_epsilon_assoc,nothing,assoc_options) #combining rules for association
+    gcparams = gcsPCSAFTParam(mw, segment, msigma3, mepsilon, epsilon_assoc, bondvol)
 
-    gc_mw = gc_params["Mw"]
-    mw = group_sum(groups,gc_mw)
+    init_idealmodel = init_model(idealmodel,components,ideal_userlocations,verbose)
 
-    gc_segment = gc_params["segment"]
-    segment = group_sum(groups,gc_segment)
+    pcmodel = sPCSAFT(groups,gcparams,sites;
+                idealmodel = init_idealmodel,
+                assoc_options = assoc_options,
+                k = k,
+                verbose = verbose)
 
-    gc_msigma3 = gc_params["msigma3"]
-    gc_msigma3.values .*= 1E-30
-    sigma = group_sum(groups,gc_msigma3)
+    model = gcsPCSAFT(components,groups,sites,gcparams,pcmodel.idealmodel,pcmodel,assoc_options,default_references(gcsPCSAFT))
+    set_reference_state!(model,reference_state;verbose)
+    return model
+end
+
+
+function sPCSAFT(groups::GroupParam,
+                param::gcsPCSAFTParam,
+                sites::SiteParam = SiteParam(groups.flattenedgroups);
+                idealmodel = BasicIdeal(),
+                assoc_options = AssocOptions(),
+                k = nothing,
+                verbose = false)
+
+    mw = group_sum(groups,param.Mw)
+    update_mw!(idealmodel,mw.values)
+    segment = group_sum(groups,param.segment)
+
+    sigma = group_sum(groups,param.msigma3)
     sigma.values ./= segment.values
     sigma.values .= cbrt.(sigma.values)
     sigma = sigma_LorentzBerthelot(sigma)
 
-    gc_mepsilon = gc_params["mepsilon"]
-    epsilon = group_sum(groups,gc_mepsilon)
+    epsilon = group_sum(groups,param.mepsilon)
     epsilon.values ./= segment.values
-
-    k = params["k"]
     epsilon = epsilon_LorentzBerthelot(epsilon,k)
 
-    gc_epsilon_assoc = gc_params["epsilon_assoc"]
-    gc_bondvol = gc_params["bondvol"]
-    gc_bondvol,gc_epsilon_assoc = assoc_mix(gc_bondvol,gc_epsilon_assoc,[],assoc_options,sites) #combining rules for association
-
     comp_sites = gc_to_comp_sites(sites,groups)
-    bondvol = gc_to_comp_sites(gc_bondvol,comp_sites)
-    epsilon_assoc = gc_to_comp_sites(gc_epsilon_assoc,comp_sites)
+    bondvol = gc_to_comp_sites(param.bondvol,comp_sites)
+    epsilon_assoc = gc_to_comp_sites(param.epsilon_assoc,comp_sites)
 
-    gcparams = gcsPCSAFTParam(gc_mw, gc_segment, gc_msigma3, gc_mepsilon, gc_epsilon_assoc,gc_bondvol)
-    params = PCSAFTParam(mw, segment, sigma, epsilon, epsilon_assoc, bondvol)
-    
-    idmodel = init_model(idealmodel,components,ideal_userlocations,verbose)
-
-    references = ["10.1021/ie020753p"]
-    pc = sPCSAFT(components,sites,params,idmodel, assoc_options, references)
-    model = gcsPCSAFT(components, groups, sites, gcparams,idmodel,pc, assoc_options, references)
-    set_reference_state!(model,reference_state;verbose)
-    return model
+    pcparams = PCSAFTParam(mw, segment, sigma, epsilon, epsilon_assoc, bondvol)
+    return sPCSAFT(groups.components, comp_sites, pcparams, idealmodel, assoc_options, default_references(sPCSAFT))
 end
 
 function recombine_impl!(model::gcsPCSAFTModel)
@@ -121,37 +158,25 @@ function recombine_impl!(model::gcsPCSAFTModel)
     components = model.components
     sites = model.sites
     assoc_options = model.assoc_options
+    pcp = model.pcsaftmodel.params
+    gc = model.params
+    comp_sites = model.pcsaftmodel.sites
+    segment = group_sum!(pcp.segment,groups,gc.segment)
 
-    gc_msigma3 = model.params.msigma3
-    gc_mepsilon = model.params.mepsilon
-    gc_segment = model.params.segment
-    gc_epsilon_assoc = model.params.epsilon_assoc
-    gc_bondvol = model.params.bondvol
-
-    segment = group_sum(groups,gc_segment)
-    model.pcsaftmodel.params.segment.values[:] = segment.values
-
-    sigma = group_sum(groups,gc_msigma3)
-    sigma.values ./= segment.values
+    sigma = group_sum!(pcp.sigma,groups,gc.msigma3)
+    diagvalues(sigma.values) ./= segment.values
     sigma.values .= cbrt.(sigma.values)
-    sigma = sigma_LorentzBerthelot(sigma)
-    model.pcsaftmodel.params.sigma.values[:] = sigma.values
+    sigma_LorentzBerthelot!(sigma)
 
-    epsilon = group_sum(groups,gc_mepsilon)
-    epsilon.values ./= segment.values
-    epsilon = epsilon_LorentzBerthelot(epsilon)
-    model.pcsaftmodel.params.epsilon.values[:] = epsilon.values
+    k = get_k(model.pcsaftmodel)
+    epsilon = group_sum!(pcp.epsilon,groups,gc.mepsilon)
+    diagvalues(epsilon.values) ./= segment.values
+    epsilon_LorentzBerthelot!(epsilon,k)
 
-    gc_bondvol,gc_epsilon_assoc = assoc_mix(gc_bondvol,gc_epsilon_assoc,gc_sigma,assoc_options)
-    model.params.bondvol.values.values[:] = gc_bondvol.values.values
-    model.params.epsilon_assoc.values.values[:] = gc_epsilon_assoc.values.values
-
-    comp_sites = gc_to_comp_sites(sites,groups)
-    comp_bondvol = gc_to_comp_sites(gc_bondvol,comp_sites)
-    comp_epsilon_assoc = gc_to_comp_sites(gc_epsilon_assoc,comp_sites)
-
-    model.pcsaftmodel.params.bondvol.values.values[:] = comp_bondvol.values.values
-    model.pcsaftmodel.params.epsilon_assoc.values.values[:] = comp_epsilon_assoc.values.values
+    assoc_mix!(gc.bondvol,gc.epsilon_assoc,nothing,assoc_options)
+    gc_to_comp_sites!(comp_sites,sites,groups)
+    gc_to_comp_sites!(pcp.bondvol,gc.bondvol,comp_sites)
+    gc_to_comp_sites!(pcp.epsilon_assoc,gc.epsilon_assoc,comp_sites)
     return model
 end
 
@@ -162,16 +187,12 @@ end
 assoc_shape(model::gcsPCSAFTModel) = assoc_shape(model.pcsaftmodel)
 getsites(model::gcsPCSAFTModel) = getsites(model.pcsaftmodel)
 
-function lb_volume(model::gcsPCSAFTModel, z)
-    return lb_volume(model.pcsaftmodel, z)
+function lb_volume(model::gcsPCSAFTModel, T, z)
+    return lb_volume(model.pcsaftmodel, T, z)
 end
 
 function T_scale(model::gcsPCSAFTModel, z)
-    return T_scale(model.pcsaftmodel,z)
-end
-
-function T_scales(model::gcsPCSAFTModel)
-    return T_scales(model.pcsaftmodel)
+    return T_scale(model.pcsaftmodel, z)
 end
 
 function p_scale(model::gcsPCSAFTModel,z)

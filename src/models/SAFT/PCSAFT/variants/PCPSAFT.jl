@@ -55,23 +55,23 @@ end
     assoc_options = AssocOptions())
 
 ## Input parameters
-- `Mw`: Single Parameter (`Float64`) - Molecular Weight `[g/mol]`
+- `Mw`: Single Parameter (`Float64`) - Molecular Weight `[g·mol⁻¹]`
 - `segment`: Single Parameter (`Float64`) - Number of segments (no units)
-- `sigma`: Single Parameter (`Float64`) - Segment Diameter [`A°`]
-- `epsilon`: Single Parameter (`Float64`) - Reduced dispersion energy  `[K]`
-- `k`: Pair Parameter (`Float64`) (optional) - Binary Interaction Paramater (no units)
+- `sigma`: Single Parameter (`Float64`) - Segment Diameter `[Å]`
+- `epsilon`: Single Parameter (`Float64`) - Reduced dispersion energy `[K]`
+- `k`: Pair Parameter (`Float64`) (optional) - Binary Interaction Parameter (no units)
 - `dipole`: Single Parameter (`Float64`) - Dipole moment `[D]`
 - `epsilon_assoc`: Association Parameter (`Float64`) - Reduced association energy `[K]`
-- `bondvol`: Association Parameter (`Float64`) - Association Volume `[m^3]`
+- `bondvol`: Association Parameter (`Float64`) - Association Volume `[m³]`
 
 ## Model Parameters
-- `Mw`: Single Parameter (`Float64`) - Molecular Weight `[g/mol]`
+- `Mw`: Single Parameter (`Float64`) - Molecular Weight `[g·mol⁻¹]`
 - `segment`: Single Parameter (`Float64`) - Number of segments (no units)
 - `sigma`: Pair Parameter (`Float64`) - Mixed segment Diameter `[m]`
 - `epsilon`: Pair Parameter (`Float64`) - Mixed reduced dispersion energy`[K]`
 - `dipole`: Single Parameter (`Float64`) (optional) - Dipole moment `[D]`
 - `epsilon_assoc`: Association Parameter (`Float64`) - Reduced association energy `[K]`
-- `bondvol`: Association Parameter (`Float64`) - Association Volume
+- `bondvol`: Association Parameter (`Float64`) - Association Volume `[m³]`
 ## Input models
 - `idealmodel`: Ideal Model
 
@@ -102,6 +102,7 @@ end
 @inline pcp_segment(model) = model.params.segment.values
 @inline pcp_epsilon(model) = model.params.epsilon.values
 @inline pcp_dipole(model) = model.params.dipole.values
+
 @inline function pcp_dipole2(model) 
     params = model.params
     if hasfield(typeof(params),:dipole2)
@@ -238,3 +239,15 @@ const PCPSAFTconsts = (
     (0.6902849,-0.2701261,-3.4396744),
     (0.,0.,0.))
 )
+
+function SuperAncillaries.data(model::PCPSAFT,::typeof(crit_pure))
+    superanc_data = PCSAFT_superanc_Tc,PCSAFT_superanc_rhoc
+    m = model.params.segment.values[1]
+    valid = isone(length(model)) && iszero(length(model.params.epsilon_assoc.values.values)) && 1.0 <= m <= 64.0 && all(iszero,pcp_dipole(model))
+    return superanc_data, valid
+end
+
+SuperAncillaries.crit_pure(model::PCPSAFT,data) = pcsaft_superanc_crit_pure(model,data)
+SuperAncillaries.critical_density(model::PCPSAFT,data) = pcsaft_superanc_critical_density(model,data)
+SuperAncillaries.critical_temperature(model::PCPSAFT,data) = pcsaft_superanc_critical_temperature(model,data)
+SuperAncillaries.critical_pressure(model::PCPSAFT,data) = pcsaft_superanc_critical_pressure(model,data)

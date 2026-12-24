@@ -71,24 +71,24 @@ end
         assoc_options = AssocOptions())
 
 ## Input parameters
-- `Mw`: Single Parameter (`Float64`) - Molecular Weight `[g/mol]`
+- `Mw`: Single Parameter (`Float64`) - Molecular Weight `[g·mol⁻¹]`
 - `Tc`: Single Parameter (`Float64`) - Critical Temperature `[K]`
-- `a`: Single Parameter (`Float64`) - Atraction parameter `[m^6*Pa/mol]`
-- `b`: Single Parameter (`Float64`) - Covolume `[m^3/mol]`
+- `a`: Single Parameter (`Float64`) - Atraction parameter `[m⁶·Pa·mol⁻¹]`
+- `b`: Single Parameter (`Float64`) - Covolume `[m³·mol⁻¹]`
 - `c1`: Single Parameter (`Float64`) - α-function constant Parameter (no units)
-- `k`: Pair Parameter (`Float64`) (optional) - Binary Interaction Paramater (no units)
-- `l`: Pair Parameter (`Float64`) (optional) - Binary Interaction Paramater (no units)
+- `k`: Pair Parameter (`Float64`) (optional) - Binary Interaction Parameter (no units)
+- `l`: Pair Parameter (`Float64`) (optional) - Binary Interaction Parameter (no units)
 - `epsilon_assoc`: Association Parameter (`Float64`) - Reduced association energy `[K]`
-- `bondvol`: Association Parameter (`Float64`) - Association Volume `[m^3]`
+- `bondvol`: Association Parameter (`Float64`) - Association Volume `[m³]`
 
 ## Model Parameters
-- `Mw`: Single Parameter (`Float64`) - Molecular Weight `[g/mol]`
+- `Mw`: Single Parameter (`Float64`) - Molecular Weight `[g·mol⁻¹]`
 - `Tc`: Single Parameter (`Float64`) - Critical Temperature `[K]`
-- `a`: Pair Parameter (`Float64`) - Mixed Atraction Parameter `[m^6*Pa/mol]`
-- `b`: Pair Parameter (`Float64`) - Mixed Covolume `[m^3/mol]`
+- `a`: Pair Parameter (`Float64`) - Mixed Atraction Parameter `[m⁶·Pa·mol⁻¹]`
+- `b`: Pair Parameter (`Float64`) - Mixed Covolume `[m³·mol⁻¹]`
 - `c1`: Single Parameter (`Float64`) - α-function constant Parameter (no units)
-- `epsilon_assoc`: Association Parameter (`Float64`) - Reduced association energy `[J]`
-- `bondvol`: Association Parameter (`Float64`) - Association Volume `[m^3]`
+- `epsilon_assoc`: Association Parameter (`Float64`) - Reduced association energy `[K]`
+- `bondvol`: Association Parameter (`Float64`) - Association Volume `[m³·mol⁻¹]`
 
 ## Input models
 - `idealmodel`: Ideal Model
@@ -124,7 +124,7 @@ end
 export CPA
 function CPA(components;
     idealmodel = BasicIdeal,
-    radial_dist::Symbol = :CS,
+    radial_dist = :CS,
     cubicmodel = RK,
     alpha = CPAAlpha,
     mixing = vdW1fRule,
@@ -139,6 +139,8 @@ function CPA(components;
     reference_state = nothing,
     verbose = false,
     assoc_options = AssocOptions())
+
+    radial_dist = Symbol(radial_dist)
 
     locs = if radial_dist == :CS
         ["SAFT/CPA", "properties/molarmass.csv","properties/critical.csv"]
@@ -233,11 +235,15 @@ end
 lb_volume(model::CPAModel,T,z) = lb_volume(model.cubicmodel,T,z)
 T_scale(model::CPAModel,z) = T_scale(model.cubicmodel,z)
 
+ab_consts(model::CPAModel) = ab_consts(model.cubicmodel)
+ab_consts(model::CPAModel,z) = ab_consts(model.cubicmodel,z)
+ab_consts(::Type{T}) where T <: CPAModel = ab_consts(fieldtype(T,:cubicmodel))
+
 function p_scale(model::CPAModel,z)
     #does not depend on Pc, so it can be made optional on CPA input
     b = model.cubicmodel.params.b.values
     a = model.cubicmodel.params.a.values
-    Ωa,Ωb = ab_consts(model.cubicmodel)
+    Ωa,Ωb = ab_consts(model,z)
     b̄r = dot(z,b,z)/(sum(z)*Ωb)
     ār = dot(z,a,z)/Ωa
     return ār/(b̄r*b̄r)
@@ -247,7 +253,7 @@ function cpa_is_pure_cubic(model::CPAModel)
     assoc_pair_length(model) == 0
 end
 
-function show_info(io,model::CPAModel) 
+function show_info(io,model::CPAModel)
     rdf = model.radial_dist
     println(io)
     if rdf == :CS #CPA original
@@ -257,10 +263,9 @@ function show_info(io,model::CPAModel)
     end
 end
 
-function x0_crit_pure(model::CPAModel)
-    z = SA[1.0]
+function x0_crit_pure(model::CPAModel,z)
     T = T_scale(model,z)
-    lb_v = lb_volume(model,T,z)
+    lb_v = lb_volume(model,T,z)/sum(z)
     return (1.0, log10(lb_v/0.3))
 end
 
@@ -318,22 +323,8 @@ data(model::CPAModel, V, T, z) = data(model.cubicmodel,V,T,z)
 
 function a_res(model::CPAModel, V, T, z, _data = @f(data))
     n,ā,b̄,c̄ = _data
-    return a_res(model.cubicmodel,V,T,z,_data) + a_assoc(model,V,T,z,_data)
+    return a_res(model.cubicmodel,V,T,z,_data) + a_assoc(model,V + c̄*n,T,z,_data)
 end
-
-function a_assoc(model::CPAModel, V0, T, z,_data = data(model,V0,T,z))
-    n,ā,b̄,c̄ = _data
-    V = V0 + c̄*n #volume translation
-    _0 = zero(V+T+first(z))
-    nn = assoc_pair_length(model)
-    iszero(nn) && return _0
-    isone(nn) && return a_assoc_exact_1(model,V,T,z,_data)
-    _X = @f(X,_data)
-    return @f(a_assoc_impl,_X)
-end
-
-ab_consts(model::CPAModel) = ab_consts(model.cubicmodel)
-ab_consts(::Type{T}) where T <: CPAModel = ab_consts(fieldtype(T,:cubicmodel))
 
 function Δ(model::CPAModel, V, T, z, i, j, a, b, _data = @f(data))
     n,ā,b̄,c̄ = _data
@@ -342,12 +333,12 @@ function Δ(model::CPAModel, V, T, z, i, j, a, b, _data = @f(data))
     b = model.params.b.values
     η = n*b̄/(4*V)
     rdf = model.radial_dist
-    g = if rdf == :CS #CPA original
-        (1-0.5*η)/(1-η)^3
+    if rdf == :CS #CPA original
+        g = (1-0.5*η)/(1-η)^3
     elseif rdf == :KG #sCPA
-        1/(1-1.9η)
+        g = 1/(1-1.9η)
     else
-        zero(η)/zero(η)
+        g = zero(η)/zero(η)
     end
 
     return g*expm1(ϵ_associjab/T)*βijab*b[i,j]/N_A
@@ -360,12 +351,12 @@ function  Δ(model::CPAModel, V, T, z,_data=@f(data))
     b_cubic = model.params.b.values
     η = n*b̄/(4*V)
     rdf = model.radial_dist
-    g = if rdf == :CS #CPA original
-        (1-0.5*η)/(1-η)^3
+    if rdf == :CS #CPA original
+        g = (1-0.5*η)/(1-η)^3
     elseif rdf == :KG #sCPA
-        1/(1-1.9η)
+        g = 1/(1-1.9η)
     else
-        zero(η)/zero(η)
+        g = zero(η)/zero(η)
     end
     Δout = assoc_similar(β,typeof(V+T+first(z)+one(eltype(model))))
     ϵ_assoc = model.params.epsilon_assoc

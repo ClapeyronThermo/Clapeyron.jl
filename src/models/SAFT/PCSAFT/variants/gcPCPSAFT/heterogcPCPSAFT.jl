@@ -23,6 +23,7 @@ end
 default_references(::Type{HeterogcPCPSAFT}) = ["10.1021/ie0003887", "10.1021/ie010954d"]
 default_locations(::Type{HeterogcPCPSAFT}) = ["SAFT/PCSAFT/gcPCPSAFT/hetero/","properties/molarmass_groups.csv"]
 default_gclocations(::Type{HeterogcPCPSAFT}) = ["SAFT/PCSAFT/gcPCPSAFT/hetero/HeterogcPCPSAFT_groups.csv","SAFT/PCSAFT/gcPCPSAFT/hetero/HeterogcPCPSAFT_intragroups.csv"]
+default_ignore_missing_singleparams(::Type{HeterogcPCPSAFT}) = String["k"]
 
 function transform_params(::Type{HeterogcPCPSAFT},params,groups)
     components = groups.components
@@ -60,7 +61,7 @@ function transform_params(::Type{HeterogcPCPSAFT},params,groups)
     gc_epsilon_assoc = params["epsilon_assoc"]
     gc_bondvol = params["bondvol"]
     assoc_options = params["assoc_options"]
-    gc_bondvol,gc_epsilon_assoc = assoc_mix(gc_bondvol,gc_epsilon_assoc,gc_sigma,assoc_options,sites) #combining rules for association
+    gc_bondvol,gc_epsilon_assoc = assoc_mix(gc_bondvol,gc_epsilon_assoc,gc_sigma,assoc_options) #combining rules for association
     params["bondvol"] = gc_to_comp_sites(gc_bondvol,comp_sites)
     params["epsilon_assoc"] = gc_to_comp_sites(gc_epsilon_assoc,comp_sites)
     
@@ -90,23 +91,23 @@ end
     assoc_options = AssocOptions())
 
 ## Input parameters
-- `Mw`: Single Parameter (`Float64`) - Molecular Weight `[g/mol]`
+- `Mw`: Single Parameter (`Float64`) - Molecular Weight `[g·mol⁻¹]`
 - `m`: Single Parameter (`Float64`) - Number of segments (no units)
-- `sigma`: Single Parameter (`Float64`) - Segment Diameter [`A°`]
-- `epsilon`: Single Parameter (`Float64`) - Reduced dispersion energy  `[K]`
+- `sigma`: Single Parameter (`Float64`) - Segment Diameter `[Å]`
+- `epsilon`: Single Parameter (`Float64`) - Reduced dispersion energy `[K]`
 - `dipole`: Single Parameter (`Float64`) - Dipole moment `[D]`
-- `k`: Pair Parameter (`Float64`) - Binary Interaction Paramater (no units)
+- `k`: Pair Parameter (`Float64`) - Binary Interaction Parameter (no units)
 - `epsilon_assoc`: Association Parameter (`Float64`) - Reduced association energy `[K]`
-- `bondvol`: Association Parameter (`Float64`) - Association Volume `[m^3]`
+- `bondvol`: Association Parameter (`Float64`) - Association Volume `[m³]`
 
 ## Model Parameters
-- `Mw`: Single Parameter (`Float64`) - Molecular Weight `[g/mol]`
+- `Mw`: Single Parameter (`Float64`) - Molecular Weight `[g·mol⁻¹]`
 - `segment`: Single Parameter (`Float64`) - Number of segments (no units)
 - `sigma`: Pair Parameter (`Float64`) - Mixed segment Diameter `[m]`
 - `epsilon`: Pair Parameter (`Float64`) - Mixed reduced dispersion energy`[K]`
 - `dipole`: Single Parameter (`Float64`) - Dipole moment `[D]`
 - `epsilon_assoc`: Association Parameter (`Float64`) - Reduced association energy `[K]`
-- `bondvol`: Association Parameter (`Float64`) - Association Volume
+- `bondvol`: Association Parameter (`Float64`) - Association Volume `[m³]`
 
 ## Input models
 
@@ -143,12 +144,23 @@ HeterogcPCPSAFT
 
 export HeterogcPCPSAFT
 
-function lb_volume(model::gcPCPSAFTModel, z)
+function lb_volume(model::gcPCPSAFTModel, T, z)
     vk  = model.groups.n_flattenedgroups
-    seg = model.params.segment.values
+    m = model.params.segment.values
     σ = model.params.sigma.values
-    val = π/6*N_A*sum(z[i]*sum(vk[i][k]*seg[k]*σ[k,k]^3 for k in @groups(i)) for i in @comps)
-    return val
+    σ_idx = linearidx(σ)
+    m_idx = linearidx(m)
+    val = zero(Base.promote_eltype(m,σ,z))
+    for i in 1:length(model)
+        val_i = zero(eltype(model))
+        vi = vk[i]
+        for k in 1:length(model.groups.flattenedgroups)
+            mk,σk = m[m_idx[k]],σ[σ_idx[k]]
+            val_i += vi[k]*mk*σk*σk*σk
+        end
+        val += z[i]*val_i
+    end
+    return π/6*N_A*val
 end
 
 function data(model::gcPCPSAFTModel,V,T,z)

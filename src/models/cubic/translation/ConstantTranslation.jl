@@ -13,7 +13,7 @@ end
     verbose::Bool=false)
 ## Input Parameters
 
-- `v_shift`: Single Parameter (`Float64`) - Volume shift `[m³/mol]`
+- `v_shift`: Single Parameter (`Float64`) - Volume shift `[m³·mol⁻¹]`
 
 ## Description
 Constant Translation model for cubics:
@@ -38,8 +38,10 @@ ConstantTranslation
 
 export ConstantTranslation
 
-recombine_translation!(model::CubicModel,translation_model::ConstantTranslation) = translation_model
-
 function translation(model::CubicModel,V,T,z,translation_model::ConstantTranslationModel)
     return translation_model.params.v_shift.values
+end
+
+function translation2(model::CubicModel,V,T,z,translation_model::ConstantTranslationModel,a,b,α)
+    return dot(translation_model.params.v_shift.values,z)
 end

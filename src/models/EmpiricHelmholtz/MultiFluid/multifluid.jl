@@ -55,9 +55,9 @@ Rgas(model::MultiFluid) = model.Rgas
 - JSON data (CoolProp and teqp format)
 
 ## Input models
-- `idealmodel`: Ideal Model. if it is `nothing`, then it will parse the ideal model from the input JSON.
+- `idealmodel`: Ideal Model. If it is `nothing`, then it will parse the ideal model from the input JSON.
 - `mixing`: mixing model for temperature and volume.
-- `departure`: departure model
+- `departure`: departure model.
 
 ## Description
 
@@ -65,16 +65,16 @@ Instantiates a multi-component Empiric EoS model. `Rgas` can be used to set the 
 
 If `coolprop_userlocations` is true, then Clapeyron will try to look if the fluid is present in the CoolProp library.
 
-If `estimate_pure` is true, then, if a JSON is not found, the pure model will be estimated, using the `XiangDeiters` model
+If `estimate_pure` is true, then, if a JSON is not found, the pure model will be estimated, using the `XiangDeiters` model.
 
-`estimate_mixing` is used to fill missing mixing values in the case of using `AsymmetricMixing`. on other mixing models it has no effect.
+`estimate_mixing` is used to fill missing mixing values in the case of using `AsymmetricMixing`. On other mixing models it has no effect.
  -  `estimate_mixing = :off` will perform no calculation of mixing parameter, throwing an error if missing values are found.
- -  `estimate_mixing = :lb` will perform Lorentz-Berthelot estimation of missing mixing parameters. (γT = βT = γv = βv = 1.0). additionally, you can pass `LorentzBerthelotMixing` to use `k` and `l` BIP instead.
+ -  `estimate_mixing = :lb` will perform Lorentz-Berthelot estimation of missing mixing parameters. (γT = βT = γv = βv = 1.0). Additionally, you can pass `LorentzBerthelotMixing` to use `k` and `l` BIP instead.
  -  `estimate_mixing = :linear` will perform averaging of γT and γv so that `T(x) = ∑xᵢTᵢ` and `V(x) = ∑xᵢVᵢ` on missing mixing parameters. Additionally, you can use `LinearMixing` to perform this directly.
 
 `Rgas` sets the value of the gas constant to be used by the multifluid. The default is the following:
 - If `Rgas` is not specified and the input is a single component model, then the value of `Rgas` will be taken from the fluid json file.
-- If `Rgas` is not specified and the input is a multi-component model, then the value of `Rgas` will be set to `Clapeyron.R̄ = Rgas() = 8.31446261815324` (2019 defined constant value)
+- If `Rgas` is not specified and the input is a multi-component model, then the value of `Rgas` will be set to `Clapeyron.R̄ = Rgas() = 8.31446261815324`[J⋅K⁻¹⋅mol⁻¹] (2019 defined constant value).
 """
 MultiFluid
 
@@ -94,11 +94,11 @@ function MultiFluid(components;
     verbose = false)
 
     _components = format_components(components)
-    if idealmodel === nothing
-        idealmodels = FillArrays.Fill(nothing,length(_components))
+    idealmodels = if idealmodel === nothing
+        fill(nothing,length(_components))
     else
         init_idealmodel = init_model(idealmodel,components,ideal_userlocations,verbose,reference_state)
-        idealmodels = split_model(init_idealmodel,1:length(_components))
+        split_model(init_idealmodel,1:length(_components))
     end
 
     pures = [
@@ -111,19 +111,24 @@ function MultiFluid(components;
         Rgas = Rgas
         )
         for (i,comp) in pairs(_components)]
+    _components = map(x -> first(x.components),pures)
     mixing = init_model(mixing,components,mixing_userlocations,verbose)
     departure = init_model(departure,components,departure_userlocations,verbose)
     params = MultiFluidParam(_components,pures,reference_state)
     references = unique!(reduce(vcat,pure.references for pure in pures))
-    if Rgas == nothing
+    
+    
+    _Rgas = if Rgas === nothing
         if length(pures) != 1
-            Rgas = Clapeyron.Rgas()
+            Clapeyron.Rgas()
         else
-            Rgas = Clapeyron.Rgas(pures[1])
+            Clapeyron.Rgas(pures[1])
         end
+    else
+        Rgas
     end
-    model = MultiFluid(_components,params,pures,mixing,departure,Rgas,references)
-    recombine_mixing!(model,model.mixing,estimate_mixing)
+    model = MultiFluid(_components,params,pures,mixing,departure,_Rgas,references)
+    recombine_mixing_reduced!(model,model.mixing,estimate_mixing)
     recombine_departure!(model,model.departure)
     set_reference_state!(model,verbose = verbose)
     return model
@@ -178,16 +183,15 @@ function eos_impl(model::MultiFluid,V,T,z)
     a₀ = a_ideal(model,V,T,z,∑z)
     δ,τ = reduced_delta_tau(model,V,T,z,∑z)
     aᵣ = multiparameter_a_res(model,V,T,z,model.departure,δ,τ,∑z)
-    return ∑z*@R̄()*T*(a₀+aᵣ) + reference_state_eval(model,V,T,z)
+    return ∑z*Rgas(model)*T*(a₀+aᵣ) + reference_state_eval(model,V,T,z)
 end
 
 function eos_res(model::MultiFluid,V,T,z = SA[1.0])
     ∑z = sum(z)
     δ,τ = reduced_delta_tau(model,V,T,z,∑z)
     aᵣ = multiparameter_a_res(model,V,T,z,model.departure,δ,τ,∑z)
-    return ∑z*@R̄()*T*aᵣ
+    return ∑z*Rgas(model)*T*aᵣ
 end
-
 
 v_scale(model::MultiFluid,z) = v_scale(model,z,sum(z))
 T_scale(model::MultiFluid,z) = T_scale(model,z,sum(z))
@@ -196,33 +200,42 @@ T_scale(model::MultiFluid,z,∑z) = T_scale(model,z,model.mixing,∑z)
 
 p_scale(model::MultiFluid,z) = dot(z,model.params.Pc.values)/sum(z)
 
-T_scales(model::MultiFluid,z=SA[1.]) = model.params.Tc.values
-
 #single functions, dispatch to pure
 
-function saturation_model(model::MultiFluid)
-    return only(model.pures)
-end
+saturation_model(model::MultiFluid) = only(model.pures)
+lb_volume(model::MultiFluid,T,z) = dot(z,model.params.lb_volume.values)
+x0_crit_pure(model::MultiFluid,z) = (1.0,log10(v_scale(model,z)))
 
-function lb_volume(model::MultiFluid,z)
-    return dot(z,model.params.lb_volume.values)
-end
 
 #use ideal gas
-function x0_volume_gas(model::MultiFluid,p,T,z)
-    V = sum(z)*R̄*T/p
-    return V
-end
+#function x0_volume_gas(model::MultiFluid,p,T,z)
+#    
+#end
 
 has_fast_crit_pure(model::MultiFluid) = true
 
 #use each available pure x0_volume_liquid
 function x0_volume_liquid(model::MultiFluid,p,T,z)
     v0 = zero(Base.promote_eltype(model,p,T,z))
+    lb_v = lb_volume(model,T,z)
     for (i,pure) in pairs(model.pures)
-        v0 += z[i]*x0_volume_liquid(pure,p,T,SA[1.0])
+        if T > pure.properties.Tc
+            lb_i = lb_volume(pure,T,SA[1.0])
+            v0 += z[i]*1.01*lb_volume(pure,T,SA[1.0])
+        else
+            if p > x0_psat(pure,T)
+                v0 += z[i]*1.01*lb_volume(pure,T,SA[1.0])
+            else
+                v0 += z[i]*x0_volume_liquid(pure,p,T,SA[1.0])
+            end
+        end
     end
     p0 = pressure(model,v0,T,z)
+    for i in 1:10
+        p0 > 0 && break
+        v0 = 0.5v0 + 0.5*1.01*lb_v
+        p0 = pressure(model,v0,T,z)
+    end
     if p0 >= p
         return v0
     else
@@ -230,7 +243,7 @@ function x0_volume_liquid(model::MultiFluid,p,T,z)
     end
 end
 
-function wilson_k_values!(K,model::MultiFluid,p,T,crit = nothing)
+function wilson_k_values!(K,model::MultiFluid,p,T,crit)
     n = length(model)
     pure = model.pures
     _Tc = model.params.Tc.values
@@ -238,21 +251,36 @@ function wilson_k_values!(K,model::MultiFluid,p,T,crit = nothing)
     for i ∈ 1:n
         pure_i = pure[i]
         Tc,pc = _Tc[i],_Pc[i]
-        ps = first(saturation_pressure(pure_i,0.7*Tc))
-        ω = -log10(ps/pc) - 1.0
+        ω = pure_i.properties.acentricfactor
+        if isnan(ω)
+            ω = acentric_factor(pure_i,crit = (Tc,pc,Tc))
+        end
         K[i] = exp(log(pc/p)+ 5.3726985503194395*(1+ω)*(1-Tc/T))  #5.37 = log(10)*7/3
     end
     return K
 end
 
-function split_pure_model(model::MultiFluid,splitter)
-    pure_splitter = only.(splitter)
-    model.pures[pure_splitter]
+function tp_flash_fast_K0!(K,model::MultiFluid,p,T,z)
+    n = length(model)
+    pure = model.pures
+    _Tc = model.params.Tc.values
+    _Pc = model.params.Pc.values
+    for i ∈ 1:n
+        pure_i = pure[i]
+        Tc,pc = _Tc[i],_Pc[i]
+        if T < Tc
+            ps = x0_psat(pure_i,T)
+            K[i] = ps/p
+        else
+            ps = x0_psat(pure_i,0.7*Tc)
+            ω = -log10(ps/pc) - 1.0
+            K[i] = exp(log(pc/p)+ 5.3726985503194395*(1+ω)*(1-Tc/T))
+        end
+    end
+    return true
 end
 
-split_pure_model(model::MultiFluid,splitter::Int) = [model.pures[splitter]]
-split_pure_model(model::MultiFluid,splitter::AbstractVector{<:Integer}) = model.pures[splitter]
-
+split_pure_model(model::MultiFluid,splitter) = split_pure_model(model.pures,splitter)
 
 #set reference states:
 reference_state(model::MultiFluid) = model.params.reference_state

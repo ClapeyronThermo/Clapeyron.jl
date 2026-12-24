@@ -38,3 +38,5 @@ function init_slmixing(model,components,params,mixing_userlocations,verbose)
         return init_model(model,components,mixing_userlocations,verbose)
     end
 end
+
+@public mix_vε

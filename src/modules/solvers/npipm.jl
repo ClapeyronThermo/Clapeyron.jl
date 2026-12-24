@@ -1,11 +1,9 @@
-using Clapeyron: viewlast, viewn, viewfirst
 function positive_linesearch(v, δ, α0 = 1.0 ; τ = 1.0, decay = 0.5, tol = 1e-10, s = 1.0)
-    done = false
     l = length(v)
     α = α0*oneunit(Base.promote_eltype(v, δ, τ, s))
 
     iszero(l) && return α
-        for i in 1:length(v)
+        for i in eachindex(v)
             vi,δi = v[i],δ[i]
             if vi + α * s * δi < (1 - τ) * vi
                 α = min(α*decay,(-τ*vi)/(s*δi))
@@ -14,34 +12,51 @@ function positive_linesearch(v, δ, α0 = 1.0 ; τ = 1.0, decay = 0.5, tol = 1e-
     return α*decay
 end
 
-function backtracking_linesearch!(Θ,F,X,d,Θ0,Xnew,α = 1.0;tol = 1e-10, decay = 0.5, ignore = nothing)
+function backtracking_linesearch!(Θ::THETA,F,X,d,Θ0,Xnew,α = 1.0;tol = 1e-10, decay = 0.5, ignore = nothing) where THETA
     done = false
     Θx = Θ0
-    while !done
+    Θold = Θx
+    decreasing = false
+    it = 0
+    α0 = α
+    function set_Xnew!(a)
         if ignore === nothing
-            Xnew .= X .+ α .* d
+            @. Xnew = X + a * d
         else
-            for i in 1:length(X)
-                if !ignore[i]
-                    Xnew[i] = X[i] + α * d[i]
-                end
+            for i in eachindex(X)
+                Xnew[i] = ignore[i] ? X[i] : X[i] + a * d[i]
             end
         end
+        return nothing
+    end
+
+    while !done
+        it += 1
+        set_Xnew!(α)
+        Θold = Θx
         Θx = Θ(F,Xnew)
+        
+        decreasing = decreasing || Θx < Θold
         if Θx <= Θ0
             done = true
+        elseif abs(Θx - Θ0) < tol
+            done = true
+        elseif !decreasing && it > 5
+            set_Xnew!(α0)
+            Θx = Θ(F,Xnew)
+            return α0,Θx,false
         else
             if α < tol || !isfinite(Θx)
-                return zero(α)/zero(α),Θx
+                return α0,Θx,false
             end
             α *= decay
         end
     end
-    return α,Θx
+    return α,Θx,Θx <= Θ0
 end
 
 function remove_slacks!(F,J,slacks::AbstractVector{Bool})
-    for i in 1:length(slacks)
+    for i in eachindex(slacks)
         if slacks[i]
             remove_slacks!(F,J,i)
         end

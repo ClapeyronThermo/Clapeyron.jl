@@ -29,20 +29,20 @@ default_ignore_missing_singleparams(::Type{COFFEE}) = ["dipole"]
     assoc_options = AssocOptions())
 
 ## Input parameters
-- `Mw`: Single Parameter (`Float64`) - Molecular Weight `[g/mol]`
+- `Mw`: Single Parameter (`Float64`) - Molecular Weight `[g·mol⁻¹]`
 - `segment`: Single Parameter (`Float64`) - Number of segments (no units)
-- `sigma`: Single Parameter (`Float64`) - Segment Diameter [`A°`]
-- `epsilon`: Single Parameter (`Float64`) - Reduced dispersion energy  `[K]`
-- `k`: Pair Parameter (`Float64`) (optional) - Binary Interaction Paramater (no units)
+- `sigma`: Single Parameter (`Float64`) - Segment Diameter `[Å]`
+- `epsilon`: Single Parameter (`Float64`) - Reduced dispersion energy `[K]`
+- `k`: Pair Parameter (`Float64`) (optional) - Binary Interaction Parameter (no units)
 - `epsilon_assoc`: Association Parameter (`Float64`) - Reduced association energy `[K]`
-- `bondvol`: Association Parameter (`Float64`) - Association Volume `[m^3]`
+- `bondvol`: Association Parameter (`Float64`) - Association Volume `[m³]`
 ## Model Parameters
-- `Mw`: Single Parameter (`Float64`) - Molecular Weight `[g/mol]`
+- `Mw`: Single Parameter (`Float64`) - Molecular Weight `[g·mol⁻¹]`
 - `segment`: Single Parameter (`Float64`) - Number of segments (no units)
 - `sigma`: Pair Parameter (`Float64`) - Mixed segment Diameter `[m]`
 - `epsilon`: Pair Parameter (`Float64`) - Mixed reduced dispersion energy`[K]`
 - `epsilon_assoc`: Association Parameter (`Float64`) - Reduced association energy `[K]`
-- `bondvol`: Association Parameter (`Float64`) - Association Volume
+- `bondvol`: Association Parameter (`Float64`) - Association Volume `[m³]`
 ## Input models
 - `idealmodel`: Ideal Model
 ## Description
@@ -177,7 +177,7 @@ function a_nf(model ::COFFEEModel, V, T, z, _data=@f(data))
     μ² = model.params.dipole2[1]./ϵ/σ[1]^3
     μ = sqrt(μ²)
 
-    ρ̄ = N_A/V*sum(z.*σ.^3)
+    ρ̄ = N_A/V*@sum(z[i]*σ[i,i]^3)
     g_hs = (1-η/2)/(1-η)^3
     T̄ = T/ϵ
 
@@ -196,85 +196,126 @@ function Iμμ(ρ̄,T̄,μ)
     )
 end
 
+∫odr(d,x::NTuple{3,T}) where T = ∫odr(d,x[1],x[2],x[3])
+∫odr(d,x::NTuple{6,T}) where T = ∫odr(d,x[1],x[2],x[3],x[4],x[5],x[6])
+
 function ∫odr(d,ξ1,ξ2,γ12)
-    if d==0.0
-        cosΘ = 2*ξ1*ξ2 - √(1-ξ1^2)*√(1-ξ2^2)*cos(γ12)
-        _I = -cosΘ*5/18
-    else
-        A12 = ξ1*ξ2 + √(1-ξ1^2)*√(1-ξ2^2)*cos(γ12)
-        a = 3*ξ1*ξ2-A12
-        b = d*(ξ1-ξ2)*(A12-3)
-        c = -d^2*(A12^2-4A12+3)
-        f = 2d*(ξ1-ξ2)
-        f2 = f*f
-        f3 = f2*f
+    cosγ12 = cos(γ12)
+    ξx1,ξx2 =  sqrt(1-ξ1^2), sqrt(1-ξ2^2)
+    return ∫odr(d,ξ1,ξ2,γ12,ξx1,ξx2,cosγ12)
+end
 
-        g = -2d^2*(A12-1)
-        g2 = g*g
-
-        _I = -(1/(3*(f2 - 4*g)^2))*((1/((1 + f + g)^(
-            3/2)))*(2*c*(2 + f)*(-8 - 8*f + f2 - 12*g) +
-            2*b*(3*f3 + 8*g2 + 2*f2*(6 + g) + 4*f*(2 + 3*g)) -
-            2*a*(3*f3 + 8*g + 4*f*g*(3 + 2*g) + 2*f2*(1 + 6*g))) + (
-            1/((9 + 6*f + 4*g)^(3/2))) *
-            4*(-4*c*(3 + f)*(-12*f + f2 - 6*(3 + 2*g)) -
-            2*b*(9*f3 + 16*g2 + 18*f*(3 + 2*g) + f2*(54 + 4*g)) +
-            a*(27*f3 + 108*g + 9*f2*(3 + 8*g) + 4*f*g*(27 + 8*g))))
+function ∫odr(d,ξ1,ξ2,γ12,ξx1,ξx2,cosγ12)
+    if iszero(d)
+        cosΘ = 2*ξ1*ξ2 - ξx1*ξx2*cosγ12
+        return -cosΘ*5/18
     end
-    return _I
+
+    # Write the squared dipole separation as q² + h², with
+    # q = r + s and h² the squared transverse displacement.
+    A12 = ξ1*ξ2 + ξx1*ξx2*cosγ12
+    s = d*(ξ1-ξ2)
+    h2 = d^2*((ξx1-ξx2)^2 + 2*ξx1*ξx2*(1-cosγ12))
+    a = 3*ξ1*ξ2-A12
+    b = s*(A12-3)
+    c = (h2+s^2)*(A12-3)/2
+    # The integrand in q is -(a*q² + bq*q + cq)/(q²+h²)^(5/2).
+    bq = b - 2*a*s
+    cq = c - s*(b-a*s)
+
+    q0,q1 = 1+s,1.5+s
+    R0,R1 = q0^2+h2,q1^2+h2
+    r0,r1 = sqrt(R0),sqrt(R1)
+    t0,t1 = q0/r0,q1/r1
+
+    # The endpoint primitives use t = q/sqrt(q²+h²), with
+    # D = (t1-t0)/h² and E = (1-t0*t1)/h². When q has the
+    # same sign at both endpoints, rationalize both differences
+    # before dividing by h²: the radial integral is regular at h²=0.
+    if q0*q1 >= 0
+        D = (q1-q0)*(q1+q0)/(R0*R1*(t1+t0))
+        E = (R0+q1^2)/(r0*r1*(r0*r1+q0*q1))
+    else
+        D = (t1-t0)/h2
+        E = (1-t0*t1)/h2
+    end
+    J0 = D*(inv(R0)+inv(R1)+E)/3
+    J1 = (inv(R0*r0)-inv(R1*r1))/3
+    J2 = D*(t0^2+t0*t1+t1^2)/3
+    return -(a*J2+bq*J1+cq*J0)
+end
+
+function ∫∫∫Odξ₁dξ₂dγ12_I(x,data)
+    C,d = data
+    return exp(C*∫odr(d,x))
 end
 
 function ∫∫∫Odξ₁dξ₂dγ12(ρ̄,T̄,μ²,d, _Iμμ = Iμμ(ρ̄,T̄,μ))
-    I(x) = exp(-24/19*μ²/T̄*_Iμμ*∫odr(d,x[1],x[2],x[3]))
-
-    _I = ∫∫∫dξ₁dξ₂dγ12(I)
-
+    C = -24/19*μ²/T̄*_Iμμ
+    data = (C,d)
+    _I = ∫∫∫dξ₁dξ₂dγ12(∫∫∫Odξ₁dξ₂dγ12_I,data)
     return _I
+end
+
+function ∫∫∫Oodξ₁dξ₂dγ12_I(x,data)
+    C,d = data
+    Ix = ∫odr(d,x)
+    return exp(C*Ix)*Ix
 end
 
 function ∫∫∫Oodξ₁dξ₂dγ12(ρ̄,T̄,μ²,d,_Iμμ,Q)
-    I(x) = begin
-        _I = ∫odr(d,x[1],x[2],x[3])
-        return exp(-24/19*μ²/T̄*_Iμμ*_I)*_I
-    end
-
-    _I = ∫∫∫dξ₁dξ₂dγ12(I)
-
+    C = -24/19*μ²/T̄*_Iμμ
+    data = (C,d)
+    _I = ∫∫∫dξ₁dξ₂dγ12(∫∫∫Oodξ₁dξ₂dγ12_I,data)
     return _I/Q
 end
 
+function ∫∫∫OlnOdξ₁dξ₂dγ12_I(x,data)
+    C,d = data
+    CIx = C*∫odr(d,x)
+    return CIx*exp(CIx)
+end
 
 function ∫∫∫OlnOdξ₁dξ₂dγ12(ρ̄,T̄,μ²,d,_Iμμ,Q)
-    I(x) = begin
-        _I = -24/19*μ²/T̄*_Iμμ*∫odr(d,x[1],x[2],x[3])
-        return _I*exp(_I)
-    end
-
-    _I = ∫∫∫dξ₁dξ₂dγ12(I)
-
+    C = -24/19*μ²/T̄*_Iμμ
+    data = (C,d)
+    _I = ∫∫∫dξ₁dξ₂dγ12(∫∫∫OlnOdξ₁dξ₂dγ12_I,data)
     return _I/Q
 end
 
-function ∫∫∫dξ₁dξ₂dγ12(I::Function)
-    ξ1,w1 = COFFEEconsts.xi_quadrature
-    ξ2,w2 = COFFEEconsts.xi_quadrature
-    γ12,w3 = COFFEEconsts.gamma_quadrature
+function ∫∫∫dξ₁dξ₂dγ12(I::F,data::D) where {F,D}
+    ξ,w = COFFEEconsts.xi_quadrature
+    _,w3 = COFFEEconsts.gamma_quadrature
+    ξx = COFFEEconsts_precomputed.ξx
+    cosγ = COFFEEconsts_precomputed.cosγ
+    _I = zero(Base.promote_eltype(1.0,data...))
 
-    _I = 0.
+    nξ = length(ξ)
+    nγ = length(cosγ)
 
-    nξ = length(ξ1)
-    nγ = length(γ12)
-
-    for i in 1:nξ
+    @inbounds for i in 1:nξ
+        ξi,wi = ξ[i],w[i]
+        ξxi = ξx[i]
+        _Ii = zero(_I)
         for j in 1:nξ
+            ξj,wj = ξ[j],w[j]
+            ξxj = ξx[j]
+            _Iij = zero(_I)
             for k in 1:nγ
-                _I += w1[i]*w2[j]*w3[k]*I([ξ1[i],ξ2[j],γ12[k]])
+                wk = w3[k]
+                cosγ12 = cosγ[k]
+                γ12 = cosγ12 #not used
+                xijk = (ξi,ξj,γ12,ξxi,ξxj,cosγ12)
+                _Iij += wk*I(xijk,data)
             end
+            _Ii += wj*_Iij
         end
+        _I += wi*_Ii
     end
     return _I
 end
 
+#=
 function Xij(model::COFFEEModel, V, T, z, _data=@f(data))
     nc = length(model)
     Χᵢⱼ = similar(Base.promote_eltype(model,V,T,z),nc,nc)
@@ -371,7 +412,7 @@ function COFFEE_ξᵢⱼ(z,σ,i,j)
     end
     return ∑1/∑2
 end
-
+=#
 const COFFEEconsts = (
     corr_I = (1.4713,-0.7842,0.6010,1.2336,-0.6978,-1.6837,0.4262,-0.4824,0.3502,0.2707),
 
@@ -406,4 +447,10 @@ const COFFEEconsts = (
                      (0.01139379850102625, 0.026354986615031935, 0.04093915670130625, 0.054904695975835305, 0.06803833381235695, 0.08014070033500113, 0.09102826198296363, 0.10053594906705073, 0.10851962447426364, 0.11485825914571161, 0.11945576353578476, 0.12224244299031012, 0.12317605372671545, 0.12224244299031012, 0.11945576353578476, 0.11485825914571161, 0.10851962447426364, 0.10053594906705073, 0.09102826198296363, 0.08014070033500113, 0.06803833381235695, 0.054904695975835305, 0.04093915670130625, 0.026354986615031935, 0.01139379850102625)),
     gamma_quadrature = ((0.010793571159988413, 0.0565927642933524, 0.13786183772187116, 0.2527144697052986, 0.3984609095574594, 0.5716855414653129, 0.768328316649816, 0.9837801753398278, 1.2129911485257514, 1.450588748496007, 1.6910039050937862, 1.9286015050640417, 2.1578124782499652, 2.373264336939977, 2.5699071121244805, 2.743131744032334, 2.888878183884495, 3.003730815867922, 3.0849998892964408, 3.130799082429805),
                         (0.027668017714319135, 0.06377657679306871, 0.09844502331593069, 0.13081079977613538, 0.16011145779868483, 0.18565953665239512, 0.20685602955658772, 0.22320404656916054, 0.2343203792081908, 0.239944459410423, 0.239944459410423, 0.2343203792081908, 0.22320404656916054, 0.20685602955658772, 0.18565953665239512, 0.16011145779868483, 0.13081079977613538, 0.09844502331593069, 0.06377657679306871, 0.027668017714319135)),
+)
+
+
+const COFFEEconsts_precomputed = (
+ξx = (0.09416113795808316, 0.21477333288683076, 0.3328647743687098, 0.4460821939215387, 0.5526059939633579, 0.650788269325722, 0.7391267464119153, 0.8162754063581261, 0.8810609604589758, 0.9324990967911605, 0.9698087146567688, 0.9924234314594127, 1.0, 0.9924234314594127, 0.9698087146567688, 0.9324990967911605, 0.8810609604589758, 0.8162754063581261, 0.7391267464119153, 0.650788269325722, 0.5526059939633579, 0.4460821939215387, 0.3328647743687098, 0.21477333288683076, 0.09416113795808316),
+cosγ = (0.9999417499763268, 0.9983990568670981, 0.9905120983060496, 0.968237282344319, 0.9216592529109139, 0.840990207457693, 0.7190733836473232, 0.5538791487184744, 0.35021925974299645, 0.1199182902360682, -0.11991829023606808, -0.35021925974299634, -0.5538791487184743, -0.7190733836473231, -0.8409902074576932, -0.9216592529109139, -0.968237282344319, -0.9905120983060496, -0.9983990568670981, -0.9999417499763268),
 )

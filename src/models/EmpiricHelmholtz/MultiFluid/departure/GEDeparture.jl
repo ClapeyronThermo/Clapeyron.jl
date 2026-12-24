@@ -42,11 +42,11 @@ GEDeparture <: MultiFluidDepartureModel
 
 ## Input parameters
 none
-- `k1`: Pair Parameter (`Float64`) - binary, T-dependent interaction parameter `[K^-1]`
+- `k1`: Pair Parameter (`Float64`) - binary, T-dependent interaction parameter `[K⁻¹]`
 ## Model parameters
-- `vref`: Single Parameter (`Float64`, calculated) - Reference pure molar volume `[m3/mol]`
+- `vref`: Single Parameter (`Float64`, calculated) - Reference pure molar volume `[m³·mol⁻¹]`
 ## Input models
-- `activity`: activity model
+- `activity`: activity coefficient model
 
 ## Description
 
@@ -106,7 +106,7 @@ function multiparameter_a_res(model,V,T,z,departure::GEDeparture,δ,τ,∑z = su
     return aᵣ + lnb*(gᴱ*∑z⁻¹/(R*T) - Δa)
 end
 
-function lb_volume(model::MultiFluid{A,M,GEDeparture},z) where {A,M}
+function lb_volume(model::MultiFluid{A,M,GEDeparture}, T, z) where {A,M}
     vref = model.departure.vref
     v̄ref = dot(z,vref)/sum(z)
     return 0.8547008547008548*v̄ref
