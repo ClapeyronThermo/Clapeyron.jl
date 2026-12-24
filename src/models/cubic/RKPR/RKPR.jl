@@ -53,17 +53,17 @@ export RKPR
 ## Input parameters
 - `Tc`: Single Parameter (`Float64`) - Critical Temperature `[K]`
 - `Pc`: Single Parameter (`Float64`) - Critical Pressure `[Pa]`
-- `Vc`: Single Parameter (`Float64`) (optional) - Critical Volume `[m3/mol]`
+- `Vc`: Single Parameter (`Float64`) (optional) - Critical Volume `[m³·mol⁻¹]`
 - `delta`: Single Parameter (`Float64`) (optional) - constant parameter (no units)
-- `Mw`: Single Parameter (`Float64`) - Molecular Weight `[g/mol]`
-- `k`: Pair Parameter (`Float64`) (optional)
+- `Mw`: Single Parameter (`Float64`) - Molecular Weight `[g·mol⁻¹]`
+- `k`: Pair Parameter (`Float64`) (optional) - Binary Interaction Parameter (no units)
 - `l`: Pair Parameter (`Float64`) (optional)
 
 ## Model Parameters
 - `Tc`: Single Parameter (`Float64`) - Critical Temperature `[K]`
 - `Pc`: Single Parameter (`Float64`) - Critical Pressure `[Pa]`
-- `Vc`: Single Parameter (`Float64`) - Critical Volume `[m3/mol]`
-- `Mw`: Single Parameter (`Float64`) - Molecular Weight `[g/mol]`
+- `Vc`: Single Parameter (`Float64`) - Critical Volume `[m³·mol⁻¹]`
+- `Mw`: Single Parameter (`Float64`) - Molecular Weight `[g·mol⁻¹]`
 - `a`: Pair Parameter (`Float64`)
 - `b`: Pair Parameter (`Float64`)
 - `delta`: Single Parameter (`Float64`) - constant parameter (no units)
@@ -129,7 +129,7 @@ model = RKPR(["neon","hydrogen"];
                         Vc = [4.25e-5, 6.43e-5],
                         Mw = [20.17, 2.],
                         acentricfactor = [-0.03,-0.21]
-                        k = [0. 0.18; 0.18 0.], #k,l can be ommited in single-component models.
+                        k = [0. 0.18; 0.18 0.], #k,l can be omitted in single-component models.
                         l = [0. 0.01; 0.01 0.])
                     )
 ```
@@ -153,10 +153,10 @@ function RKPR(components;
     translation_userlocations = String[],
     reference_state = nothing,
     verbose = false)
-    
+
     formatted_components = format_components(components)
     params = getparams(formatted_components, ["properties/critical.csv", "properties/molarmass.csv","SAFT/PCSAFT/PCSAFT_unlike.csv"]; userlocations = userlocations, verbose = verbose,ignore_missing_singleparams = ["Vc"])
-    
+
     model = CubicModel(RKPR,params,formatted_components;
                         idealmodel,alpha,mixing,activity,translation,
                         userlocations,ideal_userlocations,alpha_userlocations,activity_userlocations,mixing_userlocations,translation_userlocations,
@@ -197,8 +197,12 @@ function ab_premixing(model::RKPRModel,mixing::MixingRule,k, l)
         Δ1 = -δ
         Δ2 = -(1 - δ)/(1 + δ)
         Ωa,Ωb = ab_consts(Δ1,Δ2)
-        a[i] = Ωa*R̄^2*Tci^2/pci
-        b[i] = Ωb*R̄*Tci/pci
+        if a.ismissingvalues[i,i]
+            a[i] = Ωa*R̄^2*Tci^2/pci
+        end
+        if b.ismissingvalues[i,i]
+            b[i] = Ωb*R̄*Tci/pci
+        end
     end
     epsilon_LorentzBerthelot!(a,k)
     sigma_LorentzBerthelot!(b,l)
@@ -218,14 +222,14 @@ function c_premixing(model::RKPRModel)
             #Roots.find_zero(x -> Clapeyron.__rkpr_f0_δ(sqrt(2) - 1,1.168*x),0.29)
             #0.2897160510687658
             if Zci > 0.2897160510687658
-                δ = sqrt(2) - 1
+                δ = 1 - sqrt(2)
             else
                 Zci_eos = 1.168*Zci
                 δ = Roots.solve(prob,Roots.Order0(),Zci_eos)
             end
             delta[i] = δ
         elseif !delta.ismissingvalues[i]
-            
+
         else
             throw(MissingException("RKPR: Vc or delta needs to be specified."))
         end
@@ -242,7 +246,7 @@ function cubic_Δ(model::RKPRModel,z)
         δi = δ[i]
         zi = z[i]
         Δ2 += zi*δi
-        Δ1 += z[i]*((1 - δi)/(1 + δi))
+        Δ1 += zi*((1 - δi)/(1 + δi))
     end
     return  -Δ2*z⁻¹, -Δ1*z⁻¹
 end

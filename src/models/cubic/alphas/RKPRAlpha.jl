@@ -18,9 +18,9 @@ export RKPRAlpha
 
 ## Input Parameters
 
-- `k1`: Single Parameter (`Float64`)
-- `k1`: Single Parameter (`Float64`)
-- `acentricfactor`: Single Parameter (`Float64`) (optional), acentric factor. used to estimate the value of `k1` and `k2` when not provided.
+- `k₁`: Single Parameter (`Float64`).
+- `k₂`: Single Parameter (`Float64`).
+- `acentricfactor`: Single Parameter (`Float64`) (optional), acentric factor. Used to estimate the value of `k₁` and `k₂` when not provided.
 
 ## Description
 
@@ -29,16 +29,16 @@ Cubic alpha `(α(T))` model. Default for [`RKPR`](@ref) EoS.
 αᵢ = ((k₂ᵢ + 1)/(k₂ᵢ + Trᵢ))^k₁ᵢ
 ```
 
-in the case of RKPR EoS. if no values of `k1` and `k2` are provided, the following correlation is used:
+In the case of RKPR EoS, if no values of `k₁` and `k₂` are provided, the following correlation is used:
 ```
-k₁ = (12.504Zc -2.7238) + (7.4513*Zc + 1.9681)ωᵢ + (-2.4407*Zc + 0.0017)ωᵢ^2
+k₁ = (12.504*Zc -2.7238) + (7.4513*Zc + 1.9681)*ωᵢ + (-2.4407*Zc + 0.0017)*ωᵢ²
 Trᵢ = T/Tcᵢ
 k₂ = 2
 ```
-for Other cubic EoS, the k is calculated via the Leivobici alpha:
+For other cubic EoS, the k₁ is calculated via the Leibovici alpha:
 ```
 k₂ = 2
-k₁ = log(αᵢ(leivovici,Tr = 0.7))/log(3/2.7)
+k₁ = log(αᵢ(leibovici,Tr = 0.7))/log(3/2.7)
 ```
 ## Model Construction Examples
 ```
@@ -57,6 +57,7 @@ alpha = RKPRAlpha(["neon","hydrogen"];userlocations = (;acentricfactor = [-0.03,
 """
 RKPRAlpha
 default_locations(::Type{RKPRAlpha}) = critical_data()
+default_ignore_missing_singleparams(::Type{RKPRAlpha}) = ["Vc"]
 
 function transform_params(::Type{RKPRAlphaParam},params,components)
     n = length(components)
@@ -70,34 +71,20 @@ function transform_params(::Type{RKPRAlphaParam},params,components)
     return params
 end
 
-fast_build_alpha(::Type{RKPRAlpha}) = true
+function fast_build_alpha(::Type{RKPRAlpha},params)
+    return haskey(params,"acentricfactor")
+end
 
-
-function α_function(model::CubicModel,V,T,z,alpha_model::RKPRAlphaModel)
-    k1 = alpha_model.params.k1.values
-    k2 = alpha_model.params.k2.values
-    Tc = model.params.Tc.values
-    α = zeros(typeof(1.0*T),length(Tc))
-    for i in @comps
-        Tr = T/Tc[i]
-        k2i = k2[i]
-        k1i = k1[i]
-        α[i] = ((k2i + 1)/(k2i + Tr))^k1i
-    end
+@inline  function alpha_function_i(model::CubicModel,V,T,z,alpha_model::RKPRAlphaModel,i)
+    k1 = alpha_model.params.k1.values[i]
+    k2 = alpha_model.params.k2.values[i]
+    Tc = model.params.Tc.values[i]
+    Tr = T/Tc
+    α = ((k2 + 1)/(k2 + Tr))^k1
     return α
 end
 
-function α_function(model::CubicModel,V,T,z::SingleComp,alpha_model::RKPRAlphaModel)
-    k1 = alpha_model.params.k1.values[1]
-    k2 = alpha_model.params.k2.values[1]
-    Tc = model.params.Tc.values[1]
-    Tr = T/Tc
-    α = ((k2 + 1)/(k2 + Tr))^k1
-    return SA[α]
-end
-
 function recombine_alpha!(model::DeltaCubicModel,alpha::RKPRAlphaModel)
-    ω = alpha.params.acentricfactor.values
     ω = alpha.params.acentricfactor.values
     k1 = alpha.params.k1
     k2 = alpha.params.k2

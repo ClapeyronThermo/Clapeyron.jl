@@ -26,8 +26,8 @@ end
 ## Input parameters
 - `Tc`: Single Parameter (`Float64`) - Critical Temperature `[K]`
 - `Pc`: Single Parameter (`Float64`) - Critical Pressure `[Pa]`
-- `Vc`: Single Parameter (`Float64`) - Critical Volume `[m3/mol]`
-- `Mw`: Single Parameter (`Float64`) - Molecular Weight `[g/mol]`
+- `Vc`: Single Parameter (`Float64`) - Critical Volume `[m³·mol⁻¹]`
+- `Mw`: Single Parameter (`Float64`) - Molecular Weight `[g·mol⁻¹]`
 - `acentricfactor`: Single Parameter (`Float64`)
   
 ## Input models
@@ -35,7 +35,7 @@ end
 
 ## Description
 
-Xiang-Deiters model. estimates a single component Empiric EoS Model from critical values and the acentric factor.
+Xiang-Deiters model. Estimates a single component Empiric EoS Model from critical values and the acentric factor.
 ```
 Zc = PcVc/RTc
 θ = (Zc - 0.29)^2
@@ -80,7 +80,7 @@ function XiangDeiters(component;
     Rgas = nothing,
     verbose = false)
 
-    components = [get_only_comp(component)]
+    components = format_components(component)
     params = getparams(components, ["properties/critical.csv", "properties/molarmass.csv"]; userlocations = userlocations, verbose = verbose)
     Pc = params["Pc"][1]
     Vc = params["Vc"][1]

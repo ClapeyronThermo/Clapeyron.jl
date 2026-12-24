@@ -1,7 +1,3 @@
-```@meta
-CurrentModule = Clapeyron
-```
-
 ## Index
 
 ```@index
@@ -25,7 +21,26 @@ Clapeyron.ReidIdeal
 Clapeyron.JobackIdeal
 Clapeyron.MonomerIdeal
 Clapeyron.WalkerIdeal
-Clapeyron.LJRefIdeal
 Clapeyron.AlyLeeIdeal
 Clapeyron.PPDSIdeal
+Clapeyron.ShomateIdeal
+Clapeyron.CPLNGEstIdeal
+Clapeyron.GlennJL
+```
+
+## Joback GC Utilities
+
+```@docs
+Clapeyron.JobackGC
+```
+
+## Ideal Properties from Quantum-Mechanical Properties
+
+Based on statistical thermodynamics, ideal gas properties can be calculated from quantum-mechanical (QM) descriptors like frequencies or moments of inertia.
+These QM descriptors can be extracted from QM calculations.
+The package [`QMThermoProperties.jl`](https://github.com/se-schmitt/QMThermoProperties.jl) provides such ideal models based on the CHAOS database, which provides QM descriptors.
+The ideal gas properties are calculated through the rigid-rotor harmonic oscillator assumptions, which in general is in very good agreement with experimental data (and often used as quasi-experimental data).
+
+```@docs
+QMThermoProperties.QMIdeal
 ```

@@ -65,7 +65,7 @@ export JobackIdeal
 
 ## Input parameters
 
-- `Mw`: Single Parameter (`Float64`) - Molecular Weight `[g/mol]`
+- `Mw`: Single Parameter (`Float64`) - Molecular Weight `[g·mol⁻¹]`
 - `N_a`: Single Parameter (`Float64`)
 - `T_c`: Single Parameter (`Float64`)
 - `P_c`: Single Parameter (`Float64`)
@@ -96,8 +96,12 @@ Cpᵢ(T) = aᵢ  + bᵢT + cᵢT^2 + dᵢT^3
 ```
 
 The GC-averaged Reid Model is available by using `ReidIdeal(model::JobackIdeal)`.
-
 The estimated critical point of a single component can be obtained via `crit_pure(model::JobackIdeal)`
+
+!!! note "Group Fragmentation"
+
+    Molecule fragmentation into functional groups is available in GCIdentifier.jl, using `JobackGroups`
+
 ## References
 1. Joback, K. G., & Reid, R. C. (1987). Estimation of pure-component properties from group-contributions. Chemical Engineering Communications, 57(1–6), 233–243. [doi:10.1080/00986448708960487](https://doi.org/10.1080/00986448708960487)
 
@@ -164,7 +168,8 @@ function recombine_impl!(model::JobackIdeal)
         _b = ∑(b[j]*ni[j] for j in i_groups[i]) + 0.210
         _c = ∑(c[j]*ni[j] for j in i_groups[i]) - 3.91e-4
         _d = ∑(d[j]*ni[j] for j in i_groups[i]) + 2.06e-7
-        coeffs[i] = (_a,_b,_c,_d)
+        _e = 0.0
+        coeffs[i] = (_a,_b,_c,_d,_e)
     end
     return model
 end
@@ -187,19 +192,19 @@ end
 """
     JobackGC
 
-Module containing group contribution calculations using the joback method. the available functions are:
+Module containing group contribution calculations using the joback method. The available functions are:
 
-- `JobackGC.T_c(model::JobackModel)`: critical temperature (in K)
-- `JobackGC.P_c(model::JobackModel)`: critical pressure (in Pa)
-- `JobackGC.V_c(model::JobackModel)`: critical volume (in m3/mol)
-- `JobackGC.T_b(model::JobackModel)`: normal boiling point (in K)
-- `JobackGC.H_form(model::JobackModel)`: enthalpy of formation at 298K, ideal gas (in J/mol)
-- `JobackGC.G_form(model::JobackModel)`: gibbs energy of formation at 298K, ideal gas (in J/mol)
-- `JobackGC.S_form(model::JobackModel)`: entropy of formation at 298K, ideal gas (in J/mol/K)
-- `JobackGC.H_fusion(model::JobackModel)`: enthalpy of fusion (in J/mol, at 1 atm)
-- `JobackGC.H_vap(model::JobackModel)`: molar enthalpy of vaporization (in J/mol, at normal boiling point)
-- `JobackGC.C_p(model::JobackModel, T)`: ideal gas isobaric heat capacity (in J/mol/K)
-- `JobackGC.Visc(model::JobackModel, T)`: liquid dynamic viscocity (in Pa*s)
+- `JobackGC.T_c(model::JobackModel)`: critical temperature (in `[K]`)
+- `JobackGC.P_c(model::JobackModel)`: critical pressure (in `[Pa]`)
+- `JobackGC.V_c(model::JobackModel)`: critical volume (in `[m³·mol⁻¹]`)
+- `JobackGC.T_b(model::JobackModel)`: normal boiling point (in `[K]`)
+- `JobackGC.H_form(model::JobackModel)`: enthalpy of formation at 298 K, ideal gas (in `[J·mol⁻¹]`)
+- `JobackGC.G_form(model::JobackModel)`: Gibbs energy of formation at 298 K, ideal gas (in `[J·mol⁻¹]`)
+- `JobackGC.S_form(model::JobackModel)`: entropy of formation at 298 K, ideal gas (in `[J·mol⁻¹·K⁻¹]`)
+- `JobackGC.H_fusion(model::JobackModel)`: enthalpy of fusion (in `[J·mol⁻¹]`, at 1 atm)
+- `JobackGC.H_vap(model::JobackModel)`: molar enthalpy of vaporization (in `[J·mol⁻¹]`, at normal boiling point)
+- `JobackGC.C_p(model::JobackModel, T)`: ideal gas isobaric heat capacity (in `[J·mol⁻¹·K⁻¹]`)
+- `JobackGC.Visc(model::JobackModel, T)`: liquid dynamic viscocity (in `[Pa·s]`)
 """
 module JobackGC
     using Clapeyron: JobackIdeal
@@ -207,7 +212,7 @@ module JobackGC
 """
     JobackGC.T_b(model::JobackIdeal)::Vector{Float64}
 
-Given a `JobackIdeal` model, returns a vector containing normal boiling points (in K), for each component.
+Given a `JobackIdeal` model, returns a vector containing normal boiling points (in `[K]`), for each component.
 """
 function T_b(model::JobackIdeal)
     result = zeros(Float64,length(model))
@@ -222,7 +227,7 @@ end
 """
     JobackGC.T_c(model::JobackIdeal)::Vector{Float64}
 
-Given a `JobackIdeal` model, returns a vector containing critical temperatures (in K), for each component.
+Given a `JobackIdeal` model, returns a vector containing critical temperatures (in `[K]`), for each component.
 """
 function T_c(model::JobackIdeal,Tb=T_b(model))
     n = model.groups.n_flattenedgroups
@@ -238,7 +243,7 @@ end
 """
     JobackGC.V_c(model::JobackIdeal)::Vector{Float64}
 
-Given a `JobackIdeal` model, returns a vector containing critical volumes (in m3/mol), for each component.
+Given a `JobackIdeal` model, returns a vector containing critical volumes (in `[m³·mol⁻¹]`), for each component.
 """
 function V_c(model::JobackIdeal)
     n = model.groups.n_flattenedgroups
@@ -254,7 +259,7 @@ end
 """
     JobackGC.P_c(model::JobackIdeal)::Vector{Float64}
 
-Given a `JobackIdeal` model, returns a vector containing critical pressures (in Pa), for each component.
+Given a `JobackIdeal` model, returns a vector containing critical pressures (in `[Pa]`), for each component.
 """
 function P_c(model::JobackIdeal)
     n = model.groups.n_flattenedgroups
@@ -274,7 +279,7 @@ end
 """
     G_form(model::JobackIdeal)::Vector{Float64}
 
-Given a `JobackIdeal` model, returns a vector containing gibbs energies of formation (J/mol, at ideal gas, 298K), for each component.
+Given a `JobackIdeal` model, returns a vector containing gibbs energies of formation (`[J·mol⁻¹]`, at ideal gas, 298 K), for each component.
 """
 function G_form(model::JobackIdeal)
     n = model.groups.n_flattenedgroups
@@ -291,7 +296,7 @@ end
 """
     H_form(model::JobackIdeal)::Vector{Float64}
 
-Given a `JobackIdeal` model, returns a vector containing entalpies of formation (J/mol, at ideal gas, 298K), for each component.
+Given a `JobackIdeal` model, returns a vector containing entalpies of formation (`[J·mol⁻¹]`, at ideal gas, 298 K), for each component.
 """
 function H_form(model::JobackIdeal)
     n = model.groups.n_flattenedgroups
@@ -308,7 +313,7 @@ end
 """
     S_form(model::JobackIdeal)::Vector{Float64}
 
-Given a `JobackIdeal` model, returns a vector containing entropies of formation (J/mol/K, at ideal gas, 298K), for each component.
+Given a `JobackIdeal` model, returns a vector containing entropies of formation (`[J·mol⁻¹·K⁻¹]`, at ideal gas, 298 K), for each component.
 """
 function S_form(model::JobackIdeal)
     n = model.groups.n_flattenedgroups
@@ -328,7 +333,7 @@ end
 """
     H_fusion(model::JobackIdeal)::Vector{Float64}
 
-Given a `JobackIdeal` model, returns a vector containing enthalpies of fusion (J/mol, at 1 atm), for each component.
+Given a `JobackIdeal` model, returns a vector containing enthalpies of fusion (`[J·mol⁻¹]`, at 1 atm), for each component.
 """
 function H_fusion(model::JobackIdeal)
     n = model.groups.n_flattenedgroups
@@ -345,7 +350,7 @@ end
 """
     H_vap(model::JobackIdeal)::Vector{Float64}
 
-Given a `JobackIdeal` model, returns a vector containing enthalpies of vaporization (J/mol, at normal boiling point), for each component.
+Given a `JobackIdeal` model, returns a vector containing enthalpies of vaporization (`[J·mol⁻¹]`, at normal boiling point), for each component.
 """
 function H_vap(model::JobackIdeal)
     n = model.groups.n_flattenedgroups
@@ -362,7 +367,7 @@ end
 """
     C_p(model::JobackIdeal,T)::Vector
 
-Given a `JobackIdeal` model, returns a vector containing ideal gas isobaric heat capacities (J/mol/K), for each component.
+Given a `JobackIdeal` model, returns a vector containing ideal gas isobaric heat capacities (`[J·mol⁻¹·K⁻¹]`), for each component.
 """
 function C_p(model::JobackIdeal,T)
     n = model.groups.n_flattenedgroups
@@ -384,7 +389,7 @@ end
 """
     Visc(model::JobackIdeal,T)::Vector
 
-Given a `JobackIdeal` model, returns a vector containing liquid dynamic viscocities (Pa*s), for each component.
+Given a `JobackIdeal` model, returns a vector containing liquid dynamic viscosities `[Pa·s]`, for each component.
 """
 function Visc(model::JobackIdeal,T)
     n = model.groups.n_flattenedgroups

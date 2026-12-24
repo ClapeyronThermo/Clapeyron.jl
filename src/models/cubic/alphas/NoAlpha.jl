@@ -29,3 +29,8 @@ NoAlpha
 function α_function(model::CubicModel,V,T,z,alpha_model::NoAlphaModel)
    return FillArrays.Ones{Float64}(length(z))
 end
+
+@inline function alpha_function_i(model::CubicModel,V,T,z,alpha_model::NoAlphaModel, i)
+   return 1.0
+end
+

@@ -5,7 +5,7 @@ CurrentModule = Clapeyron
 # Clapeyron.jl
 
 An extensible [Julia](https://julialang.org) package for the modelling of fluids using thermodynamic equations of state.
-These include the standard cubics (van der Waals, Redlich–Kwong, Peng–Robinson, etc.), SAFT-type equations (PC‑SAFT, SAFT‑VR Mie, SAFT‑$\gamma$ Mie, etc.), empirical equations (GERG‑2008, IAPWS‑95), Activity coefficient models (NRTL, UNIFAC, COSMO‑SAC, etc.) and many more.
+These include the standard cubics (Van der Waals, Redlich–Kwong, Peng–Robinson, etc.), SAFT-type equations (PC‑SAFT, SAFT‑VR Mie, SAFT‑$\gamma$ Mie, etc.), empirical equations (GERG‑2008, IAPWS‑95), activity coefficient models (NRTL, UNIFAC, COSMO‑SAC, etc.) and many more.
 
 The documentation is laid out as follows:
 
@@ -45,10 +45,17 @@ Clapeyron.jl is licensed under the [MIT license](https://github.com/ClapeyronThe
 
 ## Installation
 
-Clapeyron.jl is a registered package, it can be installed from the general registry by:
+Clapeyron.jl is a registered julia package, it can be installed from the general registry by:
 
 ```julia
 pkg> add Clapeyron
+```
+
+Clapeyron.jl is also available in python via the [pyclapeyron](https://github.com/ClapeyronThermo/pyclapeyron) package.
+You can install `pyclapeyron` from PyPI:
+
+```sh
+pip install pyclapeyron
 ```
 
 ## Citing `Clapeyron.jl`

@@ -61,7 +61,7 @@ function COSMOSAC02(components;
             file = String(take!(Downloads.download("https://raw.githubusercontent.com/usnistgov/COSMOSAC/master/profiles/UD/sigma/"*dbname[1]*".sigma", IOBuffer())))
             lines = split(file,r"\n")
             meta = lines[1][9:end]
-            json = JSON3.read(meta)
+            json = JSON.parse(meta)
             A[i] = json["area [A^2]"]
             V[i] = json["volume [A^3]"]
             Pi[i] = [parse(Float64,split(lines[i]," ")[2]) for i in 4:54]
@@ -85,8 +85,11 @@ function COSMOSAC02(components;
     return model
 end
 
-function activity_coefficient(model::COSMOSAC02Model,V,T,z)
-    return exp.(@f(lnγ_comb) .+ @f(lnγ_res))
+function lnγ_impl!(lnγ,model::COSMOSAC02Model,V,T,z)
+    lnγ .= 0
+    lnγ .+= @f(lnγ_res)
+    lnγ .+= @f(lnγ_comb)
+    return lnγ
 end
 
 function excess_g_res(model::COSMOSAC02Model,V,T,z)
@@ -111,7 +114,7 @@ function lnγ_comb(model::COSMOSAC02Model,p,T,z)
         lnγ_comb[i] = log(Φi)+(1-Φi)-5*qi*(log(Φi/θi)+(1-Φi/θi))
     end
     return lnγ_comb
-  end
+end
 
 function lnγ_res(model::COSMOSAC02Model,V,T,z)
     aeff = 7.5
@@ -141,14 +144,26 @@ function _lnΓ(model::COSMOSAC02Model,V,T,z,P)
     2. we remove P(sigma) = 0 entries and iterate on the reduce matrix.
     3. we use the last calculated  Γ[i] in the fixpoint iteration.
     =#
-    _TYPE = @f(Base.promote_eltype)
     #strategy 2
     nonzeros = findall(!iszero,P)
-    l1 = length(nonzeros)
-    Γ0 = ones(_TYPE,l1)
     #strategy 1
     PW = @f(PΔW,P,nonzeros)
-    
+    Γres = cosmosac_solve(PW,500*length(model),model.absolutetolerance)
+    # Restore the original size. The support is held fixed while differentiating.
+    lnΓ = zeros(eltype(PW),length(P))
+    for (k,i) in pairs(nonzeros)
+        lnΓ[i] = log(Γres[k])
+    end
+    return lnΓ
+end
+
+function cosmosac_solve(PW,max_iters,atol)
+    if eltype(PW) <: ForwardDiff.Dual
+        PW_primal = nested_pvalue(PW)
+        Γ = cosmosac_solve(PW_primal,max_iters,atol)
+        return __gradients_for_root_finders(Γ,PW,PW_primal,cosmosac_residual!; inplace=Val(true))
+    end
+    Γ0 = ones(eltype(PW),size(PW,1))
     function f!(Γnew,Γold)
         i_solved = 0
         for ii in 1:length(Γold)
@@ -168,15 +183,16 @@ function _lnΓ(model::COSMOSAC02Model,V,T,z,P)
         #Γnew .= 1 ./ Γnew
         return Γnew
     end
-    Γres = Solvers.fixpoint(f!,Γ0,Solvers.SSFixPoint(dampingfactor = 0.5,lognorm = true,normorder = 1),max_iters = 500*length(model),atol = model.absolutetolerance,rtol = 0.0)
-    Γres .= log.(Γres)
-    #restore original array size.
-    resize!(Γ0,length(P))
-    Γ0 .= 0.0
-    for (k,i) in pairs(nonzeros)
-        Γ0[i] = Γres[k]
-    end
-    return Γ0
+    return Solvers.fixpoint(f!,Γ0,Solvers.SSFixPoint(dampingfactor = 0.5,lognorm = true,normorder = 1),max_iters = max_iters,atol = atol,rtol = 0.0)
+end
+
+# A polynomial residual avoids differentiating the fixed-point iteration, including
+# its convergence criterion. IFTDuals reconstructs all nested Dual derivatives.
+function cosmosac_residual!(residual,Γ,PW)
+    mul!(residual,PW,Γ)
+    residual .*= Γ
+    residual .-= one(eltype(residual))
+    return residual
 end
 
 function PΔW(model::COSMOSAC02Model,V,T,z,P,nonzeros = 1:length(P))

@@ -12,7 +12,7 @@ function YFR1fRule(components; activity = nothing, userlocations = String[],acti
     YFR1fRule()
 end
 
-function mixing_rule(model::YFRModel,V,T,z,mixing_model::YFR1fRule,α,a,b,c)
+function mixing_rule(model::YFRModel,V,T,z,mixing_model::YFR1fRule,α,a,b)
     n = sum(z)
     invn = (one(n)/n)
     invn2 = invn^2
@@ -39,12 +39,12 @@ function mixing_rule(model::YFRModel,V,T,z,mixing_model::YFR1fRule,α,a,b,c)
     end
     ā *= invn2
     b̄ *= invn2
-    c̄ = dot(z,c)*invn
+    c̄ = translation2(model,V,T,z,model.translation,a,b,α)*invn
     #dot(z,Symmetric(a .* sqrt.(α*α')),z) * invn2
     return ā,b̄,c̄
 end
 
-function mixing_rule1(model::YFRModel,V,T,z,mixing_model::YFR1fRule,α,a,b,c)
+function mixing_rule1(model::YFRModel,V,T,z,mixing_model::YFR1fRule,α,a,b)
     Tc = model.params.Tc.values[1]
     Vc = model.params.Vc.values[1]
     Zc = Vc/b[1,1]
@@ -53,7 +53,7 @@ function mixing_rule1(model::YFRModel,V,T,z,mixing_model::YFR1fRule,α,a,b,c)
     Ωa,Ωb = YFR_Ωab(Zc,Tr)
     ā = Ωa*a[1,1]*α[1]*_1
     b̄ = Ωb*b[1,1]*_1
-    c̄ = c[1]*_1
+    c̄ = translation2(model,V/sum(z),T,SA[1.0],model.translation,ā,b̄,α)
     return ā,b̄,c̄
 end
 
@@ -127,16 +127,16 @@ export YFR
 ## Input parameters
 - `Tc`: Single Parameter (`Float64`) - Critical Temperature `[K]`
 - `Pc`: Single Parameter (`Float64`) - Critical Pressure `[Pa]`
-- `Vc`: Single Parameter (`Float64`) - Critical Volume `[m3/mol]`
-- `Mw`: Single Parameter (`Float64`) - Molecular Weight `[g/mol]`
-- `k`: Pair Parameter (`Float64`) (optional)
+- `Vc`: Single Parameter (`Float64`) - Critical Volume `[m³·mol⁻¹]`
+- `Mw`: Single Parameter (`Float64`) - Molecular Weight `[g·mol⁻¹]`
+- `k`: Pair Parameter (`Float64`) (optional) - Binary Interaction Parameter (no units)
 - `l`: Pair Parameter (`Float64`) (optional)
 
 ## Model Parameters
 - `Tc`: Single Parameter (`Float64`) - Critical Temperature `[K]`
 - `Pc`: Single Parameter (`Float64`) - Critical Pressure `[Pa]`
-- `Vc`: Single Parameter (`Float64`) - Critical Volume `[m3/mol]`
-- `Mw`: Single Parameter (`Float64`) - Molecular Weight `[g/mol]`
+- `Vc`: Single Parameter (`Float64`) - Critical Volume `[m³·mol⁻¹]`
+- `Mw`: Single Parameter (`Float64`) - Molecular Weight `[g·mol⁻¹]`
 - `a`: Pair Parameter (`Float64`)
 - `b`: Pair Parameter (`Float64`)
 - `c`: Pair Parameter (`Float64`)
@@ -200,7 +200,7 @@ model = YFR(["neon","hydrogen"];
                         Pc = [2679000, 1296400],
                         Mw = [20.17, 2.],
                         acentricfactor = [-0.03,-0.21]
-                        k = [0. 0.18; 0.18 0.], #k,l can be ommited in single-component models.
+                        k = [0. 0.18; 0.18 0.], #k,l can be omitted in single-component models.
                         l = [0. 0.01; 0.01 0.])
                     )
 ```
@@ -235,14 +235,13 @@ function YFR(components;
 
     params = getparams(formatted_components, ["properties/critical.csv", "properties/molarmass.csv"];
                         userlocations = userlocations,
-                        verbose = verbose,
-                        ignore_missing_singleparams = __ignored_crit_params(alpha))
+                        verbose = verbose)
 
     model = CubicModel(YFR,params,formatted_components;
                         idealmodel,alpha,mixing,activity,translation,
                         userlocations,ideal_userlocations,alpha_userlocations,activity_userlocations,mixing_userlocations,translation_userlocations,
                         reference_state, verbose)
-    
+
     k = get(params,"k",nothing)
     l = get(params,"l",nothing)
     recombine_cubic!(model,k,l)
@@ -304,7 +303,7 @@ end
 #technically we do dX/dTr = 0 instead of dX/dT = 0, but it is equivalent for eos evaluation purposes
 #this is not correct if you are actually fitting the parameters.
 function YFR_ξc(Zc,_Tr)
-    Tr = primalval(_Tr) 
+    Tr = primalval(_Tr)
     return 0.144894*exp(-Tr^4) − 0.129835*exp(-Tr^3) + 0.957454*Zc + 0.036884
 end
 

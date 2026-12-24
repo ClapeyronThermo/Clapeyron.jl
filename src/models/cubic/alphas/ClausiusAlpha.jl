@@ -15,7 +15,7 @@ export ClausiusAlpha
 
 ## Description
 
-Cubic alpha `(α(T))` model. Default for [`Clausius`](@ref)  and [`Berthelot`]
+Clausius cubic alpha `(α(T))` model. Default for [`Clausius`](@ref)  and [`Berthelot`]
 ```
 αᵢ = 1/Trᵢ
 Trᵢ = T/Tcᵢ
@@ -31,16 +31,7 @@ alpha = ClausiusAlpha(["water","carbon dioxide"])
 """
 ClausiusAlpha
 
-function α_function(model::CubicModel,V,T,z,alpha_model::ClausiusAlphaModel)
-    Tc = model.params.Tc.values
-    α = zeros(typeof(1.0*T),length(Tc))
-    for i in @comps
-        α[i] = Tc[i]/T
-    end
-    return α
-end
-
-function α_function(model::CubicModel,V,T,z::SingleComp,alpha_model::ClausiusAlphaModel)
-    Tc = model.params.Tc.values[1]
-    α = Tc/T
+@inline function alpha_function_i(model::CubicModel,V,T,z,alpha_model::ClausiusAlphaModel,i)
+    Tc = model.params.Tc.values[i]
+    return Tc/T
 end

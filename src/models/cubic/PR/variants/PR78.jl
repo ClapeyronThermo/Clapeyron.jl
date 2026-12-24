@@ -5,7 +5,7 @@
     mixing = vdW1fRule,
     activity = nothing,
     translation = NoTranslation,
-    userlocations = String[], 
+    userlocations = String[],
     ideal_userlocations = String[],
     alpha_userlocations = String[],
     mixing_userlocations = String[],
@@ -13,7 +13,7 @@
     reference_state = nothing,
     verbose = false)
 
-Peng Robinson (1978) equation of state. it uses the following models:
+Peng Robinson (1978) equation of state. It uses the following models:
 - Translation Model: [`NoTranslation`](@ref)
 - Alpha Model: [`PR78Alpha`](@ref)
 - Mixing Rule Model: [`vdW1fRule`](@ref)
@@ -44,7 +44,7 @@ model = PR78(["neon","hydrogen"];
                         Pc = [2679000, 1296400],
                         Mw = [20.17, 2.],
                         acentricfactor = [-0.03,-0.21]
-                        k = [0. 0.18; 0.18 0.], #k,l can be ommited in single-component models.
+                        k = [0. 0.18; 0.18 0.], #k,l can be omitted in single-component models.
                         l = [0. 0.01; 0.01 0.])
                     )
 ```
@@ -59,7 +59,7 @@ function PR78(components;
     mixing = vdW1fRule,
     activity = nothing,
     translation = NoTranslation,
-    userlocations = String[], 
+    userlocations = String[],
     ideal_userlocations = String[],
     alpha_userlocations = String[],
     mixing_userlocations = String[],

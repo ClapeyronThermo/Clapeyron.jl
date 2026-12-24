@@ -71,24 +71,24 @@ end
         assoc_options = AssocOptions())
 
 ## Input parameters
-- `Mw`: Single Parameter (`Float64`) - Molecular Weight `[g/mol]`
+- `Mw`: Single Parameter (`Float64`) - Molecular Weight `[g·mol⁻¹]`
 - `Tc`: Single Parameter (`Float64`) - Critical Temperature `[K]`
-- `a`: Single Parameter (`Float64`) - Atraction parameter `[m^6*Pa/mol]`
-- `b`: Single Parameter (`Float64`) - Covolume `[m^3/mol]`
+- `a`: Single Parameter (`Float64`) - Atraction parameter `[m⁶·Pa·mol⁻¹]`
+- `b`: Single Parameter (`Float64`) - Covolume `[m³·mol⁻¹]`
 - `c1`: Single Parameter (`Float64`) - α-function constant Parameter (no units)
-- `k`: Pair Parameter (`Float64`) (optional) - Binary Interaction Paramater (no units)
-- `l`: Pair Parameter (`Float64`) (optional) - Binary Interaction Paramater (no units)
+- `k`: Pair Parameter (`Float64`) (optional) - Binary Interaction Parameter (no units)
+- `l`: Pair Parameter (`Float64`) (optional) - Binary Interaction Parameter (no units)
 - `epsilon_assoc`: Association Parameter (`Float64`) - Reduced association energy `[K]`
-- `bondvol`: Association Parameter (`Float64`) - Association Volume `[m^3]`
+- `bondvol`: Association Parameter (`Float64`) - Association Volume `[m³]`
 
 ## Model Parameters
-- `Mw`: Single Parameter (`Float64`) - Molecular Weight `[g/mol]`
+- `Mw`: Single Parameter (`Float64`) - Molecular Weight `[g·mol⁻¹]`
 - `Tc`: Single Parameter (`Float64`) - Critical Temperature `[K]`
-- `a`: Pair Parameter (`Float64`) - Mixed Atraction Parameter `[m^6*Pa/mol]`
-- `b`: Pair Parameter (`Float64`) - Mixed Covolume `[m^3/mol]`
+- `a`: Pair Parameter (`Float64`) - Mixed Atraction Parameter `[m⁶·Pa·mol⁻¹]`
+- `b`: Pair Parameter (`Float64`) - Mixed Covolume `[m³·mol⁻¹]`
 - `c1`: Single Parameter (`Float64`) - α-function constant Parameter (no units)
-- `epsilon_assoc`: Association Parameter (`Float64`) - Reduced association energy `[J]`
-- `bondvol`: Association Parameter (`Float64`) - Association Volume `[m^3]`
+- `epsilon_assoc`: Association Parameter (`Float64`) - Reduced association energy `[K]`
+- `bondvol`: Association Parameter (`Float64`) - Association Volume `[m³·mol⁻¹]`
 
 ## Input models
 - `idealmodel`: Ideal Model
@@ -124,7 +124,7 @@ end
 export CPA
 function CPA(components;
     idealmodel = BasicIdeal,
-    radial_dist::Symbol = :CS,
+    radial_dist = :CS,
     cubicmodel = RK,
     alpha = CPAAlpha,
     mixing = vdW1fRule,
@@ -139,6 +139,8 @@ function CPA(components;
     reference_state = nothing,
     verbose = false,
     assoc_options = AssocOptions())
+
+    radial_dist = Symbol(radial_dist)
 
     locs = if radial_dist == :CS
         ["SAFT/CPA", "properties/molarmass.csv","properties/critical.csv"]
@@ -251,7 +253,7 @@ function cpa_is_pure_cubic(model::CPAModel)
     assoc_pair_length(model) == 0
 end
 
-function show_info(io,model::CPAModel) 
+function show_info(io,model::CPAModel)
     rdf = model.radial_dist
     println(io)
     if rdf == :CS #CPA original
@@ -261,10 +263,9 @@ function show_info(io,model::CPAModel)
     end
 end
 
-function x0_crit_pure(model::CPAModel)
-    z = SA[1.0]
+function x0_crit_pure(model::CPAModel,z)
     T = T_scale(model,z)
-    lb_v = lb_volume(model,T,z)
+    lb_v = lb_volume(model,T,z)/sum(z)
     return (1.0, log10(lb_v/0.3))
 end
 

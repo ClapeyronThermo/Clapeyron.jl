@@ -22,7 +22,7 @@ export tcPRWilsonRes
     reference_state = nothing)
 
 ## Input parameters
-- `g`: Pair Parameter (`Float64`, asymetrical, defaults to `0`) - Interaction Parameter
+- `g`: Pair Parameter (`Float64`, asymetrical, defaults to `0`) - Binary Interaction Parameter
 - `v`: Single Parameter (optional) (`Float64`) - individual volumes.
 
 ## Input models
@@ -63,7 +63,7 @@ model = tcPRWilsonRes(["water","ethanol"],userlocations = (;g = [0.0 3988.52; 13
 tcPRWilsonRes
 
 default_locations(::Type{tcPRWilsonRes}) = ["Activity/Wilson/variants/tcPRWilson_unlike.csv"]
-
+default_references(::Type{tcPRWilsonRes}) = ["10.1021/ja01056a002","10.1021/acs.iecr.1c03003"]
 
 function tcPRWilsonRes(components;
     puremodel = BasicIdeal,
@@ -82,12 +82,10 @@ function tcPRWilsonRes(components;
     end
     _puremodel = init_puremodel(puremodel,formatted_components,pure_userlocations,verbose)
     packagedparams = tcPRWilsonResParam(g,V)
-    references = String["10.1021/ja01056a002","10.1021/acs.iecr.1c03003"]
-    model = tcPRWilsonRes(formatted_components,packagedparams,_puremodel,references)
+    model = tcPRWilsonRes(formatted_components,packagedparams,_puremodel,default_references(tcPRWilsonRes))
     set_reference_state!(model,reference_state,verbose = verbose)
     return model
 end
 
-function wilson_volume(model::tcPRWilsonRes,T)
-    return model.params.V.values
-end
+wilson_volume(model::tcPRWilsonRes,T) = model.params.V.values
+wilson_inv_scale(model::tcPRWilsonRes,T) = 1/T

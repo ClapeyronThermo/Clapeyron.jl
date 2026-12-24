@@ -15,10 +15,10 @@ end
 """
     Clausius(components;
     idealmodel = BasicIdeal,
-    alpha = NoAlpha,
+    alpha = ClausiusAlpha,
     mixing = vdW1fRule,
     activity = nothing,
-    translation = ClausiusTranslation,
+    translation = NoTranslation,
     userlocations = String[],
     ideal_userlocations = String[],
     alpha_userlocations = String[],
@@ -31,16 +31,16 @@ end
 ## Input parameters
 - `Tc`: Single Parameter (`Float64`) - Critical Temperature `[K]`
 - `Pc`: Single Parameter (`Float64`) - Critical Pressure `[Pa]`
-- `Vc`: Single Parameter (`Float64`) - Molar Volume `[m^3/mol]`
-- `Mw`: Single Parameter (`Float64`) - Molecular Weight `[g/mol]`
-- `k`: Pair Parameter (`Float64`) (optional)
+- `Vc`: Single Parameter (`Float64`) - Molar Volume `[m³·mol⁻¹]`
+- `Mw`: Single Parameter (`Float64`) - Molecular Weight `[g·mol⁻¹]`
+- `k`: Pair Parameter (`Float64`) (optional) - Binary Interaction Parameter (no units)
 - `l`: Pair Parameter (`Float64`) (optional)
 
 ## Model Parameters
 - `Tc`: Single Parameter (`Float64`) - Critical Temperature `[K]`
 - `Pc`: Single Parameter (`Float64`) - Critical Pressure `[Pa]`
-- `Vc`: Single Parameter (`Float64`) - Molar Volume `[m^3/mol]`
-- `Mw`: Single Parameter (`Float64`) - Molecular Weight `[g/mol]`
+- `Vc`: Single Parameter (`Float64`) - Molar Volume `[m³·mol⁻¹]`
+- `Mw`: Single Parameter (`Float64`) - Molecular Weight `[g·mol⁻¹]`
 - `a`: Pair Parameter (`Float64`)
 - `b`: Pair Parameter (`Float64`)
 
@@ -50,7 +50,7 @@ Clausius Equation of state.
 ```
 P = RT/(v-b) + a•α(T)/((v - Δ₀b)^2)
 
-aᵢᵢ =27/64 * (RTcᵢ)²/Pcᵢ
+aᵢᵢ = 27/64 * (RTcᵢ)²/Pcᵢ
 bᵢᵢ = Vcᵢ - 1/4 * RTcᵢ/Pcᵢ
 cᵢ = 3/8 * RTcᵢ/Pcᵢ - Vcᵢ
 

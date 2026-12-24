@@ -20,8 +20,8 @@ Calculates the Vapor-Liquid-Liquid equilibrium pressure and properties of a bina
 Returns a tuple, containing:
 - VLLE Pressure `[Pa]`
 - Liquid volume of composition `x₁` at VLLE Point `[m³]`
-- Liquid volume of composition `x₂` at VLLE Point  `[m³]`
-- Vapour volume of composition `y` at VLLE Point  `[m³]`
+- Liquid volume of composition `x₂` at VLLE Point `[m³]`
+- Vapour volume of composition `y` at VLLE Point `[m³]`
 - Liquid composition `x₁`
 - Liquid composition `x₂`
 - Vapour composition `y`
@@ -44,9 +44,9 @@ function VLLE_pressure(model::EoSModel, T; v0 =nothing)
     z[1], z[2], z[3],
     z[idx_x], z[idx_xx], z[idx_y])
 
-    r  = Solvers.nlsolve(f!,w0,LineSearch(Newton2(w0)))
+    r  = Solvers.nlsolve(f!,w0,LineSearch(Newton2(w0),Backtracking()))
     sol = Solvers.x_sol(r)
-    !all(<(r.options.f_abstol),r.info.best_residual) && (sol .= NaN)
+    !__check_convergence(r) && (sol .= NaN)
     x = FractionVector(sol[idx_x])
     xx = FractionVector(sol[idx_xx])
     y = FractionVector(sol[idx_y])
@@ -78,8 +78,8 @@ Calculates the Vapor-Liquid-Liquid equilibrium temperature and properties of a b
 Returns a tuple, containing:
 - VLLE temperature `[K]`
 - Liquid volume of composition `x₁` at VLLE Point `[m³]`
-- Liquid volume of composition `x₂` at VLLE Point  `[m³]`
-- Vapour volume of composition `y` at VLLE Point  `[m³]`
+- Liquid volume of composition `x₂` at VLLE Point `[m³]`
+- Vapour volume of composition `y` at VLLE Point `[m³]`
 - Liquid composition `x₁`
 - Liquid composition `x₂`
 - Vapour composition `y`
@@ -102,9 +102,9 @@ function VLLE_temperature(model::EoSModel,p;v0=nothing)
     f! = (F,z) -> @inbounds Obj_VLLE_temperature(model, F, p, z[1],
     z[2], z[3], z[4], z[idx_x], z[idx_xx], z[idx_y])
     options = NLSolvers.NEqOptions(maxiter = 1000)
-    r  = Solvers.nlsolve(f!,w0,LineSearch(Newton2(w0)),options)
+    r  = Solvers.nlsolve(f!,w0,LineSearch(Newton2(w0),Backtracking()),options)
     sol = Solvers.x_sol(r)
-    !all(<(r.options.f_abstol),r.info.best_residual) && (sol .= NaN)
+    !__check_convergence(r) && (sol .= NaN)
     T  = sol[1]
     x = FractionVector(sol[idx_x])
     xx = FractionVector(sol[idx_xx])

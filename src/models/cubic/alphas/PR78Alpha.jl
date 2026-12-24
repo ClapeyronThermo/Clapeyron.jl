@@ -24,7 +24,7 @@ Trᵢ = T/Tcᵢ
 if ωᵢ ≤ 0.491
     mᵢ = 0.37464 + 1.54226ωᵢ - 0.26992ωᵢ^2
 else
-    mᵢ = 0.379642 + 1.487503ωᵢ - 0.164423ωᵢ^2 - 0.016666ωᵢ^3
+    mᵢ = 0.379642 + 1.48503ωᵢ - 0.164423ωᵢ^2 + 0.016666ωᵢ^3
 ```
 
 ## Model Construction Examples
@@ -50,6 +50,6 @@ default_locations(::Type{PR78Alpha}) = critical_data()
     if ωi <= 0.491
         return evalpoly(ωi,(0.37464,1.54226,-0.26992))
     else
-        return evalpoly(ωi,(0.379642,1.487503,-0.164423,-0.016666))
+        return evalpoly(ωi,(0.379642,1.48503,-0.164423,0.016666))
     end
 end
