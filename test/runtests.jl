@@ -50,6 +50,7 @@ include_distributed("methods/gibbs_newton.jl",3)
 include_distributed("methods/stability.jl",3)
 include_distributed("methods/flash_intensives.jl",3)
 include_distributed("methods/electrolytes.jl",1)
+include_distributed("methods/reactive.jl",1)
 include_distributed("methods/estimation.jl",2)
 
 include_distributed("test_issues.jl",1)

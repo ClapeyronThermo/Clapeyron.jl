@@ -1,38 +1,42 @@
-function equilibrate(model::ReactiveEoSModel,p,T,n0;z0=nothing)
-    ν = stoichiometric_coefficient(model) # Exists
-    Keq = ideal_Keq(model,T,n0,ν)
-    if isnothing(z0)
-        z0 = x0_equilibrium_conditions(model,p,T,n0)
-    end
-    μ_ref_type = reference_chemical_potential_type(model)
-    μ_ref = reference_chemical_potential(model.eosmodel,p,T,μ_ref_type)
-    f!(F,z) = equilibrium_conditions(model,F,p,T,n0,exp10.(z),ν,Keq,μ_ref)
-    sol = Solvers.nlsolve(f!,log10.(z0),TrustRegion(Newton(), NWI()),NEqOptions(),ForwardDiff.Chunk{1}()) # Exists
-    ξ = exp10.(Solvers.x_sol(sol))
-    n = n0+ν*ξ
-    return n
+"""
+    equilibrate(model::ReactiveEoSModel, p, T, n0; z0 = nothing, phase = :unknown)
+
+Calculates the chemical equilibrium of a single phase at constant pressure and temperature. Returns the amounts of each species, `n`.
+
+## Inputs
+- `p`: pressure `[Pa]`
+- `T`: temperature `[K]`
+- `n0`: amounts of each species in the feed `[mol]`. Species with a zero amount are allowed.
+- `z0` (optional): initial guess for the extent of each reaction `[mol]`.
+- `phase` (optional): phase of the system.
+
+This function does not check if the phase is stable. To solve the phase and chemical equilibrium, use [`tp_flash`](@ref).
+"""
+function equilibrate(model::ReactiveEoSModel,p,T,n0;z0=nothing,phase = :unknown)
+    prob,ph = reactive_equilibrium(model,p,T,n0,z0,phase)
+    return reactive_total(prob,(ph,))
 end
 
-function equilibrium_conditions(model::ReactiveModel,F,p,T,n0,ξ,ν,Keq,μ_ref)
-    n = n0+ν*ξ
-    a = reactive_activity(model.eosmodel,p,T,n,μ_ref)
-    F[1:end] = sum(log.(a).*ν,dims=1) - log.(Keq)
-    return F
+function reactive_equilibrium(model::ReactiveEoSModel,p,T,n0,z0 = nothing,phase = :unknown)
+    prob = ReactiveProblem(model,p,T,n0)
+    n = z0 === nothing ? n0 : n0 + stoichiometric_coefficient(model)*z0
+    phase = is_unknown(phase) ? default_reactive_phase(model,prob.model) : phase
+    return prob,reactive_single_phase(prob,phase,n)
 end
 
-function reactive_activity(model,p,T,n,μ_ref)
-    γmodel = __γ_unwrap(model)
-    if γmodel isa ActivityModel
-        #activity models define γ relative to the pure liquid, no reference potential is needed.
-        return activity_coefficient(γmodel,p,T,n) .* n ./ sum(n)
-    end
-    return activity_impl(model,p,T,n,μ_ref,:unknown,:unknown,true,nothing)
-end
+"""
+    pH(model::ReactiveAqModel, p, T, n0; z0 = nothing)
 
-function x0_equilibrium_conditions(model::ReactiveEoSModel,p,T,n0)
-    z0 = zeros(length(model.components))
-    z0[1] = log10(p)
-    return z0
+pH of the solution at chemical equilibrium, `-log10(a)`, where `a` is the activity of the hydronium ion in the molality scale.
+The arguments are the same as in [`equilibrate`](@ref).
+"""
+function pH(model::ReactiveAqModel,p,T,n0;z0=nothing)
+    i = find_hydronium_index(model)
+    i == 0 && throw(ArgumentError("pH requires hydronium as a component."))
+    prob,ph = reactive_equilibrium(model,p,T,n0,z0)
+    j = findfirst(isequal(i),prob.active)
+    j === nothing && throw(ArgumentError("hydronium cannot be formed from the specified feed."))
+    return -(ph.lnf[i] - prob.r[j])/log(10)
 end
 
 export equilibrate
