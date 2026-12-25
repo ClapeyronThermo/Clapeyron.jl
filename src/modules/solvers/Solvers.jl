@@ -54,5 +54,6 @@ include("integral.jl")
 include("chebyshev.jl")
 include("npipm.jl")
 include("lower_envelope.jl")
+include("tr_optimizer.jl")
 
 end # module
