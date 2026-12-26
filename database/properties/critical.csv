@@ -6,8 +6,8 @@ ethane,74-84-0,305.32,4.85e6,0.000148,0.098
 propane~|~n-propane,74-98-6,369.83,4.21e6,0.000203,0.149
 butane~|~n-butane,106-97-8,425.12,3.77e6,0.000255,0.197
 pentane~|~n-pentane,109-66-0,469.7,3.36e6,0.000304,0.251
-hexane~|~n-hexane,110-54-3,507.6,3.04e6,0.000432,0.304
-heptane~|~n-heptane,142-82-5,540.2,2.72e6,0.00037,0.346
+hexane~|~n-hexane,110-54-3,507.6,3.04e6,0.00037,0.304
+heptane~|~n-heptane,142-82-5,540.2,2.72e6,0.000432,0.346
 octane~|~n-octane,111-65-9,568.7,2.47e6,0.000492,0.396
 nonane~|~n-nonane,111-84-2,594.6,2.31e6,0.000658,0.446
 decane~|~n-decane,124-18-5,617.7,2.09e6,0.000755,0.488
@@ -204,7 +204,7 @@ propyl chloride~|~1-chloropropane,540-54-5,503.15,4.58e6,0.000281,0.228
 chloroethene~|~vinyl chloride,75-01-4,432.0,5.75e6,0.000192,0.106
 fluorobenzene,462-06-6,560.09,4.54e6,0.000315,0.247
 chlorobenzene~|~monochlorobenzene,108-90-7,632.35,4.53e6,0.000357,0.251
-1-chlorobutane~|~butyl chloride~|~n-butyl chloride,109-69-3,542.0,1.0e6,3.0e-5,0.0
+1-chlorobutane~|~butyl chloride~|~n-butyl chloride,109-69-3,542.0,3.688e6,0.000312,0.218
 bromobenzene,108-86-1,670.15,4.52e6,0.000379,0.251
 air,132259-10-0,132.45,3.79e6,8.93e-5,0.0
 hydrogen,1333-74-0,33.19,1.32e6,6.43e-5,-0.215
@@ -1640,7 +1640,7 @@ vinylnorbornene~|~5-ethenylbicyclo[2.2.1]-2-heptene,3048-64-4,626.0,3.21e6,0.000
 neon,7440-01-9,44.4,2.66163e6,4.149377593360996e-5,-0.0354926
 "cis-1,2-dimethylcyclohexane",2207-01-4,606.15,2.938e6,,0.2324
 "cis-1,3-dimethylcyclohexane",591-21-9,591.15,2.938e6,0.00045,0.2366
-"trans-1,3-dimethylcyclohexane",,598.0,2.938e6,0.2335,
+"trans-1,3-dimethylcyclohexane",,598.0,2.938e6,0.00046,0.2335
 "propadiene~|~1,2-propadiene",463-49-0,394.0,5.25e6,0.000165,0.1041
 "1,4-pentadiene",591-93-5,479.0,3.74e6,0.000303,0.0837
 "1,2-pentadiene",591-95-7,500.0,3.8e6,0.000276,0.1542
@@ -1664,7 +1664,7 @@ tetranitromethane,509-14-8,540.0,2.68e6,0.000439,0.7052
 propionic anhydride~|~propanoic anhydride,123-62-6,623.0,3.27e6,0.000396,0.5599
 isobutyric anhydride~|~2-methyl-propionic anhydride,97-72-3,631.5,2.719e6,0.000486,0.5926
 "methyl t-butyl sulfide~|~3,3-dimethyl-2-thiabutane~|~methyl-tert-butylthioether~|~2-methyl-2-(methylthio)-propane~|~methyl-t-butyl sulfide",900503-70-0,570.0,3.54e6,,0.2334
-silane,7440-21-3,269.7,4.84e6,0.0001327,0.0938
+silane,7803-62-5,269.7,4.84e6,0.0001327,0.0938
 methyl chlorosilane~|~chloro(methyl)silane,993-00-0,442.0,4.17e6,0.000246,0.304
 dimethylchlorosilane,1066-35-9,472.0,3.62e6,0.000299,0.2526
 dichlorosilane,4109-96-0,451.5,4.599e6,0.000237,0.163
@@ -1948,7 +1948,7 @@ phenylhydrazine,100-63-0,761.0,4.91e6,0.000418,0.5351
 phenylmethyldichlorosilane~|~dichloromethylphenylsilane,149-74-6,689.0,2.87e6,0.000508,0.4022
 phenyltrichlorosilane~|~trichlorophenylsilane,98-13-5,688.0,2.96e6,0.000499,0.3956
 phosgene,75-44-5,455.0,5.674e6,0.00019,0.2013
-phosphine~|~phosphorous trihydride,7723-14-0,324.75,6.54e6,0.000113,0.0452
+phosphine~|~phosphorous trihydride,7803-51-2,324.75,6.54e6,0.000113,0.0452
 phosphorus pentafluoride,7647-19-0,295.7,3.715e6,0.000185,0.1707
 trichlorophosphine~|~phosphorus trichloride~|~phosphorous trichloride,7719-12-2,563.15,5.67e6,0.00026,0.2344
 phosphorus trifluoride,7783-55-3,271.1,4.327e6,0.0001485,0.2121
@@ -2012,14 +2012,14 @@ vanadium tetrachloride,7632-51-1,697.0,6.03e6,0.000268,0.1858
 vinyl fluoride,75-02-5,327.8,5.24e6,0.000144,0.1429
 vinyltrichlorosilane~|~trichlorovinylsilane,75-94-5,543.15,3.06e6,0.000408,0.2815
 vinyltrimethoxysilane,2768-2-7,553.7,2.685e6,0.000439,0.5514
-"novec649~|~dodecafluoro-2-methylpentan-3-one~|~1,1,1,2,2,4,5,5,5-nonafluoro-4-(trifluoromethyl)-3-pentanone",756-13-8,441.81,1.869027e6,0.00164797832874,0.471023593579974
-orthodeuterium,7782-39-0o,38.34,1.6796e6,0.01440799992093,-0.136290274128
-orthohydrogen~|~ortho-hydrogen,1333-74-0o,33.22,1.31065e6,0.03211791994098,-0.219
-paradeuterium,7782-39-0p,38.34,1.6796e6,0.01440799992093,-0.136290274128
-parahydrogen~|~para-hydrogen,1333-74-0p,32.938,1.2858e6,0.03192568371016,-0.219
-"r1233zde~|~r1233zd(e)~|~trans-1-chloro-3,3,3-trifluoropropene~|~(e)-1-chloro-3,3,3-trifluoroprop-1-ene~|~trans-1-chloro-3,3,3-trifluoro-1-propene",102687-65-0,439.6,3.623638e6,0.00208238154614,0.302452293580176
-"r1234zez~|~r1234ze(z)~|~cis-1,3,3,3-tetrafluoropropene~|~(z)-1,3,3,3-tetrafluoro-1-propene~|~(z)-1,3,3,3-tetrafluoroprop-1-ene",29118-25-0,423.27,3.53062e6,0.00212765944014,0.326838720064214
-"1-cis-2-trans-4-trimethylcyclopentane~|~(1r,2s)-1,2,4-trimethylcyclopentane",4850-28-6,579.26,2.878e6,417.0,0.2775
+"novec649~|~dodecafluoro-2-methylpentan-3-one~|~1,1,1,2,2,4,5,5,5-nonafluoro-4-(trifluoromethyl)-3-pentanone",756-13-8,441.81,1.869027e6,0.0005208,0.471023593579974
+orthodeuterium,7782-39-0o,38.34,1.6796e6,5.804e-05,-0.136290274128
+orthohydrogen~|~ortho-hydrogen,1333-74-0o,33.22,1.31065e6,6.475e-05,-0.219
+paradeuterium,7782-39-0p,38.34,1.6796e6,5.804e-05,-0.136290274128
+parahydrogen~|~para-hydrogen,1333-74-0p,32.938,1.2858e6,6.436e-05,-0.219
+"r1233zde~|~r1233zd(e)~|~trans-1-chloro-3,3,3-trifluoropropene~|~(e)-1-chloro-3,3,3-trifluoroprop-1-ene~|~trans-1-chloro-3,3,3-trifluoro-1-propene",102687-65-0,439.6,3.623638e6,0.0002717,0.302452293580176
+"r1234zez~|~r1234ze(z)~|~cis-1,3,3,3-tetrafluoropropene~|~(z)-1,3,3,3-tetrafluoro-1-propene~|~(z)-1,3,3,3-tetrafluoroprop-1-ene",29118-25-0,423.27,3.53062e6,0.0002426,0.326838720064214
+"1-cis-2-trans-4-trimethylcyclopentane~|~(1r,2s)-1,2,4-trimethylcyclopentane",4850-28-6,579.26,2.878e6,0.000417,0.2775
 "1,3,5-trimethylcyclohexane~|~1-trans-3,5-trimethylcyclohexane",1839-63-0,602.2,2.84e6,,0.3671
 calcium,7440-70-2,3267.0,1.53e7,,0.1167
 9h-carbazole~|~dibenzopyrrole,86-74-8,899.0,3.26e6,,0.4938
@@ -2038,7 +2038,7 @@ sulfur dichloride,10545-99-0,542.0,6.68e6,,0.2561
 tetraethoxysilane,78-10-4,592.2,2.045e6,,0.6325
 vanadium,7440-62-2,11325.0,1.0314e9,,-0.1868
 tetrafluorosilane~|~silicon tetrafluoride,7783-61-1,259.0,3.71457e6,,0.42539
-r1123~|~trifluoroethene~|~trifluoroethylene,359-11-5,331.73,4.5488e6,6.147e-6,0.2429
+r1123~|~trifluoroethene~|~trifluoroethylene,359-11-5,331.73,4.5488e6,0.0001627,0.2429
 r1216~|~perfluoropropene~|~hexafluoropropene~|~perfluoropropylene~|~hexafluoropropylene,116-15-4,358.9,3.1495e6,0.00025714872278,0.333
 pentylamine~|~n-pentylamine~|~1-pentanamine~|~1-aminopentane~|~1-pentylamine,110-58-7 ,557.1,3.887113811e6,,0.3983
 1-chlorohexane,544-10-5,599.0,3.289359893e6,,0.3746

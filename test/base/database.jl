@@ -500,6 +500,17 @@
         @test model_smiles.components == ["water"]
     end
 
+    @testset "database values" begin
+        #critical volumes of hexane and heptane were exchanged
+        @test PTV("hexane").params.Vc[1] ≈ 0.00037
+        @test PTV("heptane").params.Vc[1] ≈ 0.000432
+        #Gross and Sadowski (2001), table 2
+        @test PCSAFT("ethyl propanoate").params.segment[1] ≈ 3.8371
+        #-123 was a placeholder for a missing volume shift
+        @test tcRK("methyl tert-butyl ether").translation.params.v_shift[1] ≈ 2.134e-5
+        @test tcRK("acetylene").params.Mw[1] ≈ 26.038
+    end
+
     @testset "parse_bracket_format" begin
 
         #plain values"
