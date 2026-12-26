@@ -64,3 +64,58 @@ function mixing_rule(model::CubicModel,V,T,z,mixing_model::vdW1fRuleModel,α,a,b
 end
 
 is_splittable(::vdW1fRule) = false
+
+struct vdW1fCachedCubic{TT,Model,Vec} <: DeltaCubicModel
+    model::Model
+    alpha_sqrt::Vec
+    ∂alpha∂T::Vec
+    T::Base.RefValue{TT}
+end
+
+function cache_cubic(model::DeltaCubicModel,T)
+    return cache_cubic(model,T,allow_cached_cubic(model))
+end
+
+cache_cubic(model::DeltaCubicModel,T,::Val{false}) = model
+
+function cache_cubic(model::Model,T,::Val{true}) where Model
+    TT = Base.promote_eltype(model,T)
+    nc = length(model)
+    cache = zeros(TT,2*nc)
+    αsqrt = viewn(cache,nc,1)
+    ∂α∂T = viewn(cache,nc,2)
+    T = Base.RefValue{TT}()
+    Vec = typeof(∂α∂T)
+    wrapper = vdW1fCachedCubic{TT,Model,Vec}(model,αsqrt,∂α∂T,T)
+    __update_temperature!(wrapper,T,false)
+end
+
+Base.length(model::vdW1fCachedCubic) = length(model.model)
+
+Base.eltype(model::vdW1fCachedCubic{TT}) where TT = TT
+Base.eltype(::Type{vdW1fCachedCubic{TT}}) where TT = TT
+
+function __update_temperature!(wrapper::vdW1fCachedCubic{TT},T,update_∂α∂T = true) where TT
+    _T = convert(TT,primalval(T))
+    αsqrt = wrapper.alpha_sqrt
+    ∂α∂T  = wrapper.∂alpha∂T
+    model = wrapper.model
+    nc = length(wrapper)
+    for i in 1:nc
+        if update_∂α∂T
+            αi,∂αi∂T = α∂α∂T(model,model.alpha,_T,i)
+            ∂α∂T[i] = ∂αi∂T
+        else
+            αi = alpha_function_i(model,model.alpha,_T,i)
+        end
+        αsqrt[i] = sqrt(αi)
+    end
+    wrapper.T[] = _T
+    return wrapper
+end
+
+update_temperature!(wrapper::vdW1fCachedCubic,T) = __update_temperature!(wrapper,T)
+
+function volume_impl(model::vdW1fCachedCubic,p,T,z,phase,threaded,vol0)
+    
+end

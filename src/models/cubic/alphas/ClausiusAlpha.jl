@@ -31,7 +31,7 @@ alpha = ClausiusAlpha(["water","carbon dioxide"])
 """
 ClausiusAlpha
 
-@inline function alpha_function_i(model::CubicModel,V,T,z,alpha_model::ClausiusAlphaModel,i)
+@inline function alpha_function_i(model::CubicModel,alpha_model::ClausiusAlphaModel,T,i)
     Tc = model.params.Tc.values[i]
     return Tc/T
 end

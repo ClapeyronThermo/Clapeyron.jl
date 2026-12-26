@@ -10,7 +10,7 @@ end
 default_locations(::Type{TwuAlpha}) = ["alpha/Twu/Twu_like.csv"]
 default_references(::Type{TwuAlpha}) = ["10.1016/0378-3812(80)80003-3"]
 
-@inline function alpha_function_i(model::CubicModel,V,T,z,alpha_model::TwuAlphaModel,i)
+@inline function alpha_function_i(model::CubicModel,alpha_model::TwuAlphaModel,T,i)
     Tc = model.params.Tc.values[i]
     M  = alpha_model.params.M.values[i]
     N  = alpha_model.params.N.values[i]

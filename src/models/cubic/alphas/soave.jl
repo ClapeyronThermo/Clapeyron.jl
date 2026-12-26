@@ -62,7 +62,7 @@ end
 @inline α_m(model::PRModel,::SoaveAlpha) = (0.37464,1.54226,-0.26992) #equal to PRAlpha
 @inline α_m(model::vdWModel,::SoaveAlpha) = (0.4998,1.5928,0.19563,0.025)
 
-@inline function alpha_function_i(model::CubicModel,V,T,z,alpha_model::SoaveAlphaModel,i)
+@inline function alpha_function_i(model::CubicModel,alpha_model::SoaveAlphaModel,T,i)
     Tc = model.params.Tc.values[i]
     ω  = alpha_model.params.acentricfactor.values[i]
     coeff = α_m(model,alpha_model)
@@ -71,7 +71,7 @@ end
     return (1+m*(1-sqrt(Tr)))^2
 end
 
-@inline function alpha_function_i(model::CubicModel,V,T,z,alpha_model::GeneralizedSuaveAlphaModel,i)
+@inline function alpha_function_i(model::CubicModel,alpha_model::GeneralizedSuaveAlphaModel,T,i)
     Tc = model.params.Tc.values[i]
     m = α_m(model,alpha_model,i)
     Tr = T/Tc

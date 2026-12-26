@@ -75,7 +75,7 @@ function fast_build_alpha(::Type{RKPRAlpha},params)
     return haskey(params,"acentricfactor")
 end
 
-@inline  function alpha_function_i(model::CubicModel,V,T,z,alpha_model::RKPRAlphaModel,i)
+@inline  function alpha_function_i(model::CubicModel,alpha_model::RKPRAlphaModel,T,i)
     k1 = alpha_model.params.k1.values[i]
     k2 = alpha_model.params.k2.values[i]
     Tc = model.params.Tc.values[i]

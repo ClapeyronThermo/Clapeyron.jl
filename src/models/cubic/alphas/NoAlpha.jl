@@ -27,10 +27,10 @@ alpha = NoAlpha(["water","carbon dioxide"])
 NoAlpha
 
 function α_function(model::CubicModel,V,T,z,alpha_model::NoAlphaModel)
-   return FillArrays.Ones{Float64}(length(z))
+   return FillArrays.Ones{Float64}(length(model))
 end
 
-@inline function alpha_function_i(model::CubicModel,V,T,z,alpha_model::NoAlphaModel, i)
+@inline function alpha_function_i(model::CubicModel,alpha_model::NoAlphaModel,T,i)
    return 1.0
 end
 

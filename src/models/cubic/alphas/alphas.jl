@@ -18,14 +18,14 @@ end
 function α_function end
 const alpha_function = α_function
 """
-    alpha_function_i(model::CubicModel,V,T,z,αmodel::AlphaModel, i)
+    alpha_function_i(model::CubicModel, αmodel::AlphaModel, T, i)
 
 Interface function used in cubic models. It should return the value of α(T) for component `i`.
 
 ## Example:
 
 ```julia
-function alpha_function_i(model::CubicModel,V,T,z,alpha_model::RKAlphaModel,i)
+function alpha_function_i(model::CubicModel,alpha_model::RKAlphaModel,T,i)
     return 1 / sqrt(T / Tc[i])
 end
 ```
@@ -33,11 +33,12 @@ end
 function alpha_function_i end
 const α_function_i = alpha_function_i
 
+alpha_function_i(model,T,i) = alpha_function_i(model,model.alpha,T,i)
 α_function(model,V,T,z) = α_function(model,V,T,z,model.alpha)
 
 function α_function(model,V,T,z,alpha)
     if z isa SingleComp || z isa Number
-        return alpha_function_i(model,V,T,z,alpha,1)
+        return alpha_function_i(model,alpha,T,1)
     end
 
     TT = Base.promote_eltype(model,alpha,T)
@@ -45,15 +46,29 @@ function α_function(model,V,T,z,alpha)
     α = similar(z,TT)
 
     for i in 1:nc
-        α[i] = alpha_function_i(model,V,T,z,alpha,i)
+        α[i] = alpha_function_i(model,alpha,T,i)
     end
     return α
 end
 
-function α_function_static(val::Val{N},model,V,T,z,alpha) where N
-    α = ntuple(i -> alpha_function_i(model,V,T,z,alpha,i),val)
+function α_function_static(val::Val{N},model,alpha,T) where N
+    α = ntuple(i -> alpha_function_i(model,alpha,val,i),val)
     return SVector(α)
 end
+
+struct ∂α end
+
+function __α∂α∂T(T,data)
+    model,i = data
+    return alpha_function_i(model,T,i)
+end
+
+function α∂α∂T(model,T,i)
+    _f = Base.Fix2(__α∂α∂T,(model,i))
+    f = WithContext(_f,∂Tag{∂α}())
+    return Solvers.f∂f(f,T)
+end
+
 
 #all alphas at the moment don't have any need for recombine!
 recombine_impl!(model::AlphaModel) = model

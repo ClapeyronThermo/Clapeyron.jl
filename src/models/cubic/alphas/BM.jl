@@ -57,7 +57,7 @@ BMAlpha
 default_locations(::Type{BMAlpha}) = critical_data()
 default_ignore_missing_singleparams(::Type{BMAlpha}) = ["Vc"]
 
-@inline function alpha_function_i(model::DeltaCubicModel,V,T,z,alpha_model::BMAlphaModel,i)
+@inline function alpha_function_i(model::DeltaCubicModel,alpha_model::BMAlphaModel,T,i)
     Tc = model.params.Tc.values[i]
     ωi  = alpha_model.params.acentricfactor.values[i]
     poly = α_m_BM(model,alpha_model,i)

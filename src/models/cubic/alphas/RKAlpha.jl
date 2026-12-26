@@ -32,7 +32,7 @@ alpha = RKAlpha(["water","carbon dioxide"])
 """
 RKAlpha
 
-@inline function alpha_function_i(model::CubicModel,V,T,z,alpha_model::RKAlphaModel,i)
+@inline function alpha_function_i(model::CubicModel,alpha_model::RKAlphaModel,T,i)
     Tc = model.params.Tc.values[i]
     return sqrt(Tc/T)
 end

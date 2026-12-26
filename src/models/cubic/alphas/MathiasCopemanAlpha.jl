@@ -61,7 +61,7 @@ function default_ignore_missing_singleparams(::Type{T}) where T <: MathiasCopema
     return String[]
 end
 
-@inline function alpha_function_i(model::CubicModel,V,T,z,alpha_model::MathiasCopemanAlphaModel,i)
+@inline function alpha_function_i(model::CubicModel,alpha_model::MathiasCopemanAlphaModel,T,i)
     Tc = model.params.Tc.values[i]
     c1 = alpha_model.params.c1.values[i]
     c2 = alpha_model.params.c2.values[i]

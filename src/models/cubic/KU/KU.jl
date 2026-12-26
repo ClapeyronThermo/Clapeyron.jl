@@ -69,7 +69,7 @@ function taylor_alpha_kumar(Tr,m,n)
     return evalpoly(ΔT,αpol)
 end
 
-@inline function alpha_function_i(model::CubicModel,V,T,z,alpha_model::KUAlphaModel,i)
+@inline function alpha_function_i(model::CubicModel,alpha_model::KUAlphaModel,T,i)
     Tc = model.params.Tc.values[i]
     ω  = alpha_model.params.acentricfactor.values[i]
     coeff_m = (0.37790, 1.51959, -0.46904, 0.015679)
