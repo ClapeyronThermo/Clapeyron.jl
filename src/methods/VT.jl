@@ -519,45 +519,22 @@ VT_chemical_potential_res(model::EoSModel, V, T, z=SA[1.]) = VT_molar_gradient(m
 VT_chemical_potential_res!(r, model::EoSModel, V, T, z=SA[1.]) = VT_molar_gradient!(r,model,V,T,z,eos_res)
 VT_chemical_potential!(result,model,V,T,z) = VT_molar_gradient!(result,model,V,T,z,eos)
 
-function VT_fugacity_coefficient(model::EoSModel,V,T,z=SA[1.])
-    return _VT_fugacity_coefficient(model,V,T,z)
+
+function VT_fugacity_coefficient_impl end
+
+function VT_fugacity_coefficient(model::EoSModel,V,T,z=SA[1.],p = nothing)
+    return VT_fugacity_coefficient_impl(model,V,T,z,nothing,p)
+end
+
+VT_use_p(::typeof(VT_fugacity_coefficient)) = true
+
+function VT_fugacity_coefficient!(cache,model::EoSModel,V,T,z=SA[1.],p = nothing)
+    return VT_fugacity_coefficient_impl(model,V,T,z,cache,p)
 end
 
 #i saw some code that calls only(fugacity_coefficient(model,p,T)).
 #this is specialization for the case of a single component.
-function _VT_fugacity_coefficient(model::EoSModel,V,T,z)
-    p = pressure(model,V,T,z)
-    μ_res = VT_chemical_potential_res(model,V,T,z)
-    R̄ = Rgas(model)
-    Z = p*V/R̄/T/sum(z)
-    return exp.(μ_res ./ R̄ ./ T) ./ Z
-end
-
-function _VT_fugacity_coefficient(model::EoSModel,V,T,z::SingleComp)
-    A,dAdV = f∂fdV_res(model,V,T,z)
-    R̄ = Rgas(model)
-    ∑z= sum(z)
-    p_ideal = ∑z*R̄*T/V
-    p = -dAdV + p_ideal
-    μ_res = muladd(-V,dAdV,A)
-    Z = p*V/R̄/T/sum(z)
-    ϕ = exp(μ_res/R̄/T)/Z
-    return SVector(ϕ)
-end
-
-function VT_fugacity_coefficient!(φ,model::EoSModel,V,T,z=SA[1.],p = pressure(model,V,T,z))
-    if isnan(V)
-        φ .= NaN
-        return φ
-    end
-    φ = VT_chemical_potential_res!(φ,model,V,T,z)
-    R̄ = Rgas(model)
-    Z = p*V/R̄/T/sum(z)
-    φ ./= (R̄*T)
-    φ .= exp.(φ)
-    φ ./= Z
-    return φ
-end
+#methods moved to property_solvers/fugacity_coefficient.jl
 
 function VT_thermodynamic_factor(model::EoSModel, V, T, z)
     N = length(model)
@@ -605,6 +582,12 @@ function VT_∑zlogϕ(model,V,T,z,p = nothing)
     ∑zlogϕi = g_res/RT - n*logZ
     return ∑zlogϕi
 end
+
+function VT_fugacity_coefficient_impl(model::EoSModel,V,T,z::SingleComp,cache::Nothing,p::Nothing)
+    nlnϕ = VT_∑zlogϕ(model,V,T,z)
+    return SVector(exp(nlnϕ/sum(z)))
+end
+
 
 export pressure
 export second_virial_coefficient,cross_second_virial,equivol_cross_second_virial
@@ -670,6 +653,44 @@ module VT0
             end
         end
     end
+    """
+        VT0.properties(model, V, T, z = [1.0])
+        VT0.properties(model, result::FlashResult)
+
+    Evaluate a batch of homogeneous fluid properties from one Helmholtz
+    energy evaluation with its volume and temperature derivatives.
+
+    The returned named tuple contains volume, temperature, pressure,
+    Helmholtz energy, entropy, internal energy, enthalpy, Gibbs energy,
+    isochoric and isobaric heat capacities, isothermal compressibility,
+    and isobaric expansivity. The units match the corresponding `VT0`
+    functions (SI); energies, entropy and heat capacities are extensive.
+
+    Supply a finite positive total volume `V`, temperature `T`, and amounts
+    `z` in moles, or a flash result with exactly one active fluid phase.
+    Neither form performs a flash or a phase stability calculation. Response
+    properties may be undefined at a singular thermodynamic state.
+    """
+    function properties(model::Clapeyron.EoSModel, V, T, z::AbstractVector = Clapeyron.SA[1.0])
+        isfinite(V) && V > 0 || throw(ArgumentError("volume must be finite and positive"))
+        isfinite(T) && T > 0 || throw(ArgumentError("temperature must be finite and positive"))
+        hess, grad, A = Clapeyron.∂2f(model, V, T, z)
+        p = -grad[1]
+        S = -grad[2]
+        U = A + T*S
+        pV = p*V
+        A_VV, A_VT, A_TT = hess[1,1], hess[1,2], hess[2,2]
+        Cv = -T*A_TT
+        Cp = Cv + T*A_VT^2/A_VV
+        κT = inv(V*A_VV)
+        αp = -A_VT*κT
+        return (volume = V, temperature = T, pressure = p,
+                helmholtz_energy = A, entropy = S, internal_energy = U,
+                enthalpy = U + pV, gibbs_energy = A + pV,
+                isochoric_heat_capacity = Cv, isobaric_heat_capacity = Cp,
+                isothermal_compressibility = κT, isobaric_expansivity = αp)
+    end
+
     chemical_potential(model,V,T,z=Clapeyron.SA[1.0]) = Clapeyron.VT_chemical_potential(model,V,T,z)
     chemical_potential_res(model,V,T,z = Clapeyron.SA[1.0]) = Clapeyron.VT_chemical_potential_res(model,V,T,z)
 end

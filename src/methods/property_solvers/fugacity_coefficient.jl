@@ -118,6 +118,9 @@ function lnϕ!(cache::Nothing, model::EoSModel, p, T, z=SA[1.];
             vol0=nothing,
             threaded = true,
             vol = volume(model,p,T,z;phase,vol0,threaded))
+
+    is_idealmodel(model) && return (zeros(Base.promote_eltype(model,p,T,z),length(z)),vol)
+
     return lnϕ(model,p,T,z;vol)
 end
 
@@ -151,6 +154,36 @@ function ∑zlogϕ(model::EoSModel, p, T, z=SA[1.],cache = nothing;
             vol = volume(model,p,T,z;phase,vol0,threaded))
 
     return VT_∑zlogϕ(model,vol,T,z,p),vol
+end
+
+function VT_fugacity_coefficient_impl(model::EoSModel,V,T,z,cache,p = nothing)
+    if p === nothing
+        if cache isa ∂lnϕCache
+            nc = length(z)
+            rhovec = @view cache.aux[1:nc]
+            rhovec .= z ./ V
+        else
+            rhovec = z ./ V
+        end
+        μ_res_RT,p_res_RT = __μpr(model, T, rhovec, cache)
+        Z = p_res_RT/sum(rhovec) + 1 #p_res/RT is a density: Z = 1 + p_res/(ρRT)
+
+        if ismutable(μ_res_RT)
+            μ_res_RT .= exp.(μ_res_RT) ./ Z
+            return μ_res_RT
+        else
+            return exp.(μ_res_RT) ./ Z
+        end
+    end
+
+    lnϕi,_ = lnϕ(model,p,T,z,cache,vol = V)
+
+    if ismutable(lnϕi)
+        lnϕi .= exp.(lnϕi)
+        return lnϕi
+    else
+        return exp.(lnϕi)
+    end
 end
 
 #ideal models: ψ_res = 0, so μ_res, p_res, H and ∂(p_res/RT)/∂T are zero. nH is the size of H.
@@ -189,7 +222,7 @@ function __μpr_hess(model, T, rhovec, cache)
     else
         aux = cache.aux
         rhovec_aux = @view aux[1:nc]
-        rhovec_aux .= rhovec
+        rhovec_aux === rhovec || (rhovec_aux .= rhovec) #callers pass this view of aux itself: no unaliasing copy
         _result = ForwardDiff.hessian!(cache.result, Ψ, aux, cache.hconfig, Val{false}())
     end
 
@@ -217,7 +250,7 @@ function __μprT_hess(model, T, rhovec, cache)
     else
         aux = cache.aux
         rhovec_aux = @view aux[1:nc]
-        rhovec_aux .= rhovec
+        rhovec_aux === rhovec || (rhovec_aux .= rhovec) #callers pass this view of aux itself: no unaliasing copy
         aux[nc+1] = T
         _result = ForwardDiff.hessian!(cache.result, Ψ, aux, cache.hconfig, Val{false}())
     end

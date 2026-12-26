@@ -70,9 +70,7 @@ function identify_phase(wrapper::PTFlashWrapper, p::Number, T, w=SA[1.]; vol0=no
     model = wrapper.model
     TT = Base.promote_eltype(wrapper,p,T,w)
     RT = Rgas(model)*T
-    ∑w = sum(w)
-    #g_ideal = sum(xlogx,w) - xlogx(∑w)
-    vl = zero(TT)
+    iszero(vol) && return :liquid
     if isnan(vol)
         vv = volume(gas_model(model),p,T,w,phase = :v,vol0 = vol0)
     else

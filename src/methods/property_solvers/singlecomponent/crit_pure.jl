@@ -12,11 +12,29 @@ crit_pure
 
 function crit_pure(model::EoSModel)
     satmodel = saturation_model(model)
+    crit_data,valid = SuperAncillaries.data(satmodel,crit_pure)
+    
+    #global superancillary switch
+    superancillary_enabled = SUPERANC_ENABLED[] 
+
+    #check if the number type is Float64 or a subset.
+    #on bigfloat, we want to solve the critical condition anyway instead of using the superancillary.
+    is_float_or_less = primalval(oneunit(Base.promote_eltype(satmodel,1.0))) isa Float64 
+    
+    if valid && superancillary_enabled
+        crit_superanc = SuperAncillaries.crit_pure(satmodel,crit_data)
+        if is_float_or_less
+            return crit_superanc
+        else
+            Tc,_,Vc = crit_superanc
+            Ts = T_scale(satmodel,SA[1.0])
+            return crit_pure(model,promote(Tc/Ts,log10(Vc)))
+        end
+    end
     if satmodel == model
         return crit_pure(model,nothing)
-    else
-        return crit_pure(satmodel) #overloaded somewhere
     end
+    return crit_pure(satmodel) #overloaded somewhere
 end
 
 function crit_x_to_v(lbv,x)
@@ -154,8 +172,6 @@ mechanical_critical_point(model) = crit_pure(model)
 
 """
     mechanical_crit_bracket(model, z=SA[1.0], T0 = T_scale(model,z); tol = 1e-2, max_iters = 60, max_widen = 5)
-
-
 
 Find a temperature bracket `(Tmin, Tmax)` such that a coexistence loop exists at `Tmin` but not at `Tmax`, starting from the probe temperature `T0`.
 

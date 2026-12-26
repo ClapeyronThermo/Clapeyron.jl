@@ -88,14 +88,23 @@ function normalize_spec(s::FlashSpecifications,k)
         newval2 = val2/k
     end
 
-    return FlashSpecifications(spec1,newval1,spec2,newval2)
+    ordered_spec = FlashSpecifications(spec1,newval1,spec2,newval2)
+
+    # The last residual is dropped when temperature is fixed. Keep it as the
+    # temperature equation in a quality flash, even for the keyword (T,q) order.
+    new_spec = if ordered_spec.spec1 == temperature && ordered_spec.spec2 isa Vfrac
+        FlashSpecifications(ordered_spec.spec2,ordered_spec.val2,ordered_spec.spec1,ordered_spec.val1)
+    else
+        ordered_spec
+    end
+    return new_spec
 end
 
 function set_vfrac(s::FlashSpecifications,i)
     if s.spec1 isa Vfrac
         return FlashSpecifications(Vfrac(i[s.spec1.k]),s.val1,s.spec2,s.val2)
     elseif s.spec2 isa Vfrac
-        return FlashSpecifications(s.spec1,s.val1,Vfrac(s.spec2.k),s.val2)
+        return FlashSpecifications(s.spec1,s.val1,Vfrac(invperm(i)[s.spec2.k]),s.val2)
     else
         return s
     end
@@ -117,7 +126,7 @@ end
 
 function xy_input_to_result(spec,input,np,nc,z)
     compsx,βx,volumes = xy_input_to_flash_vars(input,np,nc)
-    TT = eltype(input)
+    TT = Base.promote_eltype(input,z)
     comps = Vector{Vector{TT}}(undef,np)
     β = Vector{TT}(undef,np)
     for j in 1:np
@@ -416,7 +425,7 @@ function xy_flash_neq(output,model,zbulk,np,input,state::F,μconfig) where F
         #output[end] = vs/∑v - vs/val2
     elseif spec2 isa Vfrac
         i_spec = spec2.k
-        output[end-1] = β[i_spec] - val2
+        output[end] = β[i_spec] - val2
     elseif spec2 == entropy
         output[end] = (val2 - ∑s)/R
     else
@@ -824,6 +833,11 @@ function GeneralizedXYFlash(;equilibrium = :unknown,
         S = typeof(something(T0,p0))
     end
     return GeneralizedXYFlash{S,TT}(equilibrium,T0,p0,K0,x0,y0,_v0,atol,rtol,max_iters,verbose)
+end
+
+function check_generalized_xy_flash(model)
+    has_a_res(model) && return nothing
+    throw(ArgumentError("GeneralizedXYFlash requires a model with a residual Helmholtz energy, $(nameof(typeof(model))) does not have one. Use RRXYFlash (or RRQXFlash for vapour-fraction specifications) instead."))
 end
 
 function px_flash_x0(model,p,x,z,spec::F,method) where F

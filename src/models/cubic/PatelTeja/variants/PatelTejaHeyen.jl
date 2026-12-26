@@ -1,4 +1,54 @@
 @newmodelsimple PTHAlpha TwuAlphaModel TwuAlphaParam
+
+"""
+    PTHAlpha <: TwuAlphaModel
+
+    PTHAlpha(components;
+    userlocations = String[],
+    verbose::Bool=false)
+
+## Input Parameters
+- `acentricfactor`: Single Parameter (`Float64`) (optional)
+- `M`: Single Parameter (`Float64`) (optional)
+- `N`: Single Parameter (`Float64`) (optional)
+- `L`: Single Parameter (`Float64`) (optional)
+
+## Model Parameters
+- `M`: Single Parameter (`Float64`)
+- `N`: Single Parameter (`Float64`)
+- `L`: Single Parameter (`Float64`)
+
+## Description
+
+Cubic alpha `(α(T))` model. Default for [`PatelTejaHeyen`](@ref) EoS.
+Heyen alpha function, expressed in the form of [`TwuAlpha`](@ref) (with `M = 1`):
+```
+αᵢ = exp(Lᵢ*(1-Trᵢ^Nᵢ))
+Trᵢ = T/Tcᵢ
+```
+If `L` and `N` are not provided, they are estimated from the acentric factor:
+```
+βcᵢ = 1.4563 + 1.26ωᵢ - 0.3928ωᵢ²
+γcᵢ = -0.2981 - 1.9574ωᵢ + 0.1789ωᵢ²
+Nᵢ = γcᵢ/(βcᵢ - 1) + βcᵢ
+Lᵢ = (βcᵢ - 1)/Nᵢ
+```
+
+## Model Construction Examples
+```
+# Using the default database
+alpha = PTHAlpha("water") #single input
+alpha = PTHAlpha(["water","ethanol"]) #multiple components
+
+# Passing parameters directly
+alpha = PTHAlpha(["neon","hydrogen"];userlocations = (;acentricfactor = [-0.03,-0.21]))
+```
+
+## References
+1. Forero G., L. A., & Velásquez J., J. A. (2013). A modified Patel–Teja cubic equation of state: Part I – Generalized model for gases and hydrocarbons. Fluid Phase Equilibria, 342, 8–22. [doi:10.1016/j.fluid.2012.12.032](https://doi.org/10.1016/j.fluid.2012.12.032)
+"""
+PTHAlpha
+
 default_locations(::Type{PTHAlpha}) = critical_data()
 default_references(::Type{PTHAlpha}) = ["10.1016/0378-3812(80)80003-3,10.1016/j.fluid.2012.12.032"]
 default_ignore_missing_singleparams(::Type{PTHAlpha}) = ["Vc","L","M","N","acentricfactor","Tc","Pc"]
@@ -16,8 +66,8 @@ function transform_params(::Type{PTHAlpha},params,components)
         SingleParam("N",components,zeros(nc),fill(true,nc))
     end
 
-    L = get!(params,"M") do
-        SingleParam("M",components,zeros(nc),fill(true,nc))
+    L = get!(params,"L") do
+        SingleParam("L",components,zeros(nc),fill(true,nc))
     end
 
     for i in 1:nc
@@ -28,7 +78,7 @@ function transform_params(::Type{PTHAlpha},params,components)
 
     for i in 1:nc
         if N.ismissingvalues[i] && L.ismissingvalues[i] && w.ismissingvalues[i]
-            throw(error("PTHAlpha: cannot estimate M and L: missing acentricfactor parameter"))
+            throw(error("PTHAlpha: cannot estimate N and L: missing acentricfactor parameter"))
         end
 
         if N.ismissingvalues[i] && L.ismissingvalues[i] && !(w.ismissingvalues[i])

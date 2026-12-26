@@ -3,7 +3,7 @@
     result = ps_flash(model, p, s, n; kwargs...)
 
 Routine to solve non-reactive two-phase multicomponent flash problem. With P-S specifications.
-Wrapper around [Clapeyron.xy_flash](@ref), with automatic initial point calculations.
+Wrapper around [`Clapeyron.xy_flash`](@ref), with automatic initial point calculations.
 
 ## Inputs:
  - `p`, pressure `[Pa]`
@@ -74,6 +74,7 @@ function ps_flash(model,_p,_s,_z,method::FlashMethod)
 end
 
 function ps_flash_impl(model,p,s,z,method::GeneralizedXYFlash)
+    check_generalized_xy_flash(model)
     flash0 = px_flash_x0(model,p,s,z,entropy,method)
     isone(numphases(flash0)) && return flash0
     spec = FlashSpecifications(pressure,p,entropy,s)

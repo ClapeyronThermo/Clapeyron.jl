@@ -15,7 +15,7 @@ function ForwardDiff.GradientConfig(f::F,
     return ForwardDiff.GradientConfig{T,V,N,typeof(duals)}(seeds, duals)
 end
 
-function JacobianConfig(f::F,
+function ForwardDiff.JacobianConfig(f::F,
                         x::AbstractArray{V},
                         chunk::Chunk{N} = Chunk(x),
                         tag::T = maketag(f, V)) where {F<:WithContext,V,N,T}
@@ -54,6 +54,6 @@ function ForwardDiff.HessianConfig(f::F,
                        tag = maketag(f, V)) where {F<:WithContext,V}
     jacobian_config = ForwardDiff.JacobianConfig((f,ForwardDiff.gradient), DiffResults.gradient(result), x, chunk, tag)
     gradient_config = ForwardDiff.GradientConfig(f, jacobian_config.duals[2], chunk, tag)
-    return HessianConfig(jacobian_config, gradient_config)
+    return ForwardDiff.HessianConfig(jacobian_config, gradient_config)
 end
 

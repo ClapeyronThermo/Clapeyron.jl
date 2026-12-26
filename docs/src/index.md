@@ -51,7 +51,7 @@ Clapeyron.jl is a registered julia package, it can be installed from the general
 pkg> add Clapeyron
 ```
 
-Clapeyron.jl is also available in python via the [pyclapeyron](github.com/ClapeyronThermo/pyclapeyron) package.
+Clapeyron.jl is also available in python via the [pyclapeyron](https://github.com/ClapeyronThermo/pyclapeyron) package.
 You can install `pyclapeyron` from PyPI:
 
 ```sh

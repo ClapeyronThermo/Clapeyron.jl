@@ -1,7 +1,8 @@
 [deps]
-Documenter = "e30172f5-a6a5-5a46-863b-614d45cd2de4"
 Clapeyron = "7c7805af-46cc-48c9-995b-ed0ed2dc909a"
+Documenter = "e30172f5-a6a5-5a46-863b-614d45cd2de4"
 MLThermoProperties = "5b10a24f-5c48-4ecd-8f3d-34970e95074b"
+QMThermoProperties = "6416e0ca-af8c-44ef-9b80-2db8f8db70be"
 
 [compat]
 Documenter = "1"

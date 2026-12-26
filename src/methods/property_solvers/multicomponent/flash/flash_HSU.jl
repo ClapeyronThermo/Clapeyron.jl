@@ -148,7 +148,7 @@ end
     result = uv_flash(model, u, v, n; kwargs...)
 
 Routine to solve non-reactive two-phase multicomponent flash problem. With U-V specifications.
-Wrapper around [Clapeyron.xy_flash](@ref), with automatic initial point calculations. 
+Wrapper around [`Clapeyron.xy_flash`](@ref), with automatic initial point calculations. 
 Inputs:
  - `u`, internal energy `[J]`
  - `v`, total volume `[m³]`
@@ -198,6 +198,7 @@ function uv_flash(model,u,v,z,method::FlashMethod)
 end
 
 function uv_flash_impl(model,u,v,z,method::GeneralizedXYFlash)
+    check_generalized_xy_flash(model)
     flash0 = px_flash_x0(model,u,v,z,internal_energy,method)
     isone(numphases(flash0)) && return flash0
     spec = FlashSpecifications(internal_energy,u,volume,v)

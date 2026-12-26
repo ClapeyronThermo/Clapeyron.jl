@@ -34,6 +34,7 @@ end
 #default
 include("../tp_flash/DifferentialEvolutiontp_flash.jl")
 include("../tp_flash/michelsen_base.jl")
+include("../tp_flash/gibbs_newton.jl")
 include("../tp_flash/Michelsentp_flash.jl")
 include("../tp_flash/RachfordRicetp_flash.jl")
 include("../tp_flash/MCFlashJL.jl")
@@ -116,8 +117,11 @@ function tp_flash2(model::EoSModel, _p, _T, _n, method::FlashMethod)
     end
 
     ∑β = sum(result.fractions)
-    result.fractions ./= ∑β
-    result.fractions .*= ∑n
+    λ∑n = primalval(∑n)
+    if !isapprox(∑β, λ∑n)
+        result.fractions ./= ∑β
+        result.fractions .*= λ∑n
+    end
     return index_expansion(result,idx_r)
 end
 
@@ -142,6 +146,7 @@ function tp_flash2_to_tpflash(model,p,T,z,result)
 end
 
 function tp_flash_impl(model,p,T,z,method::GeneralizedXYFlash)
+    check_generalized_xy_flash(model)
     flash0 = pt_flash_x0(model,p,T,z,method)
     isone(numphases(flash0)) && return flash0
     spec = FlashSpecifications(pressure,p,temperature,T)

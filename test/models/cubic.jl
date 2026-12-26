@@ -58,7 +58,13 @@
 
         @testset "RK w/ BMAlpha" begin
             system = RK(["ethane","undecane"];alpha = BMAlpha)
-            @test Clapeyron.a_res(system, V, T, z) ≈ -1.2569334957019538 rtol = 1e-6
+            @test Clapeyron.a_res(system, V, T, z) ≈ -1.2637036330429092 rtol = 1e-6
+
+            #below Tc, this is the Soave (1972) alpha: m = 0.480 + 1.574ω - 0.176ω^2
+            crit = (;Tc = [500.0], Pc = [3.0e6], Mw = [100.0], acentricfactor = [0.5])
+            pure = RK(["a"];alpha = BMAlpha,userlocations = crit,alpha_userlocations = crit)
+            m = 0.480 + 1.574*0.5 - 0.176*0.5^2
+            @test Clapeyron.α_function(pure, V, 350.0, z1)[1] ≈ (1 + m*(1 - sqrt(0.7)))^2 rtol = 1e-12
         end
 
         @testset "RK w/ PenelouxTranslation" begin
@@ -106,6 +112,11 @@
             @test Clapeyron.a_res(system, V, T, z) ≈ -0.5531088611093051 rtol = 1e-6
             test_gibbs_duhem(system,V,T,z)
         end
+
+        @testset "RK w/ gErRule" begin
+            system = RK(["methanol","benzene"],mixing = gErRule,activity = NRTL)
+            @test Clapeyron.a_res(system, V, T, z) ≈ -0.515824384186747 rtol = 1e-6
+        end 
     end
 
     @testset verbose = true "PR Models" begin
@@ -118,7 +129,15 @@
 
         @testset "PR78" begin
             system = PR78(["ethane","undecane"])
-            @test Clapeyron.a_res(system, V, T, z) ≈ -1.246271020258271 rtol = 1e-6
+            @test Clapeyron.a_res(system, V, T, z) ≈ -1.2480164309343982 rtol = 1e-6
+
+            #Robinson and Peng (1978), ω > 0.491: m = 0.379642 + 1.48503ω - 0.164423ω^2 + 0.016666ω^3
+            crit = (;Tc = [700.0], Pc = [1.5e6], Mw = [300.0], acentricfactor = [1.0])
+            heavy = PR78(["heavy"];userlocations = crit)
+            m = 0.379642 + 1.48503 - 0.164423 + 0.016666
+            @test Clapeyron.α_function(heavy, V, 490.0, z1)[1] ≈ (1 + m*(1 - sqrt(0.7)))^2 rtol = 1e-12
+            #definition of the acentric factor: psat/pc = 10^(-1 - ω) at Tr = 0.7
+            @test saturation_pressure(heavy, 490.0)[1]/1.5e6 ≈ 0.01 rtol = 1e-3
         end
 
         @testset "VTPR" begin
@@ -168,7 +187,7 @@
 
         @testset "tcPR + Wilson (Res)" begin
             system = tcPRW(["ethane","undecane"])
-            @test Clapeyron.a_res(system, V, T, z) ≈ -1.2106271631685903 rtol = 1e-6
+            @test Clapeyron.a_res(system, V, T, z) ≈ -1.2106271631685899 rtol = 1e-6
             test_gibbs_duhem(system,V,T,z)
         end
 
@@ -238,6 +257,11 @@
             system = PR(["methanol","benzene"];mixing = WSRule, activity=Wilson)
             @test Clapeyron.a_res(system, V, T, z) ≈ -0.6690864227574802 rtol = 1e-6
         end
+
+        @testset "PR w/ gErRule" begin
+            system = PR(["methanol","benzene"],mixing = gErRule,activity = NRTL)
+            @test Clapeyron.a_res(system, V, T, z) ≈ -0.6272326589210412 rtol = 1e-6
+        end 
     end
 
     @testset "KU Models" begin
@@ -245,8 +269,9 @@
         @test Clapeyron.a_res(system, V, T, z) ≈ -1.2261554720898895 rtol = 1e-6
         @test Clapeyron.cubic_p(system, V, T, z) ≈ Clapeyron.pressure(system, V, T, z) rtol = 1e-6
 
-        #issue #657
-        @test_throws DomainError KU("r1233zde")
+        #issue #657: Zc was out of range because the database had 1/rhoc in m³/kg as Vc
+        @test KU("r1233zde").params.Vc[1] ≈ 0.0002717
+        @test_throws DomainError KU(["r1233zde"];userlocations = (;Tc = [439.6],Pc = [3.623638e6],Vc = [0.0021],Mw = [130.5]))
     end
 
     @testset "RKPR Models" begin
@@ -281,13 +306,37 @@
 
         @testset "PTH" begin
             system = PatelTejaHeyen(["ethane","undecane"])
-            @test Clapeyron.a_res(system, V, T, z) ≈ -0.66377850749776 rtol = 1e-6
+            @test Clapeyron.a_res(system, V, T, z) ≈ -1.236896672484923 rtol = 1e-6
             @test Clapeyron.cubic_p(system, V, T, z) ≈ Clapeyron.pressure(system, V, T, z) rtol = 1e-6
         end
 
     end
     end
     @printline
+
+    @testset "Small Soave mixtures use the same cubic mixing parameters" begin
+    fluids = ["methane", "ethane", "propane", "n-butane", "n-pentane"]
+    V, T = 1e-3, 310.0
+    for constructor in (PR, SRK), n in 2:5
+        model = constructor(fluids[1:n])
+        z = collect(1.0:n)
+        function generic_mix(t, composition)
+            α = Clapeyron.α_function(model, V, t, composition)
+            return Clapeyron.mixing_rule(model, V, t, composition, model.mixing,
+                                        α, model.params.a.values, model.params.b.values)
+        end
+        mixed(t, composition) = Clapeyron.cubic_ab(model, V, t, composition)
+        @test all(isapprox.(mixed(T, z), generic_mix(T, z); rtol = 2e-14))
+        @test all(isapprox.(mixed(T, Clapeyron.SVector{n}(z)), generic_mix(T, z);
+                            rtol = 2e-14))
+        @test Clapeyron.ForwardDiff.derivative(t -> first(mixed(t, z)), T) ≈
+              Clapeyron.ForwardDiff.derivative(t -> first(generic_mix(t, z)), T) rtol = 2e-14
+        @test Clapeyron.ForwardDiff.gradient(x -> first(mixed(T, x)), z) ≈
+              Clapeyron.ForwardDiff.gradient(x -> first(generic_mix(T, x)), z) rtol = 2e-14
+        @test Clapeyron.α_function(model, V, T, z) isa Vector{Float64}
+    end
+end
+
 end
 
 @testset "Generalized cubic attraction integral" begin

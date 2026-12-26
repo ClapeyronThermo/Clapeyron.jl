@@ -9,12 +9,13 @@ Clapeyron.use_superancillaries!(false)
     crit_pc = crit_pure(pc)
     sat_cubic = saturation_pressure(cubic,373.15)
     sat_pc2 = saturation_pressure(pc2,150.0)
-    
+
     Clapeyron.use_superancillaries!(true)
     
     crit_sa_pc = crit_pure(pc)
     sat_sa_cubic = saturation_pressure(cubic,373.15)
     sat_sa_pc2 = saturation_pressure(pc2,150.0)
+    sat_sa_pc3 = saturation_temperature(pc2,sat_pc2[1])
 
     @test crit_pc[1] ≈ crit_sa_pc[1] rtol = 1e-6
     @test crit_pc[3] ≈ crit_sa_pc[3] rtol = 1e-6
@@ -26,6 +27,10 @@ Clapeyron.use_superancillaries!(false)
     @test sat_pc2[1] ≈ sat_sa_pc2[1] rtol = 1e-6
     @test sat_pc2[2] ≈ sat_sa_pc2[2] rtol = 1e-6
     @test sat_pc2[3] ≈ sat_sa_pc2[3] rtol = 1e-6
+
+    @test sat_sa_pc3[1] ≈ 150.0 rtol = 1e-6
+    @test sat_sa_pc3[2] ≈ sat_sa_pc2[2] rtol = 1e-6
+    @test sat_sa_pc3[3] ≈ sat_sa_pc2[3] rtol = 1e-6
 end
 
 @testset "MultiComponentFlash.jl Extension" begin

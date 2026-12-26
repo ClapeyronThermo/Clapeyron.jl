@@ -48,29 +48,29 @@ function Schreckenberg(solvents,ions; userlocations=String[], verbose::Bool=fals
 end
 
 function dielectric_constant(model::SchreckenbergModel, V, T, z, Z)
-        d_T = model.params.d_T.values
-        d_V = model.params.d_V.values
-        ineutrals = @ineutral()
-        if all(!iszero,Z)
-            return zero(Base.promote_eltype(model,V,T,z))
-        end
+    d_T = model.params.d_T.values
+    d_V = model.params.d_V.values
+    ineutrals = @ineutral()
+    if all(!iszero,Z)
+        return zero(Base.promote_eltype(model,V,T,z))
+    end
 
-        n_solv = sum(z[i] for i ∈ ineutrals)
-        ρ_solv = n_solv / V
-        d̄ = zero(Base.promote_eltype(model,T,z))
+    n_solv = sum(z[i] for i ∈ ineutrals)
+    ρ_solv = n_solv / V
+    d̄ = zero(Base.promote_eltype(model,T,z))
 
-        for i ∈ ineutrals
-            di = d_V[i]*(d_T[i]/T - 1)
-            dij,zi = di,z[i]
-            d̄ += dij*zi*zi
-            for j in ineutrals
-                if j != i
-                    dj = d_V[j]*(d_T[j]/T-1)
-                    dij,zj = 0.5*(di+dj),z[j]
-                    d̄ += dij*zi*zj
-                end
+    for i ∈ ineutrals
+        di = d_V[i]*(d_T[i]/T - 1)
+        dij,zi = di,z[i]
+        d̄ += dij*zi*zi
+        for j in ineutrals
+            if j != i
+                dj = d_V[j]*(d_T[j]/T-1)
+                dij,zj = 0.5*(di+dj),z[j]
+                d̄ += dij*zi*zj
             end
         end
+    end
     d̄ = d̄/(n_solv*n_solv)
     return 1+ρ_solv*d̄
 end

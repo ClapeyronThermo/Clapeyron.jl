@@ -3,7 +3,7 @@
     result = ts_flash(model, T, s, n; kwargs...)
 
 Routine to solve non-reactive two-phase multicomponent flash problem. With T-S specifications.
-Wrapper around [Clapeyron.xy_flash](@ref), with automatic initial point calculations. 
+Wrapper around [`Clapeyron.xy_flash`](@ref), with automatic initial point calculations. 
 
 ## Inputs:
  - `T`, temperature `[K]`
@@ -64,6 +64,7 @@ function ts_flash(model,_T,_s,_z,method::FlashMethod)
 end
 
 function ts_flash_impl(model,T,s,z,method::GeneralizedXYFlash)
+    check_generalized_xy_flash(model)
     flash0 = tx_flash_x0(model,T,s,z,entropy,method)
     isone(numphases(flash0)) && return flash0
     spec = FlashSpecifications(entropy,s,temperature,T)

@@ -75,31 +75,16 @@ function fast_build_alpha(::Type{RKPRAlpha},params)
     return haskey(params,"acentricfactor")
 end
 
-function α_function(model::CubicModel,V,T,z,alpha_model::RKPRAlphaModel)
-    k1 = alpha_model.params.k1.values
-    k2 = alpha_model.params.k2.values
-    Tc = model.params.Tc.values
-    α = zeros(typeof(1.0*T),length(Tc))
-    for i in @comps
-        Tr = T/Tc[i]
-        k2i = k2[i]
-        k1i = k1[i]
-        α[i] = ((k2i + 1)/(k2i + Tr))^k1i
-    end
+@inline  function alpha_function_i(model::CubicModel,V,T,z,alpha_model::RKPRAlphaModel,i)
+    k1 = alpha_model.params.k1.values[i]
+    k2 = alpha_model.params.k2.values[i]
+    Tc = model.params.Tc.values[i]
+    Tr = T/Tc
+    α = ((k2 + 1)/(k2 + Tr))^k1
     return α
 end
 
-function α_function(model::CubicModel,V,T,z::SingleComp,alpha_model::RKPRAlphaModel)
-    k1 = alpha_model.params.k1.values[1]
-    k2 = alpha_model.params.k2.values[1]
-    Tc = model.params.Tc.values[1]
-    Tr = T/Tc
-    α = ((k2 + 1)/(k2 + Tr))^k1
-    return SA[α]
-end
-
 function recombine_alpha!(model::DeltaCubicModel,alpha::RKPRAlphaModel)
-    ω = alpha.params.acentricfactor.values
     ω = alpha.params.acentricfactor.values
     k1 = alpha.params.k1
     k2 = alpha.params.k2

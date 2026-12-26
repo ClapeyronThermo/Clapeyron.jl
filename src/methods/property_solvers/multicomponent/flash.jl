@@ -63,6 +63,8 @@ function Solvers.recursive_fd_value(result::FlashResult)
     return FlashResult(comps,β,vols,data)
 end
 
+
+
 function Base.copyto!(dest::FlashResult,src::FlashResult)
     @assert numphases(dest) == numphases(src)
     @assert length(dest.compositions[1]) == length(src.compositions[1])
@@ -225,7 +227,9 @@ Base.iterate(result::FlashResult, ::Val{:v}) = (result.volumes, Val(:data))
 Base.iterate(result::FlashResult, ::Val{:data}) = (result.data, Val(:done))
 Base.iterate(result::FlashResult, ::Val{:done}) = nothing
 
-Base.eltype(result::FlashResult) = Base.promote_eltype(result.compositions[1],result.volumes,result.fractions,result.data.T)
+Base.eltype(data::FlashData{R}) where R <: Number = R
+Base.eltype(data::FlashData{R}) where R = Float64
+Base.eltype(result::FlashResult) = Base.promote_eltype(result.compositions[1],result.volumes,result.fractions,result.data)
 
 function index_expansion(x::FlashResult,idr::AbstractVector)
     if length(idr) == length(x.compositions[1])
@@ -308,7 +312,7 @@ function eval_flashresult_prop(model,state,f::F) where F
     return res
 end
 
-function eval_flashresult_prop_i(model,state,f::F,i,mass_prop) where F
+function eval_flashresult_prop_i(model,state,f::F,i,unweighted) where F
     if i == 0
         return eval_flashresult_prop(model,state,f)
     end
@@ -318,7 +322,7 @@ function eval_flashresult_prop_i(model,state,f::F,i,mass_prop) where F
     βi = state.fractions[i]
     xi = state.compositions[i]
     vi = state.volumes[i]
-    mm = mass_prop ? one(βi) : βi
+    mm = unweighted ? one(βi) : βi
     cached_model = __tpflash_cache_model(model,p,T,state.compositions[1],:vle)
     phase = fluid_phase(state,i)
     res += mm*PT_property(cached_model,p,T,xi,phase,false,nothing,f,vi)
@@ -386,7 +390,10 @@ for prop in [:isochoric_heat_capacity, :isobaric_heat_capacity, :adiabatic_index
     :fundamental_derivative_of_gas_dynamics,
     #volume :properties
     :chemical_potential,:chemical_potential_res]
-    is_mass = prop == :mass_isochoric_heat_capacity || prop == :mass_isobaric_heat_capacity
+    # Mass-specific heat capacities and these two intensive responses do
+    # not scale with the number of moles in the selected phase.
+    unweighted = prop in (:mass_isochoric_heat_capacity, :mass_isobaric_heat_capacity,
+                          :isothermal_compressibility, :isobaric_expansivity)
     @eval begin
         function $prop(model::EoSModel,state::FlashResult)
             i = assert_only_phase_index(state)
@@ -394,7 +401,7 @@ for prop in [:isochoric_heat_capacity, :isobaric_heat_capacity, :adiabatic_index
            return $prop(model,state,i)
         end
 
-        $prop(model::EoSModel,state::FlashResult, i::Int) = eval_flashresult_prop_i(model,state,PT_to_VT($prop),i,$is_mass)
+        $prop(model::EoSModel,state::FlashResult, i::Int) = eval_flashresult_prop_i(model,state,PT_to_VT($prop),i,$unweighted)
     end
 end
 
@@ -486,7 +493,7 @@ function findfirst_duplicate_phases(comps,β,volumes,ignore_zeros = true)
             xj,vj,βj = comps[j],volumes[j],β[j]
             iszero(βj) && ignore_zeros && continue
             #equality criteria used in the HELD algorithm
-            if isnan(vi) && isnan(vj)
+            if (isnan(vi) && isnan(vj)) || (iszero(vi) && iszero(vj))
                 equal_v = true
             else
                 equal_v = abs(1/vi - 1/vj) <= 1e-5
@@ -555,7 +562,7 @@ An active phase is defined as:
 - Nonnegative and finite temperatures and pressures.
 
 A single-phase sucessful flash will have one active phase and zero or more inactive phases.
-The function [Clapeyron.each_active_phase_index](@ref) returns an iterator of all active phase indices.
+The function [`Clapeyron.each_active_phase_index`](@ref) returns an iterator of all active phase indices.
 Inactive phases can still carry relevant information; for example, in a QP flash where Q is 0 (bubble point), the inactive phase stores the gas composition and volume.
 """
 is_active_phase(result::FlashResult,i)::Bool = _is_active_phase(result.compositions[i],result.volumes[i],result.fractions[i]) && _check_pt(result.data.p,result.data.T)
@@ -592,6 +599,112 @@ Lazy iterator returning the indices of each active phase.
 """
 each_active_phase_index(result::FlashResult) = Iterators.filter(Base.Fix1(is_active_phase,result),1:numphases(result))
 
+
+"""
+    Clapeyron.properties(model, result::FlashResult)
+    Clapeyron.properties(model, result::FlashResult, i::Integer)
+
+Return a named tuple of bulk fluid properties from an existing flash, or the
+contribution of active phase `i`. Volume, energies, entropy, and homogeneous
+heat capacities are for the actual amounts in the flash, not one mole.
+Pressure and temperature are taken from the equilibrium state.
+
+The aggregate omits inactive phases and sums each extensive property
+independently. For a multiphase aggregate the heat capacities, isothermal
+compressibility, and isobaric expansivity are NaN: a weighted average of
+homogeneous response functions is not a multiphase response. The `phases` field
+counts the active phases represented in the returned tuple. Active solid
+phases require a separate model and are not supported by this fluid API.
+"""
+function properties(model::EoSModel, result::FlashResult, i::Integer)
+    is_active_phase(result,i) || throw(ArgumentError("phase $i is inactive"))
+    fluid_phase(result,i)
+    cached = __tpflash_cache_model(model,pressure(result),temperature(result),result.compositions[i],:vle)
+    return flash_properties_phase(cached,result,i,Val(true))
+end
+
+function properties(model::EoSModel, result::FlashResult)
+    np = numphases(result,true)
+    np > 0 || throw(ArgumentError("property batch requires at least one active fluid phase"))
+    phases = each_active_phase_index(result)
+    i1 = first(phases)
+    for i in phases
+        fluid_phase(result,i)
+    end
+    cached = __tpflash_cache_model(model,pressure(result),temperature(result),result.compositions[i1],:vle)
+    np == 1 && return flash_properties_phase(cached,result,i1,Val(true))
+
+    p,T = pressure(result),temperature(result)
+    p1 = flash_properties_phase(cached,result,i1,Val(false))
+    V,A,S,U,H,G = p1.volume,p1.helmholtz_energy,p1.entropy,p1.internal_energy,p1.enthalpy,p1.gibbs_energy
+    for i in phases
+        i == i1 && continue
+        q = flash_properties_phase(cached,result,i,Val(false))
+        V += q.volume
+        A += q.helmholtz_energy
+        S += q.entropy
+        U += q.internal_energy
+        H += q.enthalpy
+        G += q.gibbs_energy
+    end
+    nan = oftype(A,NaN)
+    return flash_property_tuple(V,T,p,A,S,U,H,G,nan,nan,nan,nan,np)
+end
+
+function flash_property_tuple(V,T,p,A,S,U,H,G,Cv,Cp,κT,αp,np)
+    return (volume = V, temperature = T, pressure = p,
+            helmholtz_energy = A, entropy = S, internal_energy = U,
+            enthalpy = H, gibbs_energy = G,
+            isochoric_heat_capacity = Cv, isobaric_heat_capacity = Cp,
+            isothermal_compressibility = κT, isobaric_expansivity = αp,
+            phases = np)
+end
+
+function flash_properties_phase(model::EoSModel,result,i,::Val{response}) where response
+    p,T = pressure(result),temperature(result)
+    v,x,n = result.volumes[i],result.compositions[i],result.fractions[i]
+    if has_a_res(model)
+        if response
+            q = VT0.properties(model,n*v,T,n*x)
+            return merge(q,(pressure = p, phases = 1))
+        end
+        # Only first derivatives are needed for additive properties.
+        A,AV,AT = ∂f_vec(model,v,T,x)
+        S,U = -AT,A-T*AT
+        pv = -v*AV
+        return (volume = n*v, helmholtz_energy = n*A, entropy = n*S,
+                internal_energy = n*U, enthalpy = n*(U+pv), gibbs_energy = n*(A+pv))
+    end
+
+    phase = fluid_phase(result,i)
+    calc(f) = PT_property(model,p,T,x,phase,false,nothing,f,v)
+    V = n*v
+    A = n*calc(VT_helmholtz_energy)
+    S = n*calc(VT_entropy)
+    U = n*calc(VT_internal_energy)
+    H = n*calc(VT_enthalpy)
+    G = n*calc(VT_gibbs_energy)
+    response || return (volume = V, helmholtz_energy = A, entropy = S,
+                        internal_energy = U, enthalpy = H, gibbs_energy = G)
+    Cv = n*calc(VT_isochoric_heat_capacity)
+    Cp = n*calc(VT_isobaric_heat_capacity)
+    κT = calc(VT_isothermal_compressibility)
+    αp = calc(VT_isobaric_expansivity)
+    return flash_property_tuple(V,T,p,A,S,U,H,G,Cv,Cp,κT,αp,1)
+end
+
+function VT0.properties(model::EoSModel, result::FlashResult)
+    message = "property batch requires exactly one active fluid phase"
+    numphases(result, true) == 1 || throw(ArgumentError(message))
+    i = only(each_active_phase_index(result))
+    solid = result.data.solid_idx
+    if solid > 0 && i >= solid
+        throw(ArgumentError(message))
+    end
+    n = result.fractions[i]
+    return VT0.properties(model, n*result.volumes[i], result.data.T, n*result.compositions[i])
+end
+
 """
     supports_reduction(method::FlashMethod)::Bool
 
@@ -616,7 +729,7 @@ include("flash/RRXYFlash.jl")
 function xy_flash_ad(result,tup,tup_primal,spec1,spec2)
     if any(has_dual,tup)
         np = numphases(result)
-        if isone(np) || isone(np - count(iszero,result.fractions))
+        if isone(numphases(result,true))
             return xy_flash_ad1(result,tup,tup_primal,spec1,spec2)
         end
 
@@ -634,31 +747,47 @@ function xy_flash_ad(result,tup,tup_primal,spec1,spec2)
         ∂comps,∂β,∂volumes,∂T = xy_input_to_result(∂spec,∂x,np,nc,z)
 
         if spec1 == pressure
-            ∂p = oftype(∂T,val1)
+            ∂p,∂T = promote(val1,∂T)
         elseif spec2 == pressure
-            ∂p = oftype(∂T,val2)
+            ∂p,∂T = promote(val2,∂T)
         else
             ∂p = pressure(model,∂volumes[end],∂T,∂comps[end])
         end
 
+        #the phase identification of the primal result is kept: xy_input_to_result returns the phases in order of
+        #increasing volume, which can differ from the order of the primal result
+        perm = sortperm(xy_input_to_flash_vars(∂x,np,nc)[3])
+        vapour_phase_index = result.data.vapour_idx > 0 ? findfirst(==(result.data.vapour_idx),perm) : result.data.vapour_idx
+        solid_phase_index = result.data.solid_idx
         if result.data.g isa Number && !isnan(result.data.g)
-            return FlashResult(model,∂p,∂T,∂comps,∂β,∂volumes,sort = false)
+            return FlashResult(model,∂p,∂T,∂comps,∂β,∂volumes;sort = false,vapour_phase_index,solid_phase_index)
         end
-        return FlashResult(∂comps,∂β,∂volumes,FlashData(∂p,∂T))
+        return FlashResult(∂comps,∂β,∂volumes,FlashData(∂p,∂T,zero(∂p),vapour_phase_index,solid_phase_index))
     end
     return result
 end
 
-function __xy_flash_ad1_fill1(orig::SVector{N,T},val::V) where {N,T,V}
-    v = ntuple(Returns(val),Val{N}())
+#=
+Phase values (compositions or volumes) of a result with one active phase, under implicit differentiation
+(xy_flash_ad1): `val` for the active phase `ix`; the other phases, with zero fraction, keep their values in `orig`,
+converted to the type of `val` with zero partials.
+=#
+function __xy_flash_ad1_phases(orig::SVector{N,T},val::V,ix) where {N,T,V}
+    v = ntuple(i -> i == ix ? val : __xy_flash_ad1_primal(V,orig[i]),Val{N}())
     return SVector{N,V}(v)
 end
 
-function __xy_flash_ad1_fill1(orig::AbstractVector{T},val::V) where {T,V}
+function __xy_flash_ad1_phases(orig::AbstractVector{T},val::V,ix) where {T,V}
     dest = similar(orig,V)
-    fill!(dest,val)
+    for i in eachindex(dest)
+        dest[i] = i == ix ? val : __xy_flash_ad1_primal(V,orig[i])
+    end
     return dest
 end
+
+#a value of a zero-fraction phase (a volume or a composition) as the type V, with zero partials
+__xy_flash_ad1_primal(::Type{V},x::Number) where V = convert(V,x)
+__xy_flash_ad1_primal(::Type{V},x::AbstractVector) where V = convert(V,map(xi -> convert(eltype(V),xi),x))
 
 function __xy_flash_ad1_fillβ(orig::SVector{N,T},β::B,ix) where {N,T,B}
     v = ntuple(i -> i == ix ? β : zero(β),Val{N}())
@@ -672,6 +801,13 @@ function __xy_flash_ad1_fillβ(orig::AbstractVector{T},β::B,ix) where {T,B}
     return dest
 end
 
+#=
+Implicit derivatives of a result with one active phase (one non-zero phase fraction): the volume and temperature of
+the active phase follow from the two specifications at the feed composition. The phases with zero fraction (incipient
+phases) keep the compositions and volumes of `result`, with zero partials: their derivatives are not propagated.
+
+TODO: handle negative flashes, where the phase fraction is zero, but the composition is not the bulk composition.
+=#
 function xy_flash_ad1(result,tup,tup_primal,spec1,spec2)
 
     function f(input,tups)
@@ -692,21 +828,26 @@ function xy_flash_ad1(result,tup,tup_primal,spec1,spec2)
     ∂β1 = sum(z)
     ∂comp1 = z ./ ∂β1
     ∂β = __xy_flash_ad1_fillβ(result.fractions,∂β1,i)
-    ∂comps = __xy_flash_ad1_fill1(result.compositions,∂comp1)
-    ∂volumes = __xy_flash_ad1_fill1(result.volumes,∂v / ∂β1)
+    #the zero-fraction phases keep their primal values (zero partials)
+    ∂comps = __xy_flash_ad1_phases(result.compositions,∂comp1,i)
+    ∂volumes = __xy_flash_ad1_phases(result.volumes,∂v / ∂β1,i)
     if spec1 == pressure
-        ∂p = oftype(∂T,val1)
+        ∂p,∂T = promote(val1,∂T)
     elseif spec2 == pressure
-        ∂p = oftype(∂T,val2)
+        ∂p,∂T = promote(val2,∂T)
     else
         ∂p = pressure(model,∂v,∂T,∂comp1)
     end
+    vapour_phase_index,solid_phase_index = result.data.vapour_idx,result.data.solid_idx
+    ∂result = FlashResult(∂comps,∂β,∂volumes,FlashData(∂p,∂T,zero(∂p),vapour_phase_index,solid_phase_index))
 
-    if result.data.g isa Number && !isnan(result.data.g)
-        return FlashResult(model,∂p,∂T,∂comps,∂β,∂volumes,sort = false)
+    if ∂result.data.g isa Number && !isnan(∂result.data.g)
+        #g of the active phase: a zero-fraction phase adds nothing, also when its volume is NaN (no root of its phase)
+        ∂g = gibbs_energy(model,∂result,i)/(sum(∂β)*Rgas(model)*∂T)
+        return FlashResult(model,∂p,∂T,∂comps,∂β,∂volumes,∂g;sort = false,vapour_phase_index,solid_phase_index)
     end
 
-    return FlashResult(∂comps,∂β,∂volumes,FlashData(∂p,∂T))
+    return ∂result
 end
 
 include("flash/PT.jl")

@@ -403,17 +403,20 @@ verbose &&
         outer_status = :failure
     end
 
-    verbose && ss_status == RRLiquid && @info "procedure converged to a single liquid phase."
-    verbose && ss_status == RRVapour && @info "procedure converged to a single vapour phase."
+    failed = outer_status == :failure || outer_status == :maxiter
 
-    if outer_status == :failure
+    verbose && !failed && ss_status == RRLiquid && @info "procedure converged to a single liquid phase."
+    verbose && !failed && ss_status == RRVapour && @info "procedure converged to a single vapour phase."
+    verbose && outer_status == :maxiter && @info "maximum number of iterations ($max_iters) reached without convergence, returning NaN result. Increasing `ss_iters` can help."
+
+    if failed
         flash_result.compositions[1] .= nan
         flash_result.compositions[2] .= nan
         flash_result.volumes .= nan
         flash_result.fractions .= nan
-    end
-
-    if ss_status != RREq && outer_status != :trivial #trivial system detected after the iterations
+        iter_type == :px && (T = nan)
+        iter_type == :tx && (p = nan)
+    elseif ss_status != RREq && outer_status != :trivial #trivial system detected after the iterations
         _0 = zero(eltype(x))
         _1 = one(eltype(x))
         x .= z ./ ∑z
@@ -434,11 +437,7 @@ verbose &&
         flash_result.fractions[2] = ∑z*β
     end
 
-    if outer_status != :failure
-        g,_ = modified_gibbs(model,flash_result)
-    else
-        g = nan
-    end
+    g = failed ? nan : first(modified_gibbs(model,flash_result))
 
     flash_result = FlashResult(flash_result.compositions,flash_result.fractions,flash_result.volumes,FlashData(p,T,g,vapour_idx))
     update_volume!(model,flash_result)

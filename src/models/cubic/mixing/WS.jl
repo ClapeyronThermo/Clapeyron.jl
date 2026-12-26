@@ -112,7 +112,7 @@ function mixing_rule(model::DeltaCubicModel,V,T,z,mixing_model::WSRuleModel,α,a
     B̄ = B̄*invn*invn
     Aᴱ = excess_gibbs_free_energy(mixing_model.activity,1e5,T,z)*invn
     b̄  = B̄/(1 + (Aᴱ - Σλab)/λ * RT⁻¹)
-    ā = b̄*(Σλab-Aᴱ)/λ
+    ā = b̄*(Σλab - Aᴱ)/λ
     c̄ = translation2(model,V,T,z,model.translation,a,b,α)*invn
     return ā,b̄,c̄
 end

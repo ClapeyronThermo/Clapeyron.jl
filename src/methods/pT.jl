@@ -1300,6 +1300,11 @@ module PT0
     function flash(model,p,T,z = Clapeyron.SA[1.0],args...;kwargs...)
         return Clapeyron.tp_flash2(model,p,T,z,args...;kwargs...)
     end
+
+    function properties(model, p, T, z = Clapeyron.SA[1.]; phase=:unknown, threaded=true, vol0=nothing)
+        V = volume(model,p,T,z;phase,threaded,vol0)
+        return Clapeyron.VT0.properties(model,V,T,z)
+    end
 end #module
 
 
@@ -1349,6 +1354,10 @@ module PT
 
     function flash(model,p,T,z = Clapeyron.SA[1.0],args...;kwargs...)
         return Clapeyron.tp_flash2(model,p,T,z,args...;kwargs...)
+    end
+
+    function properties(model,p,T,z = Clapeyron.SA[1.0],args...;kwargs...)
+        return Clapeyron.tp_flash2(model,p,T,z,args...;kwargs...) |> Clapeyron.properties
     end
 end #module
 

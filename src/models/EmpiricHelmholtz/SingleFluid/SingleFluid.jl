@@ -347,6 +347,16 @@ function crit_pure(model::SingleFluid)
     return (Tc,Pc,Vc)
 end
 
+function SuperAncillaries.data(model::SingleFluid,::typeof(saturation_pressure))
+    maybe_anc = model.ancillaries.fluid
+    anc_l,anc_v,anc_p = maybe_anc.liquid,maybe_anc.gas,maybe_anc.saturation
+    valid = anc_v.data.type == :superanc && anc_l.data.type == :superanc && anc_p.data.type == :superanc
+    return maybe_anc,valid
+end
+
+SuperAncillaries.saturation_pressure(model::SingleFluid,T,method::SuperAncSaturation) = saturation_pressure(method.data,T)
+SuperAncillaries.saturation_temperature(model::SingleFluid,T,method::SuperAncSaturation) = saturation_temperature(method.data,T)
+
 include("parser.jl")
 
 export EmpiricAncillary, SingleFluid, SingleFluidIdeal

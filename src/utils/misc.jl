@@ -205,3 +205,46 @@ end
 @inline groups_iterator(model::EoSModel,i::Integer) = groups_iterator(model.groups,Int64(i))
 @inline groups_iterator(groups::GroupParam,i::Int) = groups.i_groups[i]
 =#
+module SuperAncillaries
+
+#=
+design:
+
+- we use the superancillary data only on specific EoS instances
+no abstract types.
+
+- data,valid::Bool = data(model,method) is our indicator function. valid indicates
+if a superancillary method is available for a specific combination of model and method.
+data contains all the necessary superancillary information. (piecewise chebychev coefficients). models may
+return empty data instead of the full ancillary if the range is not valid.
+=#
+
+function saturation_pressure end
+function critical_temperature end
+function saturation_temperature end
+function critical_pressure end
+function critical_density end
+function crit_pure end
+function data end
+
+data(model,method) = nothing,false
+
+const SUPERANC_ENABLED = Ref(true)
+
+"""
+    use_superancillaries!(val::Bool = true)
+
+Enable the use of cubic and PC-SAFT superancillaries as initial points for `saturation_pressure`. For `PCSAFT` it also enables the use of superancillaries for critical point calculations.
+This function requires `EoSSuperancillaries.jl` to be loaded in the current session (`using EoSSuperancillaries`).
+"""
+function use_superancillaries!(val::Bool = true)
+    SUPERANC_ENABLED[] = val
+    return val
+end
+
+end
+
+using Clapeyron.SuperAncillaries
+using Clapeyron.SuperAncillaries: SUPERANC_ENABLED, use_superancillaries!
+
+export use_superancillaries!

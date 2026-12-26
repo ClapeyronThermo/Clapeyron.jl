@@ -36,7 +36,7 @@ GRAPPA is a graph neural network model for predicting vapor pressures and boilin
 \ln(p^s / \text{kPa}) = A - \frac{B}{T / \text{K} + C}
 ```
 
-On model construction, the Antoine parameters are predicted and a [`SaturationModel`](@ref) is automatically created, which enables the calculation of the vapor pressure via [`saturation_pressure`](@ref) for a given temperature.
+On model construction, the Antoine parameters are predicted and a [`Clapeyron.SaturationModel`](@ref) is automatically created, which enables the calculation of the vapor pressure via [`saturation_pressure`](@ref) for a given temperature.
 
 ```@docs
 MLThermoProperties.GRAPPA

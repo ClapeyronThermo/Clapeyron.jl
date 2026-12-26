@@ -68,7 +68,9 @@
     end
     @printline
     @testset "Single component - equilibrium properties" begin
-        @test Clapeyron.saturation_pressure(system, T)[1] ≈ 7972.550405922014 rtol = 1E-6
+        s1 = Clapeyron.saturation_pressure(system, T)
+        @test s1[1] ≈ 7972.550405922014 rtol = 1E-6
+        @test Clapeyron.saturation_liquid_density(system,T) ≈ 1/s1[2] rtol = 1E-6
         @test Clapeyron.saturation_temperature(system, p)[1] ≈ 351.32529505096164 rtol = 1E-6
         @test Clapeyron.saturation_temperature(system, p, 350.)[1] ≈ 351.32529505096164 rtol = 1E-6
         @test Clapeyron.enthalpy_vap(system, T) ≈ 41712.78521121877 rtol = 1E-6
@@ -184,6 +186,17 @@
         p_pure2,vl_pure2 = spinodal_pressure(model2,290.0,Clapeyron.SA[2.0],phase = :l)
         @test vl_pure2 ≈ 2*vl_pure1
         @test p_pure1 ≈ p_pure2
+    end
+
+    @testset "Single component - critical point superancillary" begin
+        model = PCSAFT("propane")
+        data, valid = Clapeyron.SuperAncillaries.data(model, Clapeyron.crit_pure)
+        @test valid
+        Tc, Pc, Vc = Clapeyron.SuperAncillaries.crit_pure(model, data)
+        @test Clapeyron.SuperAncillaries.critical_temperature(model, data) == Tc
+        @test Clapeyron.SuperAncillaries.critical_pressure(model, data) == Pc
+        @test Clapeyron.SuperAncillaries.critical_density(model, data) ≈ 1/Vc
+        @test (Tc, Pc, Vc) == Clapeyron.crit_pure(model)
     end
 end
 GC.gc()

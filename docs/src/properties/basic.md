@@ -58,6 +58,7 @@ Clapeyron.SaturationMethod
 Clapeyron.BubblePointMethod
 Clapeyron.DewPointMethod
 Clapeyron.TPFlashMethod
+Clapeyron.init_preferred_method
 ```
 
 ## Reference States

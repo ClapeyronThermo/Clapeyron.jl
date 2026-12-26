@@ -61,6 +61,27 @@ function ∂2𝕘(model,p,T,z)
     return SVector(_g,_∂g[1],_∂g[2],_∂2g[1,1],_∂2g[2,2],_∂2g[1,2])
 end
 
+function flash_properties_phase(model::GibbsBasedModel,result,i,::Val{response}) where response
+    p,T = pressure(result),temperature(result)
+    x,n = result.compositions[i],result.fractions[i]
+    v = result.volumes[i]
+    if response
+        G,V,GT,Gpp,GTT,GpT = ∂2𝕘(model,p,T,x)
+    else
+        G,V,GT = ∂𝕘_vec(model,p,T,x)
+    end
+    A,S = G-p*V,-GT
+    H,U = G+T*S,A+T*S
+    if !response
+        return (volume = n*v, helmholtz_energy = n*A, entropy = n*S,
+                internal_energy = n*U, enthalpy = n*H, gibbs_energy = n*G)
+    end
+    Cp = -T*GTT
+    # At fixed volume, dp/dT = -GpT/Gpp.
+    Cv = Cp + T*GpT^2/Gpp
+    return flash_property_tuple(n*v,T,p,n*A,n*S,n*U,n*H,n*G,n*Cv,n*Cp,-Gpp/V,GpT/V,1)
+end
+
 function 𝕘_hess(model,p,T,z)
     V = p
     g = @deferred_VT(eos_g,𝕘_hess)

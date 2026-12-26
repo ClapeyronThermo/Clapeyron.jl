@@ -3,7 +3,7 @@
     result = vt_flash(model, v, T, n; kwargs...)
 
 Routine to solve non-reactive two-phase multicomponent flash problem. With V-T specifications.
-Wrapper around [Clapeyron.xy_flash](@ref), with automatic initial point calculations.
+Wrapper around [`Clapeyron.xy_flash`](@ref), with automatic initial point calculations.
 
 ## Inputs:
  - `v`, volume `[m³]`
@@ -64,6 +64,7 @@ function vt_flash(model,_V,_T,_z,method::FlashMethod)
 end
 
 function vt_flash_impl(model,V,T,z,method::GeneralizedXYFlash)
+    check_generalized_xy_flash(model)
     flash0 = tx_flash_x0(model,T,V,z,volume,method)
     isone(numphases(flash0)) && return flash0
     spec = FlashSpecifications(volume,V,temperature,T)

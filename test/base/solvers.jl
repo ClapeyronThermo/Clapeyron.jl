@@ -142,6 +142,38 @@ end
         @test Clapeyron.evalexppoly(2,(1,2,3),(3,2,1)) == 22
     end
 
+    @testset "chebyshev 2D" begin
+        f2(x,y) = exp(x)*sin(y)
+        cheb2 = SOL.ChebyshevRange2D(f2,-1.0,1.0,0.0,2.0; nx = 20, ny = 20)
+        for x in range(-1,1,length = 11), y in range(0,2,length = 11)
+            @test SOL.cheb_eval(cheb2,x,y) ≈ f2(x,y) atol = 1e-12
+        end
+        @test isnan(SOL.cheb_eval(cheb2,2.0,0.5))
+        @test isnan(SOL.cheb_eval(cheb2,0.0,-0.5))
+        #an exact tensor product polynomial is recovered exactly
+        g2(x,y) = 2x^2 - 3x*y + y + 1
+        cheb2p = SOL.ChebyshevRange2D(g2,-2.0,3.0,-1.0,4.0; nx = 5, ny = 5)
+        for x in range(-2,3,length = 11), y in range(-1,4,length = 11)
+            @test SOL.cheb_eval(cheb2p,x,y) ≈ g2(x,y) atol = 1e-12
+        end
+        #coefficients can also be provided directly: 1 + 2*T1(x)*T1(y)
+        cheb2d = SOL.ChebyshevRange2D([1.0 0.0; 0.0 2.0],0.0,1.0,0.0,1.0)
+        @test SOL.cheb_eval(cheb2d,0.75,0.75) ≈ 1.5
+
+        #pruning drops negligible trailing coefficients
+        @test SOL.cheb_prune([1.0,2.0,1e-15,0.0]) == [1.0,2.0]
+        @test SOL.cheb_prune([0.0,0.0]) == [0.0]
+        cheb1 = SOL.ChebyshevRange([0.0,1.0],[[1.0,1e-14],[2.0,3.0,1e-16]])
+        cheb1p = SOL.cheb_prune(cheb1)
+        @test length(cheb1p.coeffs[1]) == 1
+        @test length(cheb1p.coeffs[2]) == 2
+        cheb2p = SOL.cheb_prune(SOL.ChebyshevRange2D(g2,-2.0,3.0,-1.0,4.0; nx = 8, ny = 8))
+        @test size(cheb2p.coeffs) == (3,2)
+        for x in range(-2,3,length = 11), y in range(-1,4,length = 11)
+            @test SOL.cheb_eval(cheb2p,x,y) ≈ g2(x,y) atol = 1e-12
+        end
+    end
+
     @testset "optimize" begin
         xs = [1/3,1/9] #solution
         x1 = opt_test(3.0)

@@ -122,6 +122,29 @@ end
     end
 end
 
+@testset "COFFEE radial dipole integral" begin
+    # Independent reference: integrate the translated Cartesian dipole
+    # potential directly, without the antiderivative.
+    function radial_reference(d, ξ1, ξ2, γ)
+        u1 = (sqrt(1-ξ1^2),zero(ξ1),ξ1)
+        u2 = (sqrt(1-ξ2^2)*cos(γ),sqrt(1-ξ2^2)*sin(γ),ξ2)
+        dot3(u,v) = sum(u .* v)
+        return Clapeyron.Solvers.integral21(1.0,1.5) do r
+            w = (d*(u1[1]-u2[1]),d*(u1[2]-u2[2]),r+d*(u1[3]-u2[3]))
+            w2 = dot3(w,w)
+            (dot3(u1,u2)-3*dot3(u1,w)*dot3(u2,w)/w2)/(w2*sqrt(w2))
+        end
+    end
+    for args in ((0.0,0.2,-0.6,0.73), (1e-12,0.2,-0.6,0.73),
+                 (1e-8,0.2,-0.6,0.73), (0.15,0.2,0.2,0.0),
+                 (0.15,0.2,0.2+1e-9,1e-8), (0.15,1.0,-1.0,1.1),
+                 (0.15,-1.0,1.0,1.1), (0.15,-0.94,0.97,2.1),
+                 (0.25,0.2,-0.6,0.73), (0.8,-0.9,0.9,π/2),
+                 (0.95,-0.9,0.9,π/2))
+        @test Clapeyron.∫odr(args...) ≈ radial_reference(args...) rtol=1e-12 atol=1e-14
+    end
+end
+
 @testset "COFFEE" begin
     @printline
     let T = 298.15, V = 1e-4,z = Clapeyron.SA[1.0];
@@ -138,6 +161,14 @@ end
             @test Clapeyron.a_ff(system, V, T, z) ≈ -2.3889723633885107 rtol = 1e-6
             @test Clapeyron.a_nf(system, V, T, z) ≈ -0.7418363729609996 rtol = 1e-6
 
+            # The full near-field Helmholtz term approaches the unshifted
+            # fluid as the displacement goes to zero.
+            original_shift = system.params.shift.values[1]
+            system.params.shift.values[1] = 0.0
+            near_field = Clapeyron.a_nf(system, V, T, z)
+            system.params.shift.values[1] = 3e-22
+            @test Clapeyron.a_nf(system, V, T, z) ≈ near_field rtol=1e-10
+            system.params.shift.values[1] = original_shift
             test_gibbs_duhem(system, V, T, z)
         end
     end

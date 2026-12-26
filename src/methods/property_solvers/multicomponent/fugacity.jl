@@ -207,7 +207,7 @@ function _fug_OF_ss(model::EoSModel,p,T,x,y,vol0,data::FugData,cache)
         end
 
         ∂step = OF / ∂OF
-        if valid_iter && abs(∂step) < tol_pT || abs(OF) < tol_of
+        if valid_iter && error < tol_xy && (abs(∂step) < tol_pT || abs(OF) < tol_of)
             converged = true
             break
         end
@@ -425,7 +425,7 @@ function _fug_OF_ss(modelx::EoSModel,modely::EoSModel,p,T,x,y,vol0,_view,data::F
         propx =  _pressure ? p : T
         verbose && @info "$(__pad_val(j,13)) $(__pad_val(ss_count,12)) $(__pad_val(propx,16)) $(__pad_val(OF,16)) $(repr(K,context = :compact => true))"
 
-        if valid_iter && (abs(∂step) < tol_pT || abs(OF) < tol_of)
+        if valid_iter && error < tol_xy && (abs(∂step) < tol_pT || abs(OF) < tol_of)
             converged = true
             break
         end

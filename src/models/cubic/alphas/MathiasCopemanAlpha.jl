@@ -61,27 +61,11 @@ function default_ignore_missing_singleparams(::Type{T}) where T <: MathiasCopema
     return String[]
 end
 
-function α_function(model::CubicModel,V,T,z,alpha_model::MathiasCopemanAlphaModel)
-    Tc = model.params.Tc.values
-    c1 = alpha_model.params.c1.values
-    c2 = alpha_model.params.c2.values
-    c3 = alpha_model.params.c3.values
-    _1 = oneunit(eltype(alpha_model))
-    α = zeros(Base.promote_eltype(Tc,T,1.0),length(Tc))
-    for i in @comps
-        Tr = T/Tc[i]
-        _1_Tr = 1 - sqrt(Tr)
-        α[i] = evalpoly(_1_Tr,(_1,c1[i],c2[i],c3[i]))^2
-    end
-    return α
-end
-
-function α_function(model::CubicModel,V,T,z::SingleComp,alpha_model::MathiasCopemanAlphaModel)
-    Tc = model.params.Tc.values
-    c1 = alpha_model.params.c1.values
-    c2 = alpha_model.params.c2.values
-    c3 = alpha_model.params.c3.values
-    _1 = oneunit(eltype(alpha_model))
-    _1_Tr = 1 - sqrt(T/Tc[1])
-    return evalpoly(_1_Tr,(_1,c1[1],c2[1],c3[1]))^2
+@inline function alpha_function_i(model::CubicModel,V,T,z,alpha_model::MathiasCopemanAlphaModel,i)
+    Tc = model.params.Tc.values[i]
+    c1 = alpha_model.params.c1.values[i]
+    c2 = alpha_model.params.c2.values[i]
+    c3 = alpha_model.params.c3.values[i]
+    _1_Tr = 1 - sqrt(T/Tc)
+    return evalpoly(_1_Tr,(one(c1),c1,c2,c3))^2
 end

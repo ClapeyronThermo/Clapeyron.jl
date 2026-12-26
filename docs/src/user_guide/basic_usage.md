@@ -83,7 +83,7 @@ In terms of equations of state available, we have the following default models:
 - Perturbed-Chain SAFT ([`PCSAFT`](@ref))
   - Simplified PC‑SAFT ([`sPCSAFT`](@ref))
   - PC‑SAFT with T-dependent kᵢⱼ and special correlation for water ([`pharmaPCSAFT`](@ref))
-  - Heterogeneous GC‑PC‑SAFT ([`gcPCSAFT`](@ref))
+  - Heterogeneous GC‑PC‑SAFT ([`HeterogcPCPSAFT`](@ref))
   - PC‑SAFT with Gᴱ mixing rule ([`GEPCSAFT`](@ref))
 - SAFT‑VR with Mie potential ([`SAFTVRMie`](@ref))
   - SAFT‑VR with quantum corrected Mie potential ([`SAFTVRQMie`](@ref))
@@ -305,7 +305,7 @@ The functions for the physical properties that we currently support are as follo
     The default value is `true`.
     This shouldn't change the results.
 
-  Most of the above functions also accept the `vol0` optional keyword argument, which specifies an initial guess for the [Clapeyron.volume](@ref) solver.
+  Most of the above functions also accept the `vol0` optional keyword argument, which specifies an initial guess for the [`Clapeyron.volume`](@ref) solver.
 
   Note that all of the above functions can be broadcast i.e. if `T` is an array, instead of a for loop, we can simply:
 

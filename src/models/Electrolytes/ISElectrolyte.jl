@@ -99,10 +99,10 @@ function ∂lnϕ_cache(model::MeanIonicApproach, p, T, z, BB::Val{B}) where B
     return ∂lnϕ_cache(model.model, p, T, w, BB)
 end
 
-function tpd_lnϕ_and_v!(cache,wrapper::MeanIonicApproach,p,T,w,vol0,liquid_overpressure = false,phase = :liquid,_vol = nothing)
+function tpd_lnϕ_and_v!(cache,wrapper::MeanIonicApproach,p,T,w,vol0,first_iter = false,phase = :liquid,_vol = nothing)
     ww = ion_compositions(wrapper,w)
     ∑w = sum(ww)
-    lnϕw,v,overpressure = tpd_lnϕ_and_v!(cache,wrapper.model,p,T,ww,vol0,liquid_overpressure,phase,_vol)
+    lnϕw,v,overpressure = tpd_lnϕ_and_v!(cache,wrapper.model,p,T,ww,vol0,first_iter,phase,_vol)
     
     salt = wrapper.salt
     if iszero(length(salt.isalts))
@@ -140,8 +140,11 @@ function modified_lnϕ(wrapper::MeanIonicApproach, p, T, z, cache; phase = :unkn
     return lnϕz,v
 end
 
-function tpd_input_composition(wrapper::MeanIonicApproach,p,T,z,lle,cache = tpd_cache(wrapper,p,T,z,z))
-    d_l,d_v,_,_,_,Hϕ = cache
+#ln φ in the salt basis comes from the ion model; there are no composition derivatives of it for the second-order stage
+supports_tpd_second_order(model::MeanIonicApproach) = false
+
+function tpd_input_composition(wrapper::MeanIonicApproach,p,T,z,lle,cache = TPDCache(wrapper,p,T,z))
+    d_l,d_v,Hϕ = cache.scratch[1],cache.scratch[2],cache.phi_cache
     w = ion_compositions(wrapper,z)
     n = sum(w)
     logsumz = log(n)

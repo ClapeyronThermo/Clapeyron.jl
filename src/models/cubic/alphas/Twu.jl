@@ -10,29 +10,13 @@ end
 default_locations(::Type{TwuAlpha}) = ["alpha/Twu/Twu_like.csv"]
 default_references(::Type{TwuAlpha}) = ["10.1016/0378-3812(80)80003-3"]
 
-function α_function(model::CubicModel,V,T,z,alpha_model::TwuAlphaModel)
-    Tc = model.params.Tc.values
-    _M  = alpha_model.params.M.values
-    _N  = alpha_model.params.N.values
-    _L  = alpha_model.params.L.values
-    α = zeros(typeof(T*1.0),length(Tc))
-    for i in @comps
-        M = _M[i]
-        N = _N[i]
-        L = _L[i]
-        Tr = T/Tc[i]
-        α[i] = Tr^(N*(M-1))*exp(L*(1-Tr^(N*M)))
-    end
-    return α
-end
-
-function α_function(model::CubicModel,V,T,z::SingleComp,alpha_model::TwuAlphaModel)
-    Tc = model.params.Tc.values[1]
-    M  = alpha_model.params.M.values[1]
-    N  = alpha_model.params.N.values[1]
-    L  = alpha_model.params.L.values[1]
+@inline function alpha_function_i(model::CubicModel,V,T,z,alpha_model::TwuAlphaModel,i)
+    Tc = model.params.Tc.values[i]
+    M  = alpha_model.params.M.values[i]
+    N  = alpha_model.params.N.values[i]
+    L  = alpha_model.params.L.values[i]
     Tr = T/Tc
-    α = Tr^(N*(M-1))*exp(L*(1-Tr^(N*M)))
+    return Tr^(N*(M-1))*exp(L*(1-Tr^(N*M)))
 end
 
 """
