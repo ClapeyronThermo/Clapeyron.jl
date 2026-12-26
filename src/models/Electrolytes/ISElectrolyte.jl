@@ -40,7 +40,7 @@ end
 salt_compositions(m::Union{ISElectrolyteIdealWrapper,MeanIonicApproach},z) = salt_compositions(m.salt,z) 
 ion_compositions(m::Union{ISElectrolyteIdealWrapper,MeanIonicApproach},z) = ion_compositions(m.salt,z) 
 
-function MeanIonicApproach(model::ISElectrolyteModel;salts = nothing)
+function MeanIonicApproach(model::ESElectrolyteModel;salts = nothing)
     salt = SaltParam(model,salts)
     components = salt.implicit_components
     return MeanIonicApproach(components,model,salt)
