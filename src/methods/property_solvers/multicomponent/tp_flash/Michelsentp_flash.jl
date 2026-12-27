@@ -299,6 +299,8 @@ michelsen_stability(method) = false
 michelsen_stability(method::MichelsenTPFlash) = method.stability
 michelsen_full_tpd(method) = false
 michelsen_full_tpd(method::MichelsenTPFlash) = method.full_tpd
+michelsen_check_result(method) = false
+michelsen_check_result(method::MichelsenTPFlash) = method.strict || method.verbose || method.full_tpd
 
 #a result that failed (the code of tp_flash_michelsen): an error with strict = true, a message with verbose = true
 function michelsen_report(code,tm,lnf_err,K_tol,equilibrium,strict,verbose)
@@ -379,7 +381,8 @@ function michelsen_split_start!(x,y,model,p,T,z,w0,phase_z,phase_w,vz,non_inw,eq
     split = split_phase_tpd(model,p,T,z,w,phase_z,phase_w,vz,vw)
     (r,ws),(vr,vws) = split.compositions,split.volumes
     liquid_r = false
-    if w_in_x && !is_vle(equilibrium) && !(model isa PTFlashWrapper)
+    #(not with constraints: the components kept out of a phase are chosen by the slot of w, x for a liquid trial)
+    if w_in_x && !is_vle(equilibrium) && !(model isa PTFlashWrapper) && !any(non_inx) && !any(non_iny)
         vr0 = volume(model,p,T,r)
         if isfinite(vr0) && is_liquid(identify_phase(model,p,T,r,vol = vr0))
             liquid_r,vr = true,vr0
@@ -405,6 +408,8 @@ function michelsen_split_start!(x,y,model,p,T,z,w0,phase_z,phase_w,vz,non_inw,eq
     x ./= sum(x)
     y ./= sum(y)
     #(the volume of the remainder is the one of the last evaluation in split_phase_tpd: a start for the volume solver)
+    #(the remainder of a vapour feed was evaluated on its stable root: as a vapour, it starts on its vapour root)
+    w_in_x && !liquid_r && (vy = volume(model,p,T,y,phase = :vapour))
     isfinite(vx) || (vx = volume(model,p,T,x,phase = phases[1]))
     isfinite(vy) || (vy = volume(model,p,T,y,phase = phases[2]))
     return phases,(vx,vy),split.data.g
@@ -440,38 +445,64 @@ end
 
 #=
 The stability test of the feed z and the starts of a split from it: the stationary points with tm < -K_tol that form an
-admissible split with the feed, ordered by the Gibbs energy of their start from split_phase_tpd. Returns the test, the
-phase and volume of z, whether the test decides (a feed with a volume root; with :lle, a liquid feed) and the order.
+admissible split with the feed. With more than one, they are ordered by the Gibbs energy of their start from
+split_phase_tpd (michelsen_split_start!). x and y are set to the first start. Returns the test, the phase and volume of
+z, whether the test decides (a feed with a volume root; with :lle, a liquid feed), the order, and the phases and
+volumes of the first start.
 =#
-function michelsen_feed_test(model,p,T,z,equilibrium,K_tol,non_inw,cache)
+function michelsen_feed_test!(x,y,model,p,T,z,equilibrium,K_tol,non_inw,cache)
     test = tpd2(model,p,T,z,TPDOptions(lle = is_lle(equilibrium)),TPDCache(model,p,T,z,cache))
     phase_z = test.data.phase
     vz = volume(model,p,T,z,phase = phase_z)
     decided = isfinite(vz) && !(is_lle(equilibrium) && !is_liquid(phase_z))
     order = Int[]
-    dgs = eltype(test.tpd)[]
-    x_i,y_i = similar(test.data.z_bulk),similar(test.data.z_bulk)
     for i in eachindex(test.tpd)
         test.tpd[i] < -K_tol || break
-        michelsen_admissible(phase_z,test.phases[i],equilibrium) || continue
-        _,_,dg_i = michelsen_split_start!(x_i,y_i,model,p,T,z,test.compositions[i],phase_z,test.phases[i],vz,non_inw,equilibrium)
-        push!(order,i)
-        push!(dgs,dg_i)
+        michelsen_admissible(phase_z,test.phases[i],equilibrium) && push!(order,i)
     end
-    return test,phase_z,vz,decided,order[sortperm(dgs)]
+    phases,vols = (:liquid,:vapour),(vz,vz)
+    if length(order) == 1
+        i = order[1]
+        phases,vols,_ = michelsen_split_start!(x,y,model,p,T,z,test.compositions[i],phase_z,test.phases[i],vz,non_inw,equilibrium)
+    elseif length(order) > 1
+        x_i,y_i = similar(x),similar(y)
+        dgs = similar(x,length(order))
+        best = 1
+        for (k,i) in enumerate(order)
+            phases_i,vols_i,dg_i = michelsen_split_start!(x_i,y_i,model,p,T,z,test.compositions[i],phase_z,test.phases[i],vz,non_inw,equilibrium)
+            dgs[k] = dg_i
+            if k == 1 || isnan(dgs[best]) || dg_i < dgs[best]
+                best = k
+                x .= x_i
+                y .= y_i
+                phases,vols = phases_i,vols_i
+            end
+        end
+        order = order[sortperm(dgs)]
+    end
+    return test,phase_z,vz,decided,order,phases,vols
 end
 
 #=
 A single phase from the stability test of the feed z (phase phase_z, volume vz): the incipient phase is the stationary
-point nearest to forming (with :vle, not a liquid of a liquid feed), or the feed. Sets x and y (the feed is x on a liquid
+point nearest to forming (with :vle, not a liquid of a liquid feed), without the components kept out of its phase, or
+the feed. Sets x and y (the feed is x on a liquid
 root, y on a vapour root); returns β, the volumes and the phase of y.
 =#
-function michelsen_single!(x,y,model,p,T,z,test,phase_z,vz,equilibrium)
+function michelsen_single!(x,y,model,p,T,z,test,phase_z,vz,equilibrium,non_inw)
     st = test.data
     liquid_z = is_liquid(phase_z)
     w,phase_w = st.z_bulk,phase_z
     if st.stationary !== st.z_bulk && !(is_vle(equilibrium) && liquid_z && is_liquid(st.stationary_phase))
         w,phase_w = st.stationary,st.stationary_phase
+        #the components kept out of the phase of the incipient phase are zero in it
+        excluded = liquid_z ? non_inw[2] : non_inw[1]
+        if any(excluded)
+            w = copy(w)
+            w[excluded] .= 0
+            sw = sum(w)
+            sw > 0 ? (w ./= sw) : ((w,phase_w) = (st.z_bulk,phase_z))
+        end
     end
     vw = w === st.z_bulk ? vz : volume(model,p,T,w,phase = phase_w)
     _0,_1 = zero(eltype(x)),one(eltype(x))
@@ -490,10 +521,10 @@ end
 #=
 A split from the K-values K (with x, y and the volumes vols of the start, phases): michelsen_converge! and
 michelsen_finish!, and the check of a two-phase result: 0 < β < 1, the material balance, and max |Δln f| (lnf_err) of the
-components in both phases at most K_tol. Returns β, vx, vy, the final Rachford-Rice status, lnf_err, the Gibbs energy of
-a two-phase result, and whether it passed the check.
+components in both phases at most K_tol (only if check: it evaluates ln φ again). Returns β, vx, vy, the final
+Rachford-Rice status, lnf_err, the Gibbs energy of a two-phase result (if check), and whether it passed the check.
 =#
-function michelsen_split!(x,y,K,lnK,RR,model,p,T,z,phases,vols,non_inw,in_equilibria,itss,nacc,K_tol,second_order,use_opt_solver,verbose,cache)
+function michelsen_split!(x,y,K,lnK,RR,model,p,T,z,phases,vols,non_inw,in_equilibria,itss,nacc,K_tol,second_order,use_opt_solver,verbose,cache,check = true)
     β,status,status0,vx,vy = michelsen_converge!(x,y,K,lnK,RR,model,p,T,z,phases,vols,non_inw,in_equilibria,
                                                 itss,nacc,K_tol,second_order,use_opt_solver,verbose,cache)
     β,vx,vy,final_status = michelsen_finish!(x,y,model,p,T,z,β,status,status0,vx,vy,phases,verbose)
@@ -502,7 +533,7 @@ function michelsen_split!(x,y,K,lnK,RR,model,p,T,z,phases,vols,non_inw,in_equili
     converged = false
     if final_status == RREq
         converged = 0 < β < 1 && material_balance_rr_converged((x,y),z,β)
-        if converged
+        if converged && check
             _,_,_,g,lnf_err = update_K!(lnK,model,p,T,x,y,z,β,(vx,vy),phases,non_inw,cache)
             converged = lnf_err <= K_tol
         end
@@ -587,6 +618,8 @@ function tp_flash_michelsen(model_full::EoSModel, p, T, z_full, method = Michels
     RR = RachfordRice.RachfordRiceResidual(K,z,non_inx,non_iny)
     stability = michelsen_stability(method)
     full_tpd = michelsen_full_tpd(method)
+    #the fugacity check of a two-phase result, where its result is used (reported, or compared with full_tpd)
+    check = michelsen_check_result(method)
     constrained = any(non_inx) || any(non_iny)
     #the stability test of the feed was done; the split started from the start K-values
     tested,from_K0 = false,false
@@ -650,21 +683,21 @@ function tp_flash_michelsen(model_full::EoSModel, p, T, z_full, method = Michels
             y .= z
             volx,voly = vol0
             tested = true
-            test,phase_z,vz,decided,order = michelsen_feed_test(model,p,T,z,equilibrium,K_tol,non_inw,dlnϕ_cache)
+            test,phase_z,vz,decided,order,phases_s,vols_s = michelsen_feed_test!(x,y,model,p,T,z,equilibrium,K_tol,non_inw,dlnϕ_cache)
             if !isempty(order)
-                #the start of the lowest Gibbs energy
+                #the start of the lowest Gibbs energy (x and y are set)
                 feed_unstable = true
                 i = order[1]
                 tm = _0 + test.tpd[i]
                 verbose && @info "MichelsenTPFlash: the feed is unstable (tm = $tm), split with the $(test.phases[i]) trial phase"
-                phases,(volx,voly),_ = michelsen_split_start!(x,y,model,p,T,z,test.compositions[i],phase_z,test.phases[i],vz,non_inw,equilibrium)
+                phases,(volx,voly) = phases_s,vols_s
                 phasex,phasey = phases
                 lnK,volx,voly,_ = update_K!(lnK,model,p,T,x,y,z,nothing,(volx,voly),phases,non_inw,dlnϕ_cache)
                 K .= exp.(lnK)
             elseif decided
                 #stable to K_tol, or unstable only to a split of a kind excluded by equilibrium: one phase
                 single = true
-                β,vx,vy,phasey = michelsen_single!(x,y,model,p,T,z,test,phase_z,vz,equilibrium)
+                β,vx,vy,phasey = michelsen_single!(x,y,model,p,T,z,test,phase_z,vz,equilibrium,non_inw)
                 phases = (phasex,phasey)
                 verbose && @info "MichelsenTPFlash: the feed ($phase_z) is stable, incipient phase $(β == 0 ? y : x)"
                 if !isempty(test.tpd) && test.tpd[1] < -K_tol
@@ -685,7 +718,7 @@ function tp_flash_michelsen(model_full::EoSModel, p, T, z_full, method = Michels
     final_status,converged,unstable_split = RREq,false,false
     if !single
         β,vx,vy,final_status,lnf_err,g,converged = michelsen_split!(x,y,K,lnK,RR,model,p,T,z,phases,(volx,voly),non_inw,
-                                    in_equilibria,itss_split,nacc,K_tol,second_order,use_opt_solver,verbose,dlnϕ_cache)
+                                    in_equilibria,itss_split,nacc,K_tol,second_order,use_opt_solver,verbose,dlnϕ_cache,check)
     end
     x2,y2 = x,y
     if full_tpd && stability && !single && final_status != RREq
@@ -695,7 +728,7 @@ function tp_flash_michelsen(model_full::EoSModel, p, T, z_full, method = Michels
         k0 = tested ? 2 : 1
         if !tested
             tested = true
-            test,phase_z,vz,decided,order = michelsen_feed_test(model,p,T,z,equilibrium,K_tol,non_inw,dlnϕ_cache)
+            test,phase_z,vz,decided,order,_,_ = michelsen_feed_test!(x2,y2,model,p,T,z,equilibrium,K_tol,non_inw,dlnϕ_cache)
         end
         for k in k0:length(order)
             j = order[k]

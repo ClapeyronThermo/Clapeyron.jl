@@ -73,6 +73,11 @@
             nphases(r) == 2 && !(model isa Clapeyron.ActivityModel) && @test lnf_spread(model, p, T, r) < LNF_TOL
             @test r.data.g <= g_master + 1e-9 * (1 + abs(g_master))
         end
+        #with equilibrium = :vle the liquid-liquid split of toluene/benzene/water is excluded: a vapour-liquid split, with a
+        #vapour-like phase 2
+        rv = Clapeyron.tp_flash2(wbt, 101325.0, 343.0, [0.01, 0.70, 0.29], MichelsenTPFlash(equilibrium = :vle))
+        @test nphases(rv) == 2 && rv.data.vapour_idx == 2
+        @test 101325.0 * rv.volumes[2] / (Clapeyron.R̄ * 343.0) > 0.5
         #methane/CO₂/H₂S at 170 K, 19.5 bar is unstable only to a second liquid: with equilibrium = :vle the result is one
         #liquid, without an error by default
         srk_ll = db(SRK, ["methane", "carbon dioxide", "hydrogen sulfide"], [(1, 2) => 0.12, (2, 3) => 0.12, (1, 3) => 0.08])
@@ -211,20 +216,26 @@
         r = Clapeyron.tp_flash2(wc6, 1e5, 300.0, [0.5, 0.5])
         #initial values (the polishing step of CEMFlash): the split from them, without the quick test and the stability test
         @test Clapeyron.tp_flash2(wc6, 1e5, 300.0, [0.5, 0.5], Clapeyron.cem_polish_method(MichelsenTPFlash(), r)).data.g ≈ r.data.g rtol = 1e-10
-        #noncondensables: the stability test of the feed chooses the start, methane stays out of the liquid
-        wm = PR(["water", "methane"])
-        rn = Clapeyron.tp_flash2(wm, 50e5, 350.0, [0.5, 0.5], MichelsenTPFlash(noncondensables = ["methane"]))
-        r0 = Clapeyron.tp_flash2(wm, 50e5, 350.0, [0.5, 0.5], MichelsenTPFlash(noncondensables = ["methane"], stability = false))
-        @test nphases(rn) == 2 && iszero(rn.compositions[1][2])
-        @test lnf_spread(wm, 50e5, 350.0, rn) < LNF_TOL
+        #constraints (through the quick test here; through the stability test of the feed below): water stays out of the
+        #vapour
+        bw = db(PR, ["butane", "water"], [(1, 2) => 0.48])
+        rn = Clapeyron.tp_flash2(bw, 1e5, 300.0, [0.5, 0.5], MichelsenTPFlash(nonvolatiles = ["water"]))
+        r0 = Clapeyron.tp_flash2(bw, 1e5, 300.0, [0.5, 0.5], MichelsenTPFlash(nonvolatiles = ["water"], stability = false))
+        @test nphases(rn) == 2 && iszero(rn.compositions[2][2])
+        @test lnf_spread(bw, 1e5, 300.0, rn) < LNF_TOL
         @test rn.data.g <= r0.data.g + 1e-9
-        #BigFloat pressure and temperature
-        cubic = PR(["methane", "propane"])
-        rb = Clapeyron.tp_flash2(cubic, big(50e5), big(250.0), [0.5, 0.5], MichelsenTPFlash())
-        @test rb.fractions isa Vector{BigFloat} && nphases(rb) == 2
-        #a trace component in the feed
-        rt = Clapeyron.tp_flash2(cubic, 50e5, 250.0, [1 - 1e-10, 1e-10])
+        #a stable liquid with nonvolatiles (the stability test of the feed decides): the incipient vapour has none of them
+        rs = Clapeyron.tp_flash2(PR(["pentane", "hexane"]), 1e5, 300.0, [0.5, 0.5], MichelsenTPFlash(nonvolatiles = ["hexane"]))
+        @test nphases(rs) == 1 && iszero(rs.compositions[2][2]) && rs.compositions[2][1] ≈ 1
+        #BigFloat pressure and temperature, through the stability test of the feed and split_phase_tpd
+        rb = Clapeyron.tp_flash2(wc6, big(1e5), big(300.0), [0.5, 0.5], MichelsenTPFlash())
+        @test rb.fractions isa Vector{BigFloat} && nphases(rb) == 2 && rb.data.vapour_idx == -1
+        @test Float64(rb.data.g) ≈ r.data.g rtol = 1e-8
+        #a trace component that the feed cannot hold: hexane at 1e-10 in water (solubility ~1e-22 with this kᵢⱼ), split
+        #with a phase fraction bounded by 1e-10
+        rt = Clapeyron.tp_flash2(wc6, 1e5, 300.0, [1 - 1e-10, 1e-10])
         @test all(isfinite, rt.fractions) && all(x -> all(isfinite, x), rt.compositions) && all(isfinite, rt.volumes)
+        @test rt.data.g <= Clapeyron.tp_flash2(wc6, 1e5, 300.0, [1 - 1e-10, 1e-10], MichelsenTPFlash(stability = false)).data.g + 1e-12
         #equilibrium = :lle with an equation of state: no quick test, liquid trial phases
         rl = Clapeyron.tp_flash2(wc6, 1e5, 300.0, [0.5, 0.5], MichelsenTPFlash(equilibrium = :lle))
         @test nphases(rl) == 2 && rl.data.vapour_idx == -1
