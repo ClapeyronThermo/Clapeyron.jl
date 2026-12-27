@@ -269,8 +269,9 @@
         @test Clapeyron.a_res(system, V, T, z) ≈ -1.2261554720898895 rtol = 1e-6
         @test Clapeyron.cubic_p(system, V, T, z) ≈ Clapeyron.pressure(system, V, T, z) rtol = 1e-6
 
-        #issue #657
-        @test_throws DomainError KU("r1233zde")
+        #issue #657: Zc was out of range because the database had 1/rhoc in m³/kg as Vc
+        @test KU("r1233zde").params.Vc[1] ≈ 0.0002717
+        @test_throws DomainError KU(["r1233zde"];userlocations = (;Tc = [439.6],Pc = [3.623638e6],Vc = [0.0021],Mw = [130.5]))
     end
 
     @testset "RKPR Models" begin

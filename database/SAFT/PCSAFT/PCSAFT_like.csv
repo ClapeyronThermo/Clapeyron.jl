@@ -80,8 +80,8 @@ isohexane~|~2-methylpentane,12,86.18,2.9317,3.8535,235.58,0,0,10.1021/ie0003887
 "2,5-dimethyloctane",2097,142.28,4.1938,3.9681,247.67,0,0,10.1016/j.fluid.2006.07.006
 "2,6-dimethyloctane",2098,142.28,4.3242,3.9403,244.67,0,0,10.1016/j.fluid.2006.07.006
 "2,7-dimethyloctane",2099,142.28,4.2935,3.9439,245.33,0,0,10.1016/j.fluid.2006.07.006
-"3,3-diethylpentane",50,156.31,3.2334,4.1403,278.43,0,0,10.1016/j.fluid.2006.07.006
-cyclopropane,101,42.02,1.8258,3.5084,234.45,0,0,10.1016/j.fluid.2006.07.006
+"3,3-diethylpentane",50,128.26,3.2334,4.1403,278.43,0,0,10.1016/j.fluid.2006.07.006
+cyclopropane,101,42.08,1.8258,3.5084,234.45,0,0,10.1016/j.fluid.2006.07.006
 cyclobutane,102,56.11,2.0988,3.6189,254.45,0,0,10.1016/j.fluid.2006.07.006
 cyclopentane,104,70.13,2.3655,3.7114,265.83,0,0,10.1021/ie0003887
 cyclohexane,137,84.15,2.5303,3.8499,278.11,0,0,10.1021/ie0003887
@@ -111,7 +111,7 @@ trans-decalin~|~trans-decahydronaphthalene,154,138.25,2.9477,4.2365,325.91,0,0,1
 butylcyclohexane~|~n-butylcyclohexane,152,140.27,3.6023,4.0637,285.97,0,0,10.1016/j.fluid.2006.07.006
 decylcyclohexane~|~n-decylcyclohexane,158,224.43,6.0329,4.0083,272.23,0,0,10.1016/j.fluid.2006.07.006
 ethene~|~ethylene~|~1-ethylene,201,28.05,1.593,3.445,176.47,0,0,10.1021/ie0003887
-"2,3-dimethyl-1,3-butadiene",319,28.14,2.7005,3.7841,257.7,0,0,10.1016/j.fluid.2006.07.006
+"2,3-dimethyl-1,3-butadiene",319,82.15,2.7005,3.7841,257.7,0,0,10.1016/j.fluid.2006.07.006
 "propadiene~|~1,2-propadiene",301,40.06,1.5506,3.7082,257.73,0,0,10.1016/j.fluid.2006.07.006
 propene~|~propylene,202,42.08,1.9597,3.5356,207.19,0,0,10.1021/ie0003887
 "1,2-butadiene",302,54.09,2.2979,3.5395,239.01,0,0,10.1016/j.fluid.2006.07.006
@@ -145,7 +145,7 @@ pentene~|~1-pentene,209,70.13,2.6006,3.7399,231.99,0,0,10.1021/ie0003887
 trans-2-hexene,218,84.16,2.9747,3.7693,241.09,0,0,10.1016/j.fluid.2006.07.006
 cis-4-methyl-2-pentene~|~(z)-4-methyl-2-pentene~|~4-methyl-cis-2-pentene,227,84.16,2.8277,3.8311,238.83,0,0,10.1016/j.fluid.2006.07.006
 (e)-4-methyl-2-pentene~|~4-methyl-trans-2-pentene,228,84.16,2.9017,3.8003,237.14,0,0,10.1016/j.fluid.2006.07.006
-hexene~|~1-hexene~|~hex-1-ene,216,84.62,2.9853,3.7753,236.81,0,0,10.1021/ie0003887
+hexene~|~1-hexene~|~hex-1-ene,216,84.16,2.9853,3.7753,236.81,0,0,10.1021/ie0003887
 1-heptene,234,98.0,3.3637,3.7898,240.62,0,0,10.1016/S0378-3812(03)00147-X
 3-methyl-1-hexene,240,98.19,3.3079,3.8017,236.03,0,0,10.1016/j.fluid.2006.07.006
 2-methyl-1-hexene,238,98.19,3.2338,3.8321,244.69,0,0,10.1016/j.fluid.2006.07.006
@@ -196,7 +196,7 @@ ethine~|~ethyne~|~acetylene,401,26.04,2.487,2.7578,156.17,0,0,10.1016/j.fluid.20
 propyne~|~1-propyne~|~methylacetylene,402,40.06,2.4826,3.1024,205.18,0,0,10.1016/j.fluid.2006.07.006
 1-penten-3-yne~|~1-pentene-3-yne,421,66.1,2.1395,3.8483,291.31,0,0,10.1016/j.fluid.2006.07.006
 1-penten-4-yne~|~1-pentene-4-yne,420,66.1,1.9914,3.8972,288.0,0,0,10.1016/j.fluid.2006.07.006
-3-methyl-1-butyne,414,66.1,2.7145,3.6141,227.51,0,0,10.1016/j.fluid.2006.07.006
+3-methyl-1-butyne,414,68.12,2.7145,3.6141,227.51,0,0,10.1016/j.fluid.2006.07.006
 pentyne~|~1-pentyne,405,68.13,2.8902,3.5105,228.48,0,0,10.1016/j.fluid.2006.07.006
 2-pentyne,412,68.13,2.3963,3.7472,269.25,0,0,10.1016/j.fluid.2006.07.006
 hexyne~|~1-hexyne,413,82.14,3.1555,3.5961,237.56,0,0,10.1016/j.fluid.2006.07.006
@@ -333,7 +333,7 @@ perfluorotoluene~|~octafluorotoluene,,236.06,4.4079,3.449,215.95,0,0,10.1016/j.f
 perfluorobutane~|~decafluorobutane~|~n-perfluorobutane,1622,238.03,3.8326,3.5361,162.28,0,0,10.1016/j.fluid.2006.07.006
 "1-methoxy-nonafluorobutane~|~nonafluorobutyl methyl ether~|~methyl nonafluoro-n-butyl ether~|~1,1,1,2,2,3,3,4,4-nonafluoro-5-oxahexane",,250.07,6.9892,3.036,163.98,0,0,10.1039/B312223A
 perfluorohexane~|~n-perfluorohexane~|~perfluoro-n-hexane,,338.04,4.9669,3.6172,171.45,0,0,10.1016/j.fluid.2006.07.006
-"nonafluorobutyl ethyl ether~|~1-ethoxy-1,1,2,2,3,3,4,4,4-nonafluorobutane",,364.1,7.1779,3.1467,168.62,0,0,10.1039/B312223A
+"nonafluorobutyl ethyl ether~|~1-ethoxy-1,1,2,2,3,3,4,4,4-nonafluorobutane",,264.09,7.1779,3.1467,168.62,0,0,10.1039/B312223A
 1h-perfluorooctane~|~1h-perfluoro-n-octane,,420.07,5.3504,3.8249,195.41,0,0,10.1016/j.fluid.2006.07.006
 perfluorodecalin,,462.08,2.2527,3.4135,341.35,0,0,10.1016/j.fluid.2006.07.006
 perfluorononane~|~perfluoro-n-nonane~|~eicosafluorononane,,488.06,5.9846,3.8425,188.62,0,0,10.1016/j.fluid.2006.07.006
@@ -346,7 +346,7 @@ nitroethane,1761,75.07,2.9556,3.2322,290.55,0,0,10.1016/j.fluid.2006.07.006
 nitrobenzene,1886,123.11,3.1442,3.6415,344.88,0,0,10.1016/j.fluid.2006.07.006
 3-nitrotoluene~|~m-nitrotoluene,1780,137.14,3.5459,3.6719,331.95,0,0,10.1016/j.fluid.2006.07.006
 2-nitrotoluene~|~o-nitrotoluene,1778,137.14,3.9917,3.5014,306.03,0,0,10.1016/j.fluid.2006.07.006
-tetranitromethane,1768,151.04,4.0979,3.2294,290.53,0,0,10.1016/j.fluid.2006.07.006
+tetranitromethane,1768,196.03,4.0979,3.2294,290.53,0,0,10.1016/j.fluid.2006.07.006
 "m-dinitrobenzene~|~1,3-dinitrobenzene",2740,168.11,6.0678,3.0025,293.97,0,0,10.1016/j.fluid.2006.07.006
 o-dinitrobenzene,2741,168.11,6.2837,3.0511,297.61,0,0,10.1016/j.fluid.2006.07.006
 "p-dinitrobenzene~|~1,4-dinitrobenzene",2742,168.11,6.4161,3.0433,283.69,0,0,10.1016/j.fluid.2006.07.006
@@ -365,7 +365,7 @@ vinyl propionate~|~vinyl propanoate~|~propanoicacidethenylester,1331,100.12,3.80
 methyl methacrylate,1351,100.12,3.2385,3.5269,257.06,0,0,10.1016/j.fluid.2006.07.006
 propylacetate~|~n-propylacetate~|~propyl ethanoate~|~n-propylethanoate,1314,102.13,3.7861,3.4227,235.76,0,0,10.1021/ie0003887
 isopropylacetate~|~1-methylethyl ethanoate,1319,102.13,3.6084,3.4818,231.91,0,0,10.1016/j.fluid.2006.07.006
-ethylpropionate~|~ethyl propanoate,1323,102.13,3.3837,3.4031,232.78,0,0,10.1021/ie0003887
+ethylpropionate~|~ethyl propanoate,1323,102.13,3.8371,3.4031,232.78,0,0,10.1021/ie0003887
 methylbutyrate~|~methyl butanoate~|~methyl n-butyrate,1332,102.13,3.6758,3.4437,240.62,0,0,10.1021/ie0003887
 methyl isobutyrate~|~methyl 2-methylpropanoate~|~2-methylpropanoicacidmethylester,2332,102.13,3.6605,3.444,234.109,0,0,10.1021/ie034258k
 butylformate~|~n-butyl formate~|~butyl methanoate~|~n-butylmethanoate,1304,102.13,3.6969,3.4388,241.79,0,0,10.1016/j.fluid.2006.07.006
@@ -425,7 +425,7 @@ decyl acetate~|~n-decyl acetate~|~aceticaciddecylester,1370,200.32,6.8956,3.5745
 benzyl benzoate~|~benzoicacidphenylmethylester,1364,212.24,5.7986,3.6609,299.33,0,0,10.1016/j.fluid.2006.07.006
 butylnonanoate~|~n-butyl nonanoate,1345,214.34,7.8355,3.4778,215.5,0,0,10.1016/j.fluid.2006.07.006
 methyl dodecanoate~|~dodecanoicacidmethylester,2385,214.34,6.1495,3.6422,260.31,0,0,10.1016/j.fluid.2006.07.006
-isopropyl myristate~|~isopropylbutadecanoate~|~1-methylethyl tetradecanoate,1396,214.34,8.0669,3.8004,245.69,0,0,10.1016/j.fluid.2006.07.006
+isopropyl myristate~|~isopropylbutadecanoate~|~1-methylethyl tetradecanoate,1396,270.46,8.0669,3.8004,245.69,0,0,10.1016/j.fluid.2006.07.006
 "diethylphthalate~|~diethyl 1,2-benzenedioate",2375,222.24,6.8389,3.4744,262.72,0,0,10.1016/j.fluid.2006.07.006
 dibutyl maleate~|~(z)-2-butenedioicaciddibutylester,2382,228.28,8.2638,3.3552,234.78,0,0,10.1016/j.fluid.2006.07.006
 dipropylphthalate~|~di-n-propyl phthalate,1375,250.29,6.9781,3.6095,268.8,0,0,10.1016/j.fluid.2006.07.006
