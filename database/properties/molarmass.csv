@@ -80,7 +80,7 @@ isohexane~|~2-methylpentane,107-83-5,86.18
 "2,5-dimethyloctane",15869-89-3,142.28
 "2,6-dimethyloctane",2051-30-1,142.28
 "2,7-dimethyloctane",1072-16-8,142.28
-"3,3-diethylpentane",1067-20-5,156.31
+"3,3-diethylpentane",1067-20-5,128.259
 cyclopropane,75-19-4,42.02
 cyclobutane,287-23-0,56.11
 cyclopentane,287-92-3,70.13
@@ -110,7 +110,7 @@ trans-decalin~|~trans-decahydronaphthalene,493-02-7,138.25
 butylcyclohexane~|~n-butylcyclohexane,1678-93-9,140.27
 decylcyclohexane~|~n-decylcyclohexane,1795-16-0,224.43
 ethene~|~ethylene~|~1-ethylene,74-85-1,28.05
-"2,3-dimethyl-1,3-butadiene~|~1,3-butadiene, 2,3-dimethyl-",513-81-5,28.14
+"2,3-dimethyl-1,3-butadiene~|~1,3-butadiene, 2,3-dimethyl-",513-81-5,82.146
 "propadiene~|~1,2-propadiene",463-49-0,40.06
 propene~|~propylene,115-07-1,42.08
 "1,2-butadiene",590-19-2,54.09
@@ -194,7 +194,7 @@ ethine~|~ethyne~|~acetylene,74-86-2,26.03728
 propyne~|~1-propyne~|~methylacetylene,74-99-7,40.06
 1-penten-3-yne~|~1-pentene-3-yne,646-05-9,66.10114
 1-penten-4-yne~|~1-pentene-4-yne,871-28-3,66.10114
-3-methyl-1-butyne,598-23-2,66.10114
+3-methyl-1-butyne,598-23-2,68.119
 pentyne~|~1-pentyne,627-19-0,68.13
 2-pentyne,627-21-4,68.13
 hexyne~|~1-hexyne,693-02-7,82.14
@@ -330,7 +330,7 @@ perfluorotoluene~|~octafluorotoluene,434-64-0,236.06
 perfluorobutane~|~decafluorobutane~|~n-perfluorobutane,355-25-9,238.03
 "1-methoxy-nonafluorobutane~|~nonafluorobutyl methyl ether~|~methyl nonafluoro-n-butyl ether~|~1,1,1,2,2,3,3,4,4-nonafluoro-5-oxahexane",163702-07-6,250.07
 perfluorohexane~|~n-perfluorohexane~|~perfluoro-n-hexane,355-42-0,338.04
-"nonafluorobutyl ethyl ether~|~1-ethoxy-1,1,2,2,3,3,4,4,4-nonafluorobutane",163702-05-4,364.1
+"nonafluorobutyl ethyl ether~|~1-ethoxy-1,1,2,2,3,3,4,4,4-nonafluorobutane",163702-05-4,264.087
 1h-perfluorooctane~|~1h-perfluoro-n-octane,335-65-9,420.07
 perfluorodecalin,306-94-5,462.08
 perfluorononane~|~perfluoro-n-nonane~|~eicosafluorononane,375-96-2,488.06
@@ -343,7 +343,7 @@ nitroethane,79-24-3,75.07
 nitrobenzene,98-95-3,123.11
 3-nitrotoluene~|~m-nitrotoluene,99-08-1,137.14
 2-nitrotoluene~|~o-nitrotoluene,88-72-2,137.14
-tetranitromethane,509-14-8,151.04
+tetranitromethane,509-14-8,196.031
 "m-dinitrobenzene~|~1,3-dinitrobenzene",99-65-0,168.11
 o-dinitrobenzene,528-29-0,168.11
 "p-dinitrobenzene~|~1,4-dinitrobenzene",100-25-4,168.11
@@ -420,7 +420,7 @@ decyl acetate~|~n-decyl acetate~|~aceticaciddecylester,112-17-4,200.32
 benzyl benzoate~|~benzoicacidphenylmethylester,120-51-4,212.24
 butylnonanoate~|~n-butyl nonanoate,50623-57-9,214.34
 methyl dodecanoate~|~dodecanoicacidmethylester,111-82-0,214.34
-isopropyl myristate~|~isopropylbutadecanoate~|~1-methylethyl tetradecanoate~|~tetradecanoic acid isopropyl ester,110-27-0,214.34
+isopropyl myristate~|~isopropylbutadecanoate~|~1-methylethyl tetradecanoate~|~tetradecanoic acid isopropyl ester,110-27-0,270.457
 "diethylphthalate~|~diethyl 1,2-benzenedioate~|~phthalic acid diethyl ester",84-66-2,222.24
 dibutyl maleate~|~(z)-2-butenedioicaciddibutylester,105-76-0,228.28
 dipropylphthalate~|~di-n-propyl phthalate,131-16-8,250.29
@@ -468,7 +468,7 @@ cs2~|~carbon disulfide,75-15-0,76.14
 methyl-t-pentyl sulfide~|~methyl t-pentyl sulfide~|~2-methyl-2-(methylthio)-butane,13286-92-5,118.24
 "diethyldisulfide~|~3,4-dithiahexane",110-81-6,122.25
 "4,5-dithiaoctane~|~dipropyldisulfide~|~di-n-propyl disulfide",629-19-6,150.31
-silane,7440-21-3,32.12
+silane,7803-62-5,32.12
 methylsilane,992-94-9,46.14
 dimethylsilane,1111-74-6,60.17
 disilane,1590-87-0,62.22
@@ -560,7 +560,7 @@ benzyl dichloride~|~benzylidene chloride~|~(dichloromethyl)benzene~|~(dichlorome
 "(e)-1,3-hexadiene",20237-34-7,82.1436
 (e)-2-decene~|~trans-2-decene,20063-97-2,140.2658
 (e)-2-dodecene~|~trans-2-dodecene,7206-13-5,168.31896
-"(e)-2-methyl-1,3-pentadiene",926-54-5,68.11702
+"(e)-2-methyl-1,3-pentadiene",926-54-5,82.146
 "1,4-dicyano-2-butene~|~(e-)-3-hexenedinitrile",1119-85-3,106.12524
 (e)-3-methyl-2-pentene~|~3-methyl-trans-2-pentene~|~trans-3-methyl-2-pentene,616-12-6,84.15948
 "(e,z)-2,4-hexadiene",5194-50-3,82.1436
@@ -1810,7 +1810,7 @@ acetoacetanilide,102-01-2,177.19984
 acetone cyanohydrin~|~2-hydroxy-2-methylpropionitrile,75-86-5,85.10448
 acetyl chloride,75-36-5,78.49762
 acridine,260-94-6,179.21726
-acrolein cyanohydrin,5809-59-6,69.06202
+acrolein cyanohydrin,5809-59-6,83.09
 air,132259-10-0,28.9647
 "allyl-tert-butylperoxide~|~1,1-dimethylethyl-2-propenylperoxide",39972-78-6,130.09937969036
 alpha-hydroxyisobutyramide,13027-88-8,103.11976
@@ -1850,7 +1850,7 @@ cyclohexyl isocyanate,3173-53-3,125.16834
 cyclopropyl cyanide~|~cyclopropanecarbonitrile,5500-21-0,67.0892
 water-d2~|~heavywater~|~deuterium oxide,7789-20-0,20.027604
 di-(2-ethylhexyl) maleate,142-16-5,340.5
-diborane,19287-45-7,21.622
+diborane,19287-45-7,27.668
 dibutyl terephthalate~|~terephthalic acid dibutyl ester,1962-75-0,278.34348
 dichloroacetyl chloride,79-36-7,147.38774
 dichlorodiethylsilane,1719-53-5,157.1137
@@ -1948,7 +1948,7 @@ n-nitrosodiethanolamine,1116-54-7,134.1338
 dimethylnitrosamine~|~n-nitrosodimethylamine,62-75-9,74.08184
 nonylphenol,104-40-5,220.182715393089
 n-pentasilane,14868-53-2,152.52278
-n-tetrasilane,7783-29-1,112.34
+n-tetrasilane,7783-29-1,122.42
 octafluoro-2-butene,360-89-4,200.03
 o-nitrodiphenylamine,119-75-5,214.22
 o-tert-butylphenol~|~2-tert-butylphenol~|~2-tert-butyl-1-hydroxybenzene,88-18-6,150.21756
@@ -1967,7 +1967,7 @@ phenylhydrazine,100-63-0,108.14112
 phenylmethyldichlorosilane~|~dichloromethylphenylsilane,149-74-6,191.12992
 phenyltrichlorosilane~|~trichlorophenylsilane,98-13-5,211.5484
 phosgene,75-44-5,98.9161
-phosphine~|~phosphorous trihydride,7723-14-0,33.997582
+phosphine~|~phosphorous trihydride,7803-51-2,33.997582
 phosphorus pentafluoride,7647-19-0,125.965778
 trichlorophosphine~|~phosphorus trichloride~|~phosphorous trichloride,7719-12-2,137.332762
 phosphorus trifluoride,7783-55-3,87.968972
@@ -2025,8 +2025,8 @@ trimethylgallium,1445-79-0,114.82656
 tri-n-butyl phosphate,126-73-8,266.314142
 triphenylene,217-59-4,228.28788
 tris(methoxyethoxy)vinylsilane~|~tris(2-methoxyethoxy)vinylsilane,1067-53-4,280.39016
-trisilane,7783-26-8,84.2565
-vanadium oxytrichloride,7727-18-6,176.32372
+trisilane,7783-26-8,92.319
+vanadium oxytrichloride,7727-18-6,173.291
 vanadium tetrachloride,7632-51-1,192.7
 vinyl fluoride,75-02-5,46.043623
 vinyltrichlorosilane~|~trichlorovinylsilane,75-94-5,161.48
@@ -2150,7 +2150,7 @@ undecafluoropiperidine,836-77-1,283.0444348
 "3,4-dichlorophenol",95-77-2,162.997
 "(+-)-1,4-dichloro-1,1,2,3,4,4-hexafluorobutane",5994-11-6,234.950419
 "1,2,3,4-tetrahydro-n-methylcarbazole~|~2,3,4,9-tetrahydro-9-methyl-1h-carbazole",6303-88-4,185.27
-deuterium chloride,7698-05-7,71.908
+deuterium chloride,7698-05-7,37.464
 "1,1,1-trifluoro-2-methoxyethane",460-43-5,114.0672095
 "azobenzene~|~(e)-1,2-diphenyldiazene",17082-12-1,182.226
 4-phenylpyrimidine,3438-48-0,156.188
@@ -2176,7 +2176,7 @@ n-hexyl levulinate,24431-34-3,200.278
 "1,2-dichloro-3-nitrobenzene",3209-22-1,191.995
 cyclododecane,294-62-2,168.324
 "butane, 2,3-dichloro-1,1,1,4,4,4-hexafluoro-, meso-",384-54-3,234.950419
-deuterium sulfide,13536-94-2,34.076
+deuterium sulfide,13536-94-2,36.088
 "1,2-dichlorononane",56375-96-3,197.143
 (z)-3-hexene~|~cis-3-hexene,7642-09-3,84.162
 "2,3-dihydro-1,1,4,6-tetramethyl-1h-indene",941-60-6,174.287
@@ -3488,7 +3488,7 @@ crotonaldehyde,4170-30-3,70.042
 "2,2,3-trichloroheptafluorobutane",335-44-4,285.895
 ethylene glycol acetate monomethyl ether,110-49-6,118.063
 3-bromopentane,1809-10-5,150.004
-o-deuteromethanol,1455-13-6,32.026
+o-deuteromethanol,1455-13-6,33.048
 butyl isobutyl ether,17071-47-5,130.136
 1-hydroperfluoroheptane,375-83-7,369.984
 "1,1,1,5-tetrachloropentane",2467-10-9,207.938
@@ -3504,7 +3504,7 @@ dimethyl sulfate,77-78-1,125.999
 benzyl dimethylamine,103-83-3,135.105
 phenylacetone,103-79-7,134.073
 "n,n-dimethyl propanoic acid amide",758-96-3,101.084
-perdeuterobenzene,1076-43-3,78.047
+perdeuterobenzene,1076-43-3,84.15
 1-iodopentane,628-17-1,197.991
 1-bromohexane,111-25-1,164.02
 bis-(2-ethylhexyl)-sebacate,122-62-3,426.371
@@ -3590,8 +3590,8 @@ hexafluorooxetane,425-82-1,165.985
 tetraethylgermane,597-63-7,190.078
 tetrabutylgermane,1067-42-1,302.203
 1-methylcyclopentanol,1462-03-9,100.089
-ammonia-d3,13550-49-7,17.027
-ethylene-d4,683-73-8,28.031
+ammonia-d3,13550-49-7,20.049
+ethylene-d4,683-73-8,32.078
 nitrogen dioxide,10102-44-0,45.993
 "2,3,4,5,6-pentafluorotoluene",771-56-2,182.015
 hexachlorodisilane,13465-77-5,265.767
@@ -3619,7 +3619,7 @@ benzenesulfonyl chloride,98-09-9,175.97
 decanoic acid butyl ester,30673-36-0,228.209
 bis(3-aminopropyl)amine,56-18-8,131.142
 triethylsilane,617-86-7,116.102
-tritium oxide,14940-65-9,18.011
+tritium oxide,14940-65-9,22.031
 "1,2-dichlorohexafluoropropane",661-97-2,219.928
 n-butyldichloro arsine,692-23-9,201.93
 fluoroacetic acid,144-49-0,78.012
