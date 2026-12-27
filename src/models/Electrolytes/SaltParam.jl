@@ -47,8 +47,9 @@ function explicit_salt_param(comps,salts,Z)
                 throw(error("cannot find ions in the salt $salt_component"))
             end
         end
+        salt_mat_i ./= sum(salt_mat_i)
     end
-    salt_mat_i ./= sum(salt_mat_i)
+    
     if ncomps != nneutral
         salt_matk[end] .= Z
     end
