@@ -44,8 +44,9 @@
             (db(SRK, ["methane", "carbon dioxide", "water"]), 5e6, 240.0, [0.05, 0.9, 0.05], 2, -1, -2.42580859009, false),
         ]
         for (model, p, T, z, np, vapour_idx, g, full) in states
-            full && continue
-            for r in (Clapeyron.tp_flash2(model, p, T, z), Clapeyron.tp_flash2(model, p, T, z, MichelsenTPFlash()))
+            methods = full ? (MichelsenTPFlash(full_tpd = true), MichelsenTPFlash(full_tpd = true, ss_iters = 15, second_order = true)) :
+                             (nothing, MichelsenTPFlash())
+            for r in (method === nothing ? Clapeyron.tp_flash2(model, p, T, z) : Clapeyron.tp_flash2(model, p, T, z, method) for method in methods)
                 @test nphases(r) == np
                 @test r.data.g ≈ g rtol = 1e-8
                 np == 2 && @test r.data.vapour_idx == vapour_idx
@@ -76,6 +77,41 @@
         #liquid, without an error by default
         srk_ll = db(SRK, ["methane", "carbon dioxide", "hydrogen sulfide"], [(1, 2) => 0.12, (2, 3) => 0.12, (1, 3) => 0.08])
         @test nphases(Clapeyron.tp_flash2(srk_ll, 1950000.0, 170.0, [0.03, 0.5, 0.47], MichelsenTPFlash(equilibrium = :vle, strict = true))) == 1
+    end
+
+    @testset "full_tpd: more starts and verification" begin
+        #toluene/benzene/water (Lapène et al., 2010), 343 K, 1 atm: two liquids, stable
+        ω = [0.262, 0.212, 0.344]
+        wbt = given(PR, ["toluene", "benzene", "water"], [593.0, 562.0, 647.0], [4.10e6, 4.89e6, 22.05e6], ω, [92.13, 78.11, 18.02])
+        p, T, z = 101325.0, 343.0, [0.01, 0.70, 0.29]
+        r = Clapeyron.tp_flash2(wbt, p, T, z, MichelsenTPFlash(full_tpd = true, strict = true))
+        @test nphases(r) == 2 && r.data.vapour_idx == -1
+        @test r.data.g ≈ -5.93995446025 rtol = 1e-8
+        #with equilibrium = :vle the liquid-liquid split is excluded: the vapour-liquid split is not stable
+        @test_throws ErrorException Clapeyron.tp_flash2(wbt, p, T, z, MichelsenTPFlash(equilibrium = :vle, full_tpd = true, strict = true))
+        #water/hexane at 1 bar: two liquids
+        wc6 = db(PR, ["water", "hexane"], [(1, 2) => 0.48])
+        r = Clapeyron.tp_flash2(wc6, 1e5, 300.0, [0.5, 0.5], MichelsenTPFlash(full_tpd = true))
+        @test nphases(r) == 2 && r.data.vapour_idx == -1
+        @test r.data.g ≈ -7.38193182487 rtol = 1e-8
+        #the same liquid feed near its bubble point, with K_tol = 1e-3: the vapour stationary point (tm -4.7e-4) is within
+        #K_tol of the tangent plane, the liquid ones (tm -4.94 and -0.27) are excluded by :vle. One liquid is returned;
+        #full_tpd reports the excluded split
+        m_vle = MichelsenTPFlash(equilibrium = :vle, strict = true, K_tol = 1e-3)
+        @test nphases(Clapeyron.tp_flash2(wc6, 485250.0, 300.0, [0.5, 0.5], m_vle)) == 1
+        @test_throws ErrorException Clapeyron.tp_flash2(wc6, 485250.0, 300.0, [0.5, 0.5], MichelsenTPFlash(equilibrium = :vle, full_tpd = true, strict = true, K_tol = 1e-3))
+        #methane/CO₂/H₂S at 170 K, 19.5 bar is unstable only to a second liquid: full_tpd reports the excluded split
+        srk_ll = db(SRK, ["methane", "carbon dioxide", "hydrogen sulfide"], [(1, 2) => 0.12, (2, 3) => 0.12, (1, 3) => 0.08])
+        @test_throws ErrorException Clapeyron.tp_flash2(srk_ll, 1950000.0, 170.0, [0.03, 0.5, 0.47], MichelsenTPFlash(equilibrium = :vle, full_tpd = true, strict = true))
+        #a three-phase state: the two-phase result is not stable, which full_tpd reports
+        pr4 = db(PR, ["methane", "carbon dioxide", "butane", "water"], [(1, 2) => 0.10, (1, 3) => 0.022, (1, 4) => 0.50, (2, 3) => 0.12, (2, 4) => 0.19, (3, 4) => 0.48])
+        z4 = [0.30, 0.10, 0.20, 0.40]
+        @test nphases(Clapeyron.tp_flash2(pr4, 20e5, 300.0, z4, MichelsenTPFlash(full_tpd = true))) == 2
+        @test_throws ErrorException Clapeyron.tp_flash2(pr4, 20e5, 300.0, z4, MichelsenTPFlash(full_tpd = true, strict = true))
+        #methanol/hexane (UNIFAC): two liquids
+        mh = UNIFAC(["methanol", "hexane"])
+        r = Clapeyron.tp_flash2(mh, 1e5, 290.0, [0.5, 0.5], MichelsenTPFlash(full_tpd = true))
+        @test nphases(r) == 2 && abs(r.compositions[1][1] - r.compositions[2][1]) > 0.5
     end
 
     @testset "single phase: the incipient phase" begin
