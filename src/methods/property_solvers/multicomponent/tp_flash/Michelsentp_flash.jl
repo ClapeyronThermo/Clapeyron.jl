@@ -273,7 +273,7 @@ function tp_flash_impl(model::EoSModel,p,T,z,method::MichelsenTPFlash)
     #the stability test works on the components present in the feed
     model_r,idx_r = index_reduction(model,z)
     if length(model_r) == 1
-        return michelsen_typed_result(index_expansion(tp_flash_pure(model_r,p,T,z[idx_r],method),idx_r),TT)
+        return typed_flash_result(TT,index_expansion(tp_flash_pure(model_r,p,T,z[idx_r],method),idx_r))
     elseif !all(idx_r)
         return index_expansion(tp_flash_impl(model_r,p,T,z[idx_r],index_reduction(method,idx_r)),idx_r)
     end
@@ -381,12 +381,13 @@ function tp_flash_impl(model::EoSModel,p,T,z,method::MichelsenTPFlash)
             elseif test_feed #(with check_stability, a single phase from step 1 that the test confirms is kept)
                 if w_inc === nothing
                     w_inc = (z,phase_z)
-                    st = test.stationary
-                    if st !== nothing
-                        phase_st = michelsen_trial_phase(model,p,T,st.w,st.volume,st.phase)
+                    st = test.data
+                    if st.stationary !== st.z_bulk
+                        v_st = volume(model,p,T,st.stationary,phase = st.stationary_phase)
+                        phase_st = michelsen_trial_phase(model,p,T,st.stationary,v_st,st.stationary_phase)
                         #with :vle, a liquid incipient phase of a liquid feed would make the result liquid-liquid
                         if !(is_vle(equilibrium) && is_liquid(phase_z) && is_liquid(phase_st))
-                            w_inc = (st.w,phase_st)
+                            w_inc = (st.stationary,phase_st)
                         end
                     end
                 end
@@ -446,16 +447,7 @@ function tp_flash_impl(model::EoSModel,p,T,z,method::MichelsenTPFlash)
         method.strict && error(msg)
         verbose && @info msg
     end
-    return michelsen_typed_result(result,TT)
-end
-
-#=
-The result in the number type TT of the inputs of the flash: the volumes and the Gibbs energy of upstream's procedure
-are not inferred, and this gives tp_flash_impl a concrete return type.
-=#
-function michelsen_typed_result(r,TT)
-    (x,y),(βx,βy),(vx,vy),d = r.compositions,r.fractions,r.volumes,r.data
-    return FlashResult(Vector{TT}[x,y],TT[βx,βy],TT[vx,vy],FlashData{TT}(d.p,d.T,d.g,d.vapour_idx,d.solid_idx))
+    return typed_flash_result(TT,result)
 end
 
 #=

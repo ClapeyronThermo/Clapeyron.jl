@@ -158,6 +158,13 @@
         @test r.compositions == Clapeyron.tp_flash2(saft, 50e5, 250.0, [0.5, 0.5], MichelsenTPFlash()).compositions
         m = MichelsenTPFlash()
         @test m.stability && !m.check_stability && !m.strict
+        r = Clapeyron.tp_flash2(cubic, 50e5, 250.0, [0.5, 0.5], MichelsenTPFlash())
+        x, y = r.compositions
+        out = Clapeyron.update_K!(similar(x), cubic, 50e5, 250.0, x, y, [0.5, 0.5], r.fractions[2], (r.volumes[1], r.volumes[2]),
+                                  (:liquid, :vapour), (falses(2), falses(2)))
+        @test length(out) == 5
+        @test out[5] ≈ lnf_spread(cubic, 50e5, 250.0, r) atol = 1e-12
+        @test Clapeyron.typed_flash_result(BigFloat, r).fractions isa Vector{BigFloat}
     end
 
     @testset "the incipient phase's volume matches its composition (#722)" begin

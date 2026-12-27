@@ -1,10 +1,9 @@
-struct TPDResult{C,B,V,P<:AbstractVector{Symbol},D,S}
+struct TPDResult{C,B,V,P<:AbstractVector{Symbol},D}
     compositions::C
     tpd::B
     volumes::V
     phases::P
     data::D
-    stationary::S #see _tpd
 end
 
 struct TPDData{R,Z}
@@ -12,22 +11,24 @@ struct TPDData{R,Z}
     T::R
     z_bulk::Z
     phase::Symbol
+    stationary::Z #the stationary point chosen by _tpd, or z_bulk itself if there is none
+    stationary_phase::Symbol
 end
 
-function TPDData(p::R1,T::R2,z::Z,phase::Symbol) where {R1,R2,Z}
+function TPDData(p::R1,T::R2,z::Z,phase::Symbol,w::Z = z,phase_w::Symbol = phase) where {R1,R2,Z}
     pp,TT = promote(p,T)
-    return TPDData(pp,TT,z,phase)
+    return TPDData(pp,TT,z,phase,w,phase_w)
 end
 
 function index_expansion(data::TPDData,idx)
-    return TPDData(data.p,data.T,index_expansion(data.z_bulk,idx),data.phase)
+    z = index_expansion(data.z_bulk,idx)
+    w = data.stationary === data.z_bulk ? z : index_expansion(data.stationary,idx)
+    return TPDData(data.p,data.T,z,data.phase,w,data.stationary_phase)
 end
 
 function index_expansion(res::TPDResult,idx)
     new_comps = map(Base.Fix2(index_expansion,idx),res.compositions)
-    st = res.stationary
-    new_st = st === nothing ? nothing : (w = index_expansion(st.w,idx),tpd = st.tpd,volume = st.volume,phase = st.phase)
-    return TPDResult(new_comps,res.tpd,res.volumes,res.phases,index_expansion(res.data,idx),new_st)
+    return TPDResult(new_comps,res.tpd,res.volumes,res.phases,index_expansion(res.data,idx))
 end
 
 function Base.show(io::IO,mime::MIME"text/plain",obj::TPDResult)
@@ -674,9 +675,11 @@ function _tpd(model,p,T,z,cache,method)
     values = zeros(TT,0)
     volumes = zeros(TT,0)
     comps = fill(dz,0)
-    tpd_data = TPDData(p,T,z ./ sum(z),phasez)
+    zb = similar(z,TT)
+    zb .= z ./ sum(z)
+    tpd_data = TPDData(p,T,zb,phasez)
     phase_w = Symbol[]
-    result = TPDResult(comps,values,volumes,phase_w,tpd_data,nothing)
+    result = TPDResult(comps,values,volumes,phase_w,tpd_data)
     isnan(v) && return result
 
     #we asked for lle, but the input phase itself is a vapour.
@@ -694,16 +697,18 @@ function _tpd(model,p,T,z,cache,method)
     verbose && @info "bulk composition d(z) vector: $dz"
     #the converged non-trivial stationary point with the lowest tm, whatever its sign. For a stable feed it is the phase
     #nearest to forming (Michelsen & Mollerup (2007), ch. 10): the incipient phase of a single-phase flash result.
-    stationary = nothing
+    w_st,tm_st,phase_st = zb,zero(TT),phasez
     for strategy in tpd_strategies
         w,phasew,skip = tpd_test_composition!(strategy,cond,w_test,K,dz,verbose)
         skip && continue
         lle_yet && is_vapour(phasew) && continue
         proposed = tpd_solver(model,p,T,z,w,dz,cache,method,phasew,tm_floor)
         w_s,tm_s,v_s,converged = proposed
-        if converged && isfinite(tm_s) && (stationary === nothing || tm_s < stationary.tpd) && z_norm(z,w_s) >= tol_trivial &&
+        if converged && isfinite(tm_s) && (w_st === zb || tm_s < tm_st) && z_norm(z,w_s) >= tol_trivial &&
                 (method.trivial === nothing || all(t -> z_norm(t,w_s) >= tol_trivial,method.trivial))
-            stationary = (w = copy(w_s),tpd = tm_s,volume = v_s,phase = phasew)
+            w_st === zb && (w_st = similar(zb))
+            w_st .= w_s
+            tm_st,phase_st = tm_s,phasew
         end
         added,status_code = add_to_tpd!(result,cond,proposed,phasez,phasew,tol_trivial,method.trivial,lle,tm_floor)
         verbose && @info """
@@ -724,7 +729,7 @@ function _tpd(model,p,T,z,cache,method)
         result.volumes .= result.volumes[sort_idx]
         result.phases .= result.phases[sort_idx]
     end
-    return TPDResult(comps,values,volumes,phase_w,tpd_data,stationary)
+    return TPDResult(comps,values,volumes,phase_w,TPDData(p,T,zb,phasez,w_st,phase_st))
 end
 
 function tpd_plan(model,z,is_liquidz,lle,id_test,K_test,pure_test)
