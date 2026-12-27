@@ -152,7 +152,7 @@ function cem_polish_method(m::MichelsenTPFlash,result)
     end
     return MichelsenTPFlash(;equilibrium,K_tol = m.K_tol,ss_iters = m.ss_iters,nacc = m.nacc,second_order = m.second_order,
         noncondensables = m.noncondensables,nonvolatiles = m.nonvolatiles,verbose = m.verbose,flash_result = result,
-        check_stability = m.check_stability,strict = m.strict)
+        full_tpd = m.full_tpd,strict = m.strict)
 end
 
 function cem_polish_method(m::MultiPhaseTPFlash,result)

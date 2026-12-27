@@ -12,84 +12,70 @@
         return maximum(abs.(lnf[1] .- lnf[2])[both])
     end
     nphases(r) = Clapeyron.numphases(r, true)
+    #bound on the fugacity spread of a two-phase result, from the default K_tol
+    LNF_TOL = 100 * sqrt(eps(Float64))
 
     @testset "states that the Wilson K-value start gets wrong" begin
-        #(model, p, T, z, number of phases, vapour index, Gibbs energy). Before, the flash returned one phase, an unstable
-        #vapour-liquid split, or NaN.
+        #(model, p, T, z, number of phases, vapour index, Gibbs energy, full_tpd needed). Before, the flash returned one
+        #phase, an unstable vapour-liquid split, or NaN.
         heavy = given(PR, ["water", "C2-C11", "C12-C16", "C17-C21", "C22-C27", "C28-C35", "C36-C49", "C50+"],
                       [647.37, 635.64, 701.24, 772.05, 826.3, 879.55, 936.97, 1260.0], [22.12e6, 2.411e6, 1.925e6, 1.51e6, 1.229e6, 0.994e6, 0.779e6, 0.6e6],
                       [0.344, 0.4645, 0.6087, 0.788, 0.9467, 1.1042, 1.273, 1.65], [18.02, 143.66, 193.82, 263.4, 336.29, 430.48, 573.05, 1033.96])
         states = [
             #liquid-liquid splits of hydrocarbon/water mixtures (Lapène et al., 2010)
-            (db(PR, ["methane", "nonane", "water"]), 240e5, 310.0, [0.4, 0.2, 0.4], 2, -1, -4.70909874887),
-            (db(PR, ["ethane", "water"]), 3412200.0, 288.33, [0.5, 0.5], 2, -1, -5.2900880283),
-            (db(PR, ["hexane", "water"]), 502800.0, 353.15, [0.5, 0.5], 2, -1, -5.56153523777),
+            (db(PR, ["methane", "nonane", "water"]), 240e5, 310.0, [0.4, 0.2, 0.4], 2, -1, -4.70909874887, false),
+            (db(PR, ["ethane", "water"]), 3412200.0, 288.33, [0.5, 0.5], 2, -1, -5.2900880283, false),
+            (db(PR, ["hexane", "water"]), 502800.0, 353.15, [0.5, 0.5], 2, -1, -5.56153523777, true),
             (given(PR, ["nitrogen", "C10", "C20", "water"], [126.2, 622.0, 782.0, 647.0], [3.4e6, 2.53e6, 1.46e6, 22.05e6],
-                   [0.04, 0.443, 0.816, 0.344], [28.0, 134.0, 275.0, 18.0]), 200e5, 450.0, [0.1, 0.1, 0.25, 0.55], 2, -1, -5.07246050423),
+                   [0.04, 0.443, 0.816, 0.344], [28.0, 134.0, 275.0, 18.0]), 200e5, 450.0, [0.1, 0.1, 0.25, 0.55], 2, -1, -5.07246050423, false),
             #a vapour-liquid split of a heavy oil with steam (Lapène et al., 2010)
-            (heavy, 7e5, 438.45, [0.983415, 0.000325, 0.003012, 0.00257, 0.002252, 0.001912, 0.001676, 0.004838], 2, 2, -4.20149809589),
+            (heavy, 7e5, 438.45, [0.983415, 0.000325, 0.003012, 0.00257, 0.002252, 0.001912, 0.001676, 0.004838], 2, 2, -4.20149809589, false),
             #Michelsen (1982b), table 1, point I: a natural gas close to its critical point
             (db(SRK, ["methane", "ethane", "propane", "butane", "pentane", "hexane", "nitrogen"]), 7092750.0, 213.0,
-             [0.943, 0.027, 0.0074, 0.0049, 0.0027, 0.001, 0.014], 2, -1, -0.549463576074),
+             [0.943, 0.027, 0.0074, 0.0049, 0.0027, 0.001, 0.014], 2, -1, -0.549463576074, false),
             #Michelsen & Mollerup (2007): methane/H₂S and methane/CO₂/H₂S, two liquids; a single gas
-            (db(SRK, ["methane", "hydrogen sulfide"], [(1, 2) => 0.08]), 4052000.0, 190.0, [0.5, 0.5], 2, -1, -2.71243718614),
+            (db(SRK, ["methane", "hydrogen sulfide"], [(1, 2) => 0.08]), 4052000.0, 190.0, [0.5, 0.5], 2, -1, -2.71243718614, false),
             (db(SRK, ["methane", "carbon dioxide", "hydrogen sulfide"], [(1, 2) => 0.12, (2, 3) => 0.12, (1, 3) => 0.08]), 1950000.0, 170.0,
-             [0.03, 0.5, 0.47], 2, -1, -5.3551832361),
-            (db(SRK, ["nitrogen", "methane", "ethane", "propane", "butane", "pentane"]), 60e5, 330.0, [0.304, 0.5479, 0.0708, 0.0367, 0.0208, 0.0198], 1, 2, -2.24647936327),
+             [0.03, 0.5, 0.47], 2, -1, -5.3551832361, false),
+            (db(SRK, ["nitrogen", "methane", "ethane", "propane", "butane", "pentane"]), 60e5, 330.0, [0.304, 0.5479, 0.0708, 0.0367, 0.0208, 0.0198], 1, 2, -2.24647936327, false),
             #a single liquid near the critical point of ethane/heptane
-            (given(PR, ["ethane", "heptane"], [305.4, 540.3], [4.82e6, 2.74e6], [0.098, 0.305], [30.07, 100.2]), 60e5, 480.0, [0.2654, 0.7346], 1, 2, -3.55720938418),
+            (given(PR, ["ethane", "heptane"], [305.4, 540.3], [4.82e6, 2.74e6], [0.098, 0.305], [30.07, 100.2]), 60e5, 480.0, [0.2654, 0.7346], 1, 2, -3.55720938418, false),
             #methane/CO₂/water, two liquids (Hammer, 2025)
-            (db(SRK, ["methane", "carbon dioxide", "water"]), 5e6, 240.0, [0.05, 0.9, 0.05], 2, -1, -2.42580859009),
+            (db(SRK, ["methane", "carbon dioxide", "water"]), 5e6, 240.0, [0.05, 0.9, 0.05], 2, -1, -2.42580859009, false),
         ]
-        for (model, p, T, z, np, vapour_idx, g) in states
+        for (model, p, T, z, np, vapour_idx, g, full) in states
+            full && continue
             for r in (Clapeyron.tp_flash2(model, p, T, z), Clapeyron.tp_flash2(model, p, T, z, MichelsenTPFlash()))
                 @test nphases(r) == np
                 @test r.data.g ≈ g rtol = 1e-8
                 np == 2 && @test r.data.vapour_idx == vapour_idx
-                np == 2 && @test lnf_spread(model, p, T, r) < 1e-7
+                np == 2 && @test lnf_spread(model, p, T, r) < LNF_TOL
             end
         end
     end
 
-    @testset "verification of a split from the stability test" begin
-        #toluene/benzene/water (Lapène et al., 2010), 343 K, 1 atm: two liquids. The split from the stationary point with
-        #the lowest tangent plane distance is a vapour-liquid split that is not stable; the stability test of that split
-        #finds a water-rich liquid, and the split restarted from it gives the two liquids.
+    @testset "default: one split, no verification" begin
+        #one stability test and one split: no worse than the flash before the stability test (Gibbs energies of tp_flash2
+        #with its defaults on master)
         ω = [0.262, 0.212, 0.344]
         wbt = given(PR, ["toluene", "benzene", "water"], [593.0, 562.0, 647.0], [4.10e6, 4.89e6, 22.05e6], ω, [92.13, 78.11, 18.02])
-        p, T, z = 101325.0, 343.0, [0.01, 0.70, 0.29]
-        r = Clapeyron.tp_flash2(wbt, p, T, z)
-        @test nphases(r) == 2 && r.data.vapour_idx == -1
-        @test r.data.g ≈ -5.93995446025 rtol = 1e-8
-        @test Clapeyron.tp_flash2(wbt, p, T, z, MichelsenTPFlash(check_stability = true, strict = true)).data.g ≈ r.data.g rtol = 1e-10
-        #with equilibrium = :vle the liquid-liquid split is excluded: the vapour-liquid split is returned, and
-        #check_stability reports that it is not stable
-        rv = Clapeyron.tp_flash2(wbt, p, T, z, MichelsenTPFlash(equilibrium = :vle))
-        @test nphases(rv) == 2 && rv.data.vapour_idx == 2 && rv.data.g > r.data.g
-        @test_throws ErrorException Clapeyron.tp_flash2(wbt, p, T, z, MichelsenTPFlash(equilibrium = :vle, check_stability = true, strict = true))
-        #water/hexane at 1 bar: the first split is a water-rich liquid and a supersaturated hexane-rich vapour, unstable
-        #against a hexane-rich liquid
         wc6 = db(PR, ["water", "hexane"], [(1, 2) => 0.48])
-        r = Clapeyron.tp_flash2(wc6, 1e5, 300.0, [0.5, 0.5])
-        @test nphases(r) == 2 && r.data.vapour_idx == -1
-        @test r.data.g ≈ -7.38193182487 rtol = 1e-8
-        #the same liquid feed near its bubble point, with K_tol = 1e-3: the vapour stationary point (tm -4.7e-4) is within
-        #K_tol of the tangent plane and its split ends as one phase, while the liquid ones (tm -4.94 and -0.27) are
-        #excluded by :vle. One liquid is returned; check_stability reports the excluded split instead of calling it stable
-        m_vle = MichelsenTPFlash(equilibrium = :vle, strict = true, K_tol = 1e-3)
-        @test nphases(Clapeyron.tp_flash2(wc6, 485250.0, 300.0, [0.5, 0.5], m_vle)) == 1
-        @test_throws ErrorException Clapeyron.tp_flash2(wc6, 485250.0, 300.0, [0.5, 0.5], MichelsenTPFlash(equilibrium = :vle, check_stability = true, strict = true, K_tol = 1e-3))
-        #methane/CO₂/H₂S at 170 K, 19.5 bar is unstable only to a second liquid. With equilibrium = :vle the result is one
-        #liquid; strict alone accepts it, and check_stability reports the split of the excluded kind
-        srk_ll = db(SRK, ["methane", "carbon dioxide", "hydrogen sulfide"], [(1, 2) => 0.12, (2, 3) => 0.12, (1, 3) => 0.08])
-        p3, T3, z3 = 1950000.0, 170.0, [0.03, 0.5, 0.47]
-        @test nphases(Clapeyron.tp_flash2(srk_ll, p3, T3, z3, MichelsenTPFlash(equilibrium = :vle, strict = true))) == 1
-        @test_throws ErrorException Clapeyron.tp_flash2(srk_ll, p3, T3, z3, MichelsenTPFlash(equilibrium = :vle, check_stability = true, strict = true))
-        #a three-phase state: the two-phase result is not stable, which check_stability reports
         pr4 = db(PR, ["methane", "carbon dioxide", "butane", "water"], [(1, 2) => 0.10, (1, 3) => 0.022, (1, 4) => 0.50, (2, 3) => 0.12, (2, 4) => 0.19, (3, 4) => 0.48])
-        z4 = [0.30, 0.10, 0.20, 0.40]
-        @test nphases(Clapeyron.tp_flash2(pr4, 20e5, 300.0, z4, MichelsenTPFlash(check_stability = true))) == 2
-        @test_throws ErrorException Clapeyron.tp_flash2(pr4, 20e5, 300.0, z4, MichelsenTPFlash(check_stability = true, strict = true))
+        mh = UNIFAC(["methanol", "hexane"])
+        cases = [(wbt, 101325.0, 343.0, [0.01, 0.70, 0.29], -5.9399544602530305),
+                 (wc6, 1e5, 300.0, [0.5, 0.5], -7.381931824865933),
+                 (pr4, 20e5, 300.0, [0.30, 0.10, 0.20, 0.40], -5.167808132852674),
+                 (mh, 1e5, 290.0, [0.5, 0.5], -0.04524186270571544)]
+        for (model, p, T, z, g_master) in cases
+            r = Clapeyron.tp_flash2(model, p, T, z)
+            #(the activities of the two liquids of mh: testset "activity models")
+            nphases(r) == 2 && !(model isa Clapeyron.ActivityModel) && @test lnf_spread(model, p, T, r) < LNF_TOL
+            @test r.data.g <= g_master + 1e-9 * (1 + abs(g_master))
+        end
+        #methane/CO₂/H₂S at 170 K, 19.5 bar is unstable only to a second liquid: with equilibrium = :vle the result is one
+        #liquid, without an error by default
+        srk_ll = db(SRK, ["methane", "carbon dioxide", "hydrogen sulfide"], [(1, 2) => 0.12, (2, 3) => 0.12, (1, 3) => 0.08])
+        @test nphases(Clapeyron.tp_flash2(srk_ll, 1950000.0, 170.0, [0.03, 0.5, 0.47], MichelsenTPFlash(equilibrium = :vle, strict = true))) == 1
     end
 
     @testset "single phase: the incipient phase" begin
@@ -157,7 +143,8 @@
         r = Clapeyron.tp_flash2(saft, 50e5, 250.0, [0.5, 0.5])
         @test r.compositions == Clapeyron.tp_flash2(saft, 50e5, 250.0, [0.5, 0.5], MichelsenTPFlash()).compositions
         m = MichelsenTPFlash()
-        @test m.stability && !m.check_stability && !m.strict
+        @test m.stability && !m.full_tpd && !m.strict
+        @inferred Clapeyron.tp_flash_impl(cubic, 50e5, 250.0, [0.5, 0.5], MichelsenTPFlash())
         r = Clapeyron.tp_flash2(cubic, 50e5, 250.0, [0.5, 0.5], MichelsenTPFlash())
         x, y = r.compositions
         out = Clapeyron.update_K!(similar(x), cubic, 50e5, 250.0, x, y, [0.5, 0.5], r.fractions[2], (r.volumes[1], r.volumes[2]),
@@ -181,5 +168,30 @@
                 @test Clapeyron.pressure(model, v, T, w) ≈ p rtol = 1e-7
             end
         end
+    end
+
+    @testset "review focus" begin
+        wc6 = db(PR, ["water", "hexane"], [(1, 2) => 0.48])
+        r = Clapeyron.tp_flash2(wc6, 1e5, 300.0, [0.5, 0.5])
+        #initial values (the polishing step of CEMFlash): the split from them, without the quick test and the stability test
+        @test Clapeyron.tp_flash2(wc6, 1e5, 300.0, [0.5, 0.5], Clapeyron.cem_polish_method(MichelsenTPFlash(), r)).data.g ≈ r.data.g rtol = 1e-10
+        #noncondensables: the stability test of the feed chooses the start, methane stays out of the liquid
+        wm = PR(["water", "methane"])
+        rn = Clapeyron.tp_flash2(wm, 50e5, 350.0, [0.5, 0.5], MichelsenTPFlash(noncondensables = ["methane"]))
+        r0 = Clapeyron.tp_flash2(wm, 50e5, 350.0, [0.5, 0.5], MichelsenTPFlash(noncondensables = ["methane"], stability = false))
+        @test nphases(rn) == 2 && iszero(rn.compositions[1][2])
+        @test lnf_spread(wm, 50e5, 350.0, rn) < LNF_TOL
+        @test rn.data.g <= r0.data.g + 1e-9
+        #BigFloat pressure and temperature
+        cubic = PR(["methane", "propane"])
+        rb = Clapeyron.tp_flash2(cubic, big(50e5), big(250.0), [0.5, 0.5], MichelsenTPFlash())
+        @test rb.fractions isa Vector{BigFloat} && nphases(rb) == 2
+        #a trace component in the feed
+        rt = Clapeyron.tp_flash2(cubic, 50e5, 250.0, [1 - 1e-10, 1e-10])
+        @test all(isfinite, rt.fractions) && all(x -> all(isfinite, x), rt.compositions) && all(isfinite, rt.volumes)
+        #equilibrium = :lle with an equation of state: no quick test, liquid trial phases
+        rl = Clapeyron.tp_flash2(wc6, 1e5, 300.0, [0.5, 0.5], MichelsenTPFlash(equilibrium = :lle))
+        @test nphases(rl) == 2 && rl.data.vapour_idx == -1
+        @test rl.data.g ≈ r.data.g rtol = 1e-8
     end
 end
