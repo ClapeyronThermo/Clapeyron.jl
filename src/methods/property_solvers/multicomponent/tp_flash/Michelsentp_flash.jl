@@ -882,9 +882,15 @@ verbose &&
         end
     end
 
-    #the incipient phase of a single-phase result is not normalized by the RR update
-    x ./= sum(x)
-    y ./= sum(y)
+    #the incipient phase of a single-phase result is not normalized by the RR update: its volume is solved again at
+    #the normalized composition
+    sx,sy = sum(x),sum(y)
+    x ./= sx
+    y ./= sy
+    if status != RRTrivial
+        final_status == RRLiquid && !iszero(vy) && (vy = oftype(vy,volume(model,p,T,y,phase = phasey,vol0 = vy/sy)))
+        final_status == RRVapour && !iszero(vx) && (vx = oftype(vx,volume(model,p,T,x,phase = phasex,vol0 = vx/sx)))
+    end
 
     #activity models don't need volume calculations for the flash calculation.
     #but we return volumes, so we calculate those at the end.

@@ -159,4 +159,20 @@
         m = MichelsenTPFlash()
         @test m.stability && !m.check_stability && !m.strict
     end
+
+    @testset "the incipient phase's volume matches its composition (#722)" begin
+        model = PR(["n-Propane", "n-Butane", "n-Pentane"])
+        z = [0.5387358764517459, 0.41587305276545855, 0.04539107078279546]
+        T = 329.8433241022147
+        #a liquid feed with an incipient vapour (index 2), and a vapour feed with an incipient liquid (index 1)
+        for (p, inc) in ((1.6005646620614817e6, 2), (850000.0, 1))
+            for method in (MichelsenTPFlash(), MichelsenTPFlash(stability = false), RRTPFlash())
+                r = Clapeyron.tp_flash2(model, p, T, z, method)
+                w, v = r.compositions[inc], r.volumes[inc]
+                @test nphases(r) == 1 && iszero(r.fractions[inc])
+                @test sum(w) ≈ 1 atol = 1e-12
+                @test Clapeyron.pressure(model, v, T, w) ≈ p rtol = 1e-7
+            end
+        end
+    end
 end
