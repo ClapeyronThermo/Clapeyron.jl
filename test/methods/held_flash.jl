@@ -42,6 +42,21 @@
         end
     end
 
+    @testset "type stability" begin
+        method = HELDTPFlash()
+        prob = Clapeyron.HELDProblem(pr,20e5,300.0,[0.5,0.5],method)
+        x = @inferred Clapeyron.held_point(prob,[0.1,0.9],:liquid)
+        y = @inferred Clapeyron.held_point(prob,[0.85,0.15],:vapour)
+        phases,β = [x,y],[0.47,0.53]
+        @inferred Clapeyron.held_minimize(prob,Clapeyron.held_lnf(prob,x),y)
+        @inferred Clapeyron.held_minimize_total(prob,phases,β)
+        @inferred Clapeyron.held_reduce(prob,phases,β)
+        @test last(@inferred Clapeyron.held_refine(prob,phases,β,method))
+        @test last(@inferred Clapeyron.held_solve(prob,method))
+        #there is no point with a negative amount
+        @test !Clapeyron.held_isvalid(Clapeyron.held_point(prob,[-0.1,1.1]))
+    end
+
     @testset "binary VLE, single phases" begin
         res = held_check(pr,20e5,300.0,[0.5,0.5],2)
         @test res.compositions[1] ≈ [0.09523568475308579,0.9047643152469143] rtol = 1e-6

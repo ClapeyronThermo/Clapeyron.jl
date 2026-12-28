@@ -197,26 +197,33 @@ function held_inner(prob::HELDProblem,μ)
     return fgh!
 end
 
-#point of composition y with the volume root at p of the given phase; nothing if there is none
+#=
+The functions that can fail always return the same type, so that the callers are inferred: a point that is not valid has
+g = NaN, and the functions on a set of phases return (phases,β,converged).
+=#
+held_invalid(y) = HELDPoint(y,NaN,NaN,NaN)
+held_isvalid(x::HELDPoint) = isfinite(x.g)
+
+#point of composition y with the volume root at p of the given phase; not valid if there is none
 function held_point(prob::HELDProblem,y,phase = :unknown;vol0 = nothing)
     n = prob.B*y
-    all(>=(0),n) || return nothing
+    all(>=(0),n) || return held_invalid(y)
     v = volume(prob.model,prob.p,prob.T,n;phase,vol0)
-    (isfinite(v) && v > 0) || return nothing
+    (isfinite(v) && v > 0) || return held_invalid(y)
     return held_point_v(prob,y,Float64(v))
 end
 
 function held_point_v(prob::HELDProblem,y,v)
     g = held_energy!(nothing,nothing,prob,y,log(v))
-    isfinite(g) || return nothing
+    isfinite(g) || return held_invalid(y)
     return HELDPoint(collect(Float64,y),v,g,lb_volume(prob.model,prob.T,prob.B*y)/v)
 end
 
-#local minimum of the inner problem from the point x0, nothing if the search failed
+#local minimum of the inner problem from the point x0, not valid if the search failed
 function held_minimize(prob::HELDProblem,μ,x0::HELDPoint)
     u = vcat(2 .* sqrt.(max.(x0.y,1e-12)),log(x0.v))
     res = Solvers.tr_minimize!(held_inner(prob,μ),u;gtol = prob.tol,maxiter = prob.maxiter)
-    isfinite(res.f) || return nothing
+    isfinite(res.f) || return held_invalid(x0.y)
     W = max.(abs2.(@view(u[1:end-1])) ./ 4,HELD_WMIN)
     S = sum(W)
     return held_point_v(prob,W ./ S,exp(u[end])/S)
@@ -270,7 +277,7 @@ function held_initial_points(prob::HELDProblem,ys)
     points = HELDPoint[]
     for y in ys, phase in (:liquid,:vapour)
         x = held_point(prob,y,phase)
-        x === nothing && continue
+        held_isvalid(x) || continue
         any(xi -> held_same(xi,x,1e-6),points) || push!(points,x)
     end
     return points
@@ -310,7 +317,7 @@ function held_candidates(prob::HELDProblem,M,active,tol)
             βj = β[j] + λ
             y = (β[j] .* phases[j].y .+ λ .* x.y) ./ βj
             xj = held_point_v(prob,y,(β[j]*phases[j].v + λ*x.v)/βj)
-            phases[j] = xj === nothing ? phases[j] : xj
+            phases[j] = held_isvalid(xj) ? xj : phases[j]
             β[j] = βj
         end
     end
@@ -384,7 +391,7 @@ function held_minimize_total(prob::HELDProblem,phases,β)
         u = vcat([2*sqrt(Y[i,k]) for (i,k) in vars],lnV)
         #the gradient is scaled by √Yᵢₖ: a tighter tolerance is needed for the fugacities of a phase with a small amount
         res = Solvers.tr_minimize!(fgh!,u;gtol = prob.tol*sqrt(minimum(β)),maxiter = prob.maxiter)
-        isfinite(res.f) || return nothing
+        isfinite(res.f) || return phases,β,false
         Y .= amounts!(u)
         lnV .= @view(u[length(vars)+1:end])
         #a different phase can now hold most of a component: the balance is closed again
@@ -392,9 +399,8 @@ function held_minimize_total(prob::HELDProblem,phases,β)
     end
     βnew = vec(sum(Y,dims = 1))
     #the volume gradient is proportional to the amount of the phase: the volume of a small one is solved again at p
-    points = Union{HELDPoint,Nothing}[held_point(prob,Y[:,k] ./ βnew[k];vol0 = exp(lnV[k])/βnew[k]) for k in 1:F]
-    any(isnothing,points) && return nothing
-    return HELDPoint[x for x in points],βnew
+    points = HELDPoint[held_point(prob,Y[:,k] ./ βnew[k];vol0 = exp(lnV[k])/βnew[k]) for k in 1:F]
+    return points,βnew,all(held_isvalid,points)
 end
 
 #ln f̂ (for ions, the combinations with the eliminated one) of a point
@@ -433,7 +439,7 @@ function held_refine_traces!(prob::HELDProblem,phases,β)
             end
             changed || continue
             x = held_point_v(prob,y ./ sum(y),phases[k].v)
-            x === nothing || (phases[k] = x)
+            held_isvalid(x) && (phases[k] = x)
         end
         err < 1e-9 && break
     end
@@ -452,7 +458,7 @@ function held_lnf_error(prob::HELDProblem,phases)
 end
 
 #=
-Refinement of the candidate phases. Returns (phases,β) in equilibrium, or nothing.
+Refinement of the candidate phases. The third value returned is true if they are in equilibrium.
 A flat phase can be described by several distant points of the linear program: there are more candidates than phases, and
 the refinement is singular. If it fails, it is tried again with the closest candidates merged, or without the smallest one.
 The result is only a proposal, held_solve checks its tangent plane.
@@ -460,24 +466,24 @@ The result is only a proposal, held_solve checks its tangent plane.
 function held_refine(prob::HELDProblem,phases0,β0,method)
     phases,β = phases0,β0
     while length(phases) > 1
-        refined = held_refine_step(prob,phases,β,method)
-        refined === nothing || return refined
+        refined,βr,converged = held_refine_step(prob,phases,β,method)
+        converged && return refined,βr,true
         phases,β = held_reduce(prob,phases,β)
     end
-    return nothing
+    return phases,β,false
 end
 
-function held_reduce(prob::HELDProblem,phases,β)
-    F = length(phases)
-    dist(k,l) = max(abs(phases[k].η - phases[l].η),dnorm(phases[k].y,phases[l].y,Inf))
-    pairs_kl = [(k,l) for l in 2:F for k in 1:l-1]
-    d,j = findmin(kl -> dist(kl...),pairs_kl)
-    k,l = pairs_kl[j]
-    phases,β = copy(phases),copy(β)
+function held_reduce(prob::HELDProblem,phases0,β0)
+    phases,β = copy(phases0),copy(β0)
+    d,k,l = Inf,1,2
+    for j in 2:length(phases), i in 1:j-1
+        dij = max(abs(phases[i].η - phases[j].η),dnorm(phases[i].y,phases[j].y,Inf))
+        dij < d && ((d,k,l) = (dij,i,j))
+    end
     if d < 0.1
         βk = β[k] + β[l]
         x = held_point_v(prob,(β[k] .* phases[k].y .+ β[l] .* phases[l].y) ./ βk,(β[k]*phases[k].v + β[l]*phases[l].v)/βk)
-        x === nothing || (phases[k] = x)
+        held_isvalid(x) && (phases[k] = x)
         β[k] = βk
     else
         l = argmin(β)
@@ -488,15 +494,27 @@ function held_reduce(prob::HELDProblem,phases,β)
     return phases,β
 end
 
+#largest error of the mole balance
+function held_balance_error(prob::HELDProblem,phases,β)
+    err = 0.0
+    for i in eachindex(prob.y)
+        s = -prob.y[i]
+        for k in eachindex(β)
+            s += β[k]*phases[k].y[i]
+        end
+        err = max(err,abs(s))
+    end
+    return err
+end
+
 #one refinement of a set of candidates. A phase whose amount vanishes is removed.
 function held_refine_step(prob::HELDProblem,phases0,β0,method)
     phases,β = copy(phases0),copy(β0)
     while length(phases) > 1
         #the amounts of the traces found by the inner problem can be wrong by orders of magnitude
         held_refine_traces!(prob,phases,β)
-        res = held_minimize_total(prob,phases,β)
-        res === nothing && return nothing
-        phases,β = res
+        phases,β,converged = held_minimize_total(prob,phases,β)
+        converged || return phases,β,false
         held_refine_traces!(prob,phases,β)
         #merge the phases that converged to the same point
         keep = trues(length(β))
@@ -510,14 +528,12 @@ function held_refine_step(prob::HELDProblem,phases0,β0,method)
         if all(keep)
             err = held_lnf_error(prob,phases)
             method.verbose && @info "[HELD] refinement: $(length(β)) phases, max|Δln f̂| = $err"
-            err <= method.HELD_tol || return nothing
-            balance = maximum(abs,sum(β[k] .* phases[k].y for k in eachindex(β)) .- prob.y)
-            return balance <= 1e-8 ? (phases,β) : nothing
+            return phases,β,err <= method.HELD_tol && held_balance_error(prob,phases,β) <= 1e-8
         end
         phases,β = phases[keep],β[keep]
         β ./= sum(β)
     end
-    return nothing #a single phase: the feed is unstable, some phase is missing
+    return phases,β,false #a single phase: the feed is unstable, some phase is missing
 end
 
 #adds to M the minima below the plane μ, returns the lowest distance
@@ -525,7 +541,7 @@ function held_search!(M,found,prob::HELDProblem,μ,starts,threshold,dtol)
     dmin = 0.0
     for x0 in starts
         x = held_minimize(prob,μ,x0)
-        x === nothing && continue
+        held_isvalid(x) || continue
         d = held_distance(x,μ)
         dmin = min(dmin,d)
         #the minima above the plane are also valid points: they improve the next searches
@@ -538,12 +554,11 @@ end
 function tp_flash_impl(model::EoSModel,p,T,z,method::HELDTPFlash)
     has_a_res(model) || throw(ArgumentError("HELDTPFlash requires a model with a residual Helmholtz energy. Use MultiPhaseTPFlash or CEMFlash instead."))
     prob = HELDProblem(model,p,T,z,method)
-    result = held_solve(prob,method)
-    if result === nothing
+    phases,β,converged = held_solve(prob,method)
+    if !converged
         @warn "HELDTPFlash did not converge at p = $p, T = $T"
         return FlashResultInvalid(length(z),one(Base.promote_eltype(model,p,T,z)))
     end
-    phases,β = result
     comps,fractions,volumes = Vector{Float64}[],Float64[],Float64[]
     for (x,βk) in zip(phases,β)
         n = prob.B*x.y
@@ -560,18 +575,18 @@ function held_solve(prob::HELDProblem,method::HELDTPFlash)
     verbose,gtol,dtol = method.verbose,method.HELD_tol,method.distinct_tol
     rng = Solvers.Random.MersenneTwister(method.seed)
     feed = held_point(prob,prob.y)
-    feed === nothing && return nothing
+    M = [feed]
+    held_isvalid(feed) || return M,[1.0],false
     starts = held_initial_points(prob,held_initial_compositions(prob,method,rng))
 
     #stage I: stability of the feed
-    M = [feed]
     found = HELDPoint[]
     μ = held_lnf(prob,feed)
     for x0 in starts
         held_search!(M,found,prob,μ,(x0,),1e-9,dtol) < -1e-9 && break
     end
     verbose && @info "[HELD] stability: $(length(M) > 1 ? "unstable" : "stable") feed, g = $(feed.g)"
-    length(M) == 1 && return [feed],[1.0]
+    length(M) == 1 && return [feed],[1.0],true
 
     #stage II: dual problem
     append!(M,starts)
@@ -587,25 +602,24 @@ function held_solve(prob::HELDProblem,method::HELDTPFlash)
         #stage III: refinement of the candidate phases
         if dmin >= -method.dual_tol
             phases,β = held_candidates(prob,M,active,dtol)
-            refined = held_refine(prob,phases,β,method)
-            if refined !== nothing
+            phases,β,converged = held_refine(prob,phases,β,method)
+            if converged
                 #=
                 With fewer phases than components the multipliers of the linear program are not unique. Those of the
                 refined phases are known: their common tangent plane. By weak duality, if no point is below it, the
                 refined phases are the global minimum.
                 =#
-                phases,β = refined
                 held_push!(M,phases)
                 μ = held_lnf(prob,phases[argmax(β)])
                 dmin = held_search!(M,found,prob,μ,vcat(found,phases),gtol,dtol)
                 dmin >= -gtol && (dmin = min(dmin,held_search!(M,found,prob,μ,starts,gtol,dtol)))
                 verbose && @info "[HELD] tangent plane of the refined phases: lowest distance = $dmin"
-                dmin >= -gtol && return refined
+                dmin >= -gtol && return phases,β,true
             end
         end
-        length(M) == nM && return nothing #no progress is possible
+        length(M) == nM && break #no progress is possible
     end
-    return nothing
+    return [feed],[1.0],false
 end
 
 #nearly equal columns make the basis of the linear program singular
