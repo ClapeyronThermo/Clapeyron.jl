@@ -16,37 +16,35 @@
     LNF_TOL = 100 * sqrt(eps(Float64))
 
     @testset "states that the Wilson K-value start gets wrong" begin
-        #(model, p, T, z, number of phases, vapour index, Gibbs energy, full_tpd needed). Before, the flash returned one
+        #(model, p, T, z, number of phases, vapour index, Gibbs energy). Before, the flash returned one
         #phase, an unstable vapour-liquid split, or NaN.
         heavy = given(PR, ["water", "C2-C11", "C12-C16", "C17-C21", "C22-C27", "C28-C35", "C36-C49", "C50+"],
                       [647.37, 635.64, 701.24, 772.05, 826.3, 879.55, 936.97, 1260.0], [22.12e6, 2.411e6, 1.925e6, 1.51e6, 1.229e6, 0.994e6, 0.779e6, 0.6e6],
                       [0.344, 0.4645, 0.6087, 0.788, 0.9467, 1.1042, 1.273, 1.65], [18.02, 143.66, 193.82, 263.4, 336.29, 430.48, 573.05, 1033.96])
         states = [
             #liquid-liquid splits of hydrocarbon/water mixtures (Lapène et al., 2010)
-            (db(PR, ["methane", "nonane", "water"]), 240e5, 310.0, [0.4, 0.2, 0.4], 2, -1, -4.70909874887, false),
-            (db(PR, ["ethane", "water"]), 3412200.0, 288.33, [0.5, 0.5], 2, -1, -5.2900880283, false),
-            (db(PR, ["hexane", "water"]), 502800.0, 353.15, [0.5, 0.5], 2, -1, -5.56153523777, true),
+            (db(PR, ["methane", "nonane", "water"]), 240e5, 310.0, [0.4, 0.2, 0.4], 2, -1, -4.70909874887),
+            (db(PR, ["ethane", "water"]), 3412200.0, 288.33, [0.5, 0.5], 2, -1, -5.2900880283),
+            (db(PR, ["hexane", "water"]), 502800.0, 353.15, [0.5, 0.5], 2, -1, -5.56153523777),
             (given(PR, ["nitrogen", "C10", "C20", "water"], [126.2, 622.0, 782.0, 647.0], [3.4e6, 2.53e6, 1.46e6, 22.05e6],
-                   [0.04, 0.443, 0.816, 0.344], [28.0, 134.0, 275.0, 18.0]), 200e5, 450.0, [0.1, 0.1, 0.25, 0.55], 2, -1, -5.07246050423, false),
+                   [0.04, 0.443, 0.816, 0.344], [28.0, 134.0, 275.0, 18.0]), 200e5, 450.0, [0.1, 0.1, 0.25, 0.55], 2, -1, -5.07246050423),
             #a vapour-liquid split of a heavy oil with steam (Lapène et al., 2010)
-            (heavy, 7e5, 438.45, [0.983415, 0.000325, 0.003012, 0.00257, 0.002252, 0.001912, 0.001676, 0.004838], 2, 2, -4.20149809589, false),
+            (heavy, 7e5, 438.45, [0.983415, 0.000325, 0.003012, 0.00257, 0.002252, 0.001912, 0.001676, 0.004838], 2, 2, -4.20149809589),
             #Michelsen (1982b), table 1, point I: a natural gas close to its critical point
             (db(SRK, ["methane", "ethane", "propane", "butane", "pentane", "hexane", "nitrogen"]), 7092750.0, 213.0,
-             [0.943, 0.027, 0.0074, 0.0049, 0.0027, 0.001, 0.014], 2, -1, -0.549463576074, false),
+             [0.943, 0.027, 0.0074, 0.0049, 0.0027, 0.001, 0.014], 2, -1, -0.549463576074),
             #Michelsen & Mollerup (2007): methane/H₂S and methane/CO₂/H₂S, two liquids; a single gas
-            (db(SRK, ["methane", "hydrogen sulfide"], [(1, 2) => 0.08]), 4052000.0, 190.0, [0.5, 0.5], 2, -1, -2.71243718614, false),
+            (db(SRK, ["methane", "hydrogen sulfide"], [(1, 2) => 0.08]), 4052000.0, 190.0, [0.5, 0.5], 2, -1, -2.71243718614),
             (db(SRK, ["methane", "carbon dioxide", "hydrogen sulfide"], [(1, 2) => 0.12, (2, 3) => 0.12, (1, 3) => 0.08]), 1950000.0, 170.0,
-             [0.03, 0.5, 0.47], 2, -1, -5.3551832361, false),
-            (db(SRK, ["nitrogen", "methane", "ethane", "propane", "butane", "pentane"]), 60e5, 330.0, [0.304, 0.5479, 0.0708, 0.0367, 0.0208, 0.0198], 1, 2, -2.24647936327, false),
+             [0.03, 0.5, 0.47], 2, -1, -5.3551832361),
+            (db(SRK, ["nitrogen", "methane", "ethane", "propane", "butane", "pentane"]), 60e5, 330.0, [0.304, 0.5479, 0.0708, 0.0367, 0.0208, 0.0198], 1, 2, -2.24647936327),
             #a single liquid near the critical point of ethane/heptane
-            (given(PR, ["ethane", "heptane"], [305.4, 540.3], [4.82e6, 2.74e6], [0.098, 0.305], [30.07, 100.2]), 60e5, 480.0, [0.2654, 0.7346], 1, 2, -3.55720938418, false),
+            (given(PR, ["ethane", "heptane"], [305.4, 540.3], [4.82e6, 2.74e6], [0.098, 0.305], [30.07, 100.2]), 60e5, 480.0, [0.2654, 0.7346], 1, 2, -3.55720938418),
             #methane/CO₂/water, two liquids (Hammer, 2025)
-            (db(SRK, ["methane", "carbon dioxide", "water"]), 5e6, 240.0, [0.05, 0.9, 0.05], 2, -1, -2.42580859009, false),
+            (db(SRK, ["methane", "carbon dioxide", "water"]), 5e6, 240.0, [0.05, 0.9, 0.05], 2, -1, -2.42580859009),
         ]
-        for (model, p, T, z, np, vapour_idx, g, full) in states
-            methods = full ? (MichelsenTPFlash(full_tpd = true), MichelsenTPFlash(full_tpd = true, ss_iters = 15, second_order = true)) :
-                             (nothing, MichelsenTPFlash())
-            for r in (method === nothing ? Clapeyron.tp_flash2(model, p, T, z) : Clapeyron.tp_flash2(model, p, T, z, method) for method in methods)
+        for (model, p, T, z, np, vapour_idx, g) in states
+            for r in (method === nothing ? Clapeyron.tp_flash2(model, p, T, z) : Clapeyron.tp_flash2(model, p, T, z, method) for method in (nothing, MichelsenTPFlash()))
                 @test nphases(r) == np
                 @test r.data.g ≈ g rtol = 1e-8
                 np == 2 && @test r.data.vapour_idx == vapour_idx
