@@ -88,6 +88,23 @@
         @test held_lnf_diff(saft,293.15,res,1:5) < 1e-6
     end
 
+    @testset "traces" begin
+        #the mole fraction of the second component in the first liquid is about 1e-47
+        model = PR(["water","perfluorooctane"]; alpha = NoAlpha,
+                userlocations = (Tc = [1422.7985793602832,1321.6071276636258],Pc = [5.513226164158237e7,3.665160291771335e6],
+                                Mw = [18.015,438.06],k = zeros(2,2),l = zeros(2,2)))
+        res = held_check(model,101325.0,318.15,[0.5,0.5],2)
+        @test minimum(x -> x[2],res.compositions) < 1e-40
+        @test held_lnf_diff(model,318.15,res,1:2) < 1e-6
+
+        #a phase with a fraction of about 1e-5
+        model = PR(["carbon dioxide","decane","water","hydrogen sulfide"])
+        z = [0.31772351013135197,0.0032646632863418453,0.051579060131173166,0.6274327664511331]
+        res = held_check(model,457186.6069321738,218.18615244881238,z,3)
+        @test minimum(res.fractions) < 1e-4
+        @test held_lnf_diff(model,218.18615244881238,res,[1,3,4]) < 1e-6
+    end
+
     @testset "failure, invalid models, derivatives" begin
         res = @test_logs (:warn,) Clapeyron.tp_flash2(pr,20e5,300.0,[0.5,0.5],HELDTPFlash(max_HELD_iters = 0))
         @test all(isnan,res.fractions)

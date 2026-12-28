@@ -26,7 +26,7 @@ If no solution satisfies the equilibrium conditions, a warning is printed and th
 
 1. **Stability.** The tangent plane distance of the feed is minimised in composition and volume from several initial points. If no negative value is found, the feed is stable.
 2. **Dual problem.** The outer problem is the linear program of the lower envelope of the points found so far. It gives an upper bound `UBD` of the Gibbs energy and the multipliers `μ`. The inner problem minimises `A + pV - μ⋅n` from several initial points, and all its minima below the current plane are added to the set.
-3. **Refinement.** The active points of the linear program are the candidate phases, their Gibbs energy is minimised under the mole balance. The refined phases are added to the set, and the method ends when the inner problem finds nothing below their common tangent plane. Otherwise it goes back to step 2.
+3. **Refinement.** The active points of the linear program are the candidate phases, their total Gibbs energy is minimised in the amounts and volumes, under the mole balance. The refined phases are added to the set, and the method ends when the inner problem finds nothing below their common tangent plane. Otherwise it goes back to step 2.
 
 The inner problem is written in the amounts `Wᵢ` and the volume, with the variables `αᵢ = 2√Wᵢ` and `ln V`. This is the unconstrained form of the tangent plane distance of Michelsen: it has the same minima as the function in mole fractions, and it does not need a lower bound for the trace components.
 
@@ -109,8 +109,6 @@ function HELDProblem(model,p,T,z,method)
     return HELDProblem(model,Float64(p),Float64(T),Float64(Rgas(model)*T),B,keep,y ./ s,cache,zeros(nc + 1),
                     method.max_trust_region_iters,method.tol)
 end
-
-held_ions(prob::HELDProblem) = size(prob.B,1) != size(prob.B,2)
 
 #Φ, and its derivatives in (y,ln V) if g and H are given
 function held_energy!(g,H,prob::HELDProblem,y,lnV)
@@ -200,10 +198,10 @@ function held_inner(prob::HELDProblem,μ)
 end
 
 #point of composition y with the volume root at p of the given phase; nothing if there is none
-function held_point(prob::HELDProblem,y,phase = :unknown)
+function held_point(prob::HELDProblem,y,phase = :unknown;vol0 = nothing)
     n = prob.B*y
     all(>=(0),n) || return nothing
-    v = volume(prob.model,prob.p,prob.T,n;phase)
+    v = volume(prob.model,prob.p,prob.T,n;phase,vol0)
     (isfinite(v) && v > 0) || return nothing
     return held_point_v(prob,y,Float64(v))
 end
@@ -384,7 +382,8 @@ function held_minimize_total(prob::HELDProblem,phases,β)
         M = [argmax(@view(Y[i,:])) for i in 1:N]
         fgh!,amounts!,vars = held_total(prob,Y,M)
         u = vcat([2*sqrt(Y[i,k]) for (i,k) in vars],lnV)
-        res = Solvers.tr_minimize!(fgh!,u;gtol = prob.tol,maxiter = prob.maxiter)
+        #the gradient is scaled by √Yᵢₖ: a tighter tolerance is needed for the fugacities of a phase with a small amount
+        res = Solvers.tr_minimize!(fgh!,u;gtol = prob.tol*sqrt(minimum(β)),maxiter = prob.maxiter)
         isfinite(res.f) || return nothing
         Y .= amounts!(u)
         lnV .= @view(u[length(vars)+1:end])
@@ -392,7 +391,8 @@ function held_minimize_total(prob::HELDProblem,phases,β)
         [argmax(@view(Y[i,:])) for i in 1:N] == M && break
     end
     βnew = vec(sum(Y,dims = 1))
-    points = Union{HELDPoint,Nothing}[held_point_v(prob,Y[:,k] ./ βnew[k],exp(lnV[k])/βnew[k]) for k in 1:F]
+    #the volume gradient is proportional to the amount of the phase: the volume of a small one is solved again at p
+    points = Union{HELDPoint,Nothing}[held_point(prob,Y[:,k] ./ βnew[k];vol0 = exp(lnV[k])/βnew[k]) for k in 1:F]
     any(isnothing,points) && return nothing
     return HELDPoint[x for x in points],βnew
 end
@@ -492,13 +492,12 @@ end
 function held_refine_step(prob::HELDProblem,phases0,β0,method)
     phases,β = copy(phases0),copy(β0)
     while length(phases) > 1
-        res = held_refine_newton(prob,phases,β,method)
-        if res === nothing
-            res = held_minimize_total(prob,phases,β)
-            res === nothing && return nothing
-            held_refine_traces!(prob,res...)
-        end
+        #the amounts of the traces found by the inner problem can be wrong by orders of magnitude
+        held_refine_traces!(prob,phases,β)
+        res = held_minimize_total(prob,phases,β)
+        res === nothing && return nothing
         phases,β = res
+        held_refine_traces!(prob,phases,β)
         #merge the phases that converged to the same point
         keep = trues(length(β))
         for k in eachindex(β), l in 1:k-1
@@ -519,20 +518,6 @@ function held_refine_step(prob::HELDProblem,phases0,β0,method)
         β ./= sum(β)
     end
     return nothing #a single phase: the feed is unstable, some phase is missing
-end
-
-#neutral systems: Newton's method of gibbs_newton.jl
-function held_refine_newton(prob::HELDProblem,phases,β,method)
-    held_ions(prob) && return nothing
-    model,p,T = prob.model,prob.p,prob.T
-    comps = [max.(x.y,1e-300) for x in phases]
-    vols,β = [x.v for x in phases],copy(β)
-    labels = map(x -> is_vapour(identify_phase(model,p,T,x.y,vol = x.v)) ? :vapour : :liquid,phases)
-    out = multiphase_newton!(model,p,T,prob.y,comps,β,vols,labels;g_abstol = method.HELD_tol/100)
-    (out.converged && all(>(0),β)) || return nothing
-    points = [held_point_v(prob,comps[k],vols[k]) for k in eachindex(β)]
-    any(isnothing,points) && return nothing
-    return HELDPoint[x for x in points],β
 end
 
 #adds to M the minima below the plane μ, returns the lowest distance
