@@ -82,6 +82,28 @@
         @test nphases(Clapeyron.tp_flash2(srk_ll, 1950000.0, 170.0, [0.03, 0.5, 0.47], MichelsenTPFlash(equilibrium = :vle, strict = true))) == 1
     end
 
+    @testset "the remainder of a split start on its stable root" begin
+        #butane/water with kᵢⱼ = 2.0 at 1 bar, 300 K: the stability test labels the feed a liquid and finds a liquid trial
+        #phase rich in water; the remainder, almost pure butane, is a vapour on its stable root. Before, it stayed on its
+        #liquid root: two liquids, with a vapour trial phase at tm ≈ -0.9 against them
+        bw2 = db(PR, ["butane", "water"], [(1, 2) => 2.0])
+        p, T, z = 1e5, 300.0, [0.5, 0.5]
+        for method in (nothing, MichelsenTPFlash(), MichelsenTPFlash(full_tpd = true, strict = true))
+            r = method === nothing ? Clapeyron.tp_flash2(bw2, p, T, z) : Clapeyron.tp_flash2(bw2, p, T, z, method)
+            @test nphases(r) == 2 && r.data.vapour_idx == 2
+            #each phase on its stable volume root
+            @test all(k -> isapprox(r.volumes[k], volume(bw2, p, T, r.compositions[k]), rtol = 1e-6), 1:2)
+            @test lnf_spread(bw2, p, T, r) < LNF_TOL
+        end
+        #ethane/water at 46.1 bar, 303.3 K (Aksenov et al., 2025), near the three-phase line: the remainder of the feed and
+        #the water-rich trial phase is pure ethane with a single volume root. It stays a liquid, and the split ends at the
+        #stable two liquids; as a vapour, it ends at a vapour-liquid split that is not stable
+        c2w = db(PR, ["ethane", "water"])
+        r = Clapeyron.tp_flash2(c2w, 4.6146e6, 303.30, [0.5, 0.5])
+        @test nphases(r) == 2 && r.data.vapour_idx == -1
+        @test lnf_spread(c2w, 4.6146e6, 303.30, r) < LNF_TOL
+    end
+
     @testset "full_tpd: more starts and verification" begin
         #toluene/benzene/water (Lapène et al., 2010), 343 K, 1 atm: two liquids, stable
         ω = [0.262, 0.212, 0.344]

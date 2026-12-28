@@ -365,8 +365,10 @@ The start of a split of the feed z (phase phase_z, volume vz) from a stationary 
 remainder of z and w on the line between them with the lowest Gibbs energy (split_phase_tpd). The liquid is phase x (the
 remainder, if both are liquids); the components kept out of a phase are zero in it. The remainder of a vapour feed and a
 liquid trial phase is the phase of its stable volume root, as in split_phase_tpd: a vapour feed whose single phase is
-more stable on its vapour root than on its liquid root can split into two liquids (not with equilibrium = :vle). Sets x
-and y, returns their phases and volumes, and the Gibbs energy of the start relative to the feed.
+more stable on its vapour root than on its liquid root can split into two liquids (not with equilibrium = :vle). The
+remainder of a liquid feed and a liquid trial phase is a vapour if its stable root is (with :unknown): a liquid feed can
+split into a liquid and a vapour that tpd finds only as the remainder. Sets x and y, returns their phases and volumes,
+and the Gibbs energy of the start relative to the feed.
 =#
 function michelsen_split_start!(x,y,model,p,T,z,w0,phase_z,phase_w,vz,non_inw,equilibrium)
     non_inx,non_iny = non_inw
@@ -380,19 +382,36 @@ function michelsen_split_start!(x,y,model,p,T,z,w0,phase_z,phase_w,vz,non_inw,eq
     vw = volume(model,p,T,w,phase = phase_w)
     split = split_phase_tpd(model,p,T,z,w,phase_z,phase_w,vz,vw)
     (r,ws),(vr,vws) = split.compositions,split.volumes
-    liquid_r = false
+    dg = split.data.g
+    #liquid_r: the remainder of a vapour feed and a liquid trial phase is a liquid; vapour_r: the remainder of a liquid
+    #feed and a liquid trial phase is a vapour (split_phase_tpd evaluated it on its liquid root, not with :lle)
+    liquid_r,vapour_r = false,false
     #(not with constraints: the components kept out of a phase are chosen by the slot of w, x for a liquid trial)
-    if w_in_x && !is_vle(equilibrium) && !(model isa PTFlashWrapper) && !any(non_inx) && !any(non_iny)
-        vr0 = volume(model,p,T,r)
-        if isfinite(vr0) && is_liquid(identify_phase(model,p,T,r,vol = vr0))
-            liquid_r,vr = true,vr0
+    if !(model isa PTFlashWrapper) && !any(non_inx) && !any(non_iny)
+        if w_in_x && !is_vle(equilibrium)
+            vr0 = volume(model,p,T,r)
+            if isfinite(vr0) && is_liquid(identify_phase(model,p,T,r,vol = vr0))
+                liquid_r,vr = true,vr0
+            end
+        elseif is_liquid(phase_z) && is_liquid(phase_w) && is_unknown(equilibrium)
+            #only if the vapour root is a different root, identified as a vapour, with a lower Gibbs energy: a remainder
+            #with a single volume root (a hydrocarbon close to its critical point) or two liquid-like roots stays a liquid
+            vr0 = volume(model,p,T,r,phase = :vapour)
+            if isfinite(vr0) && is_vapour(identify_phase(model,p,T,r,vol = vr0))
+                g_l,_ = modified_gibbs(model,p,T,r,:liquid,vr)
+                g_v,_ = modified_gibbs(model,p,T,r,:vapour,vr0)
+                if g_v < g_l - sqrt(eps(one(g_l)))*(1 + abs(g_l))
+                    vapour_r,vr = true,vr0
+                    dg += split.fractions[1]*(g_v - g_l)
+                end
+            end
         end
     end
     if liquid_r
         x .= r
         y .= ws
         phases,vx,vy = (:liquid,:liquid),vr,vws
-    elseif w_in_x
+    elseif w_in_x || vapour_r
         x .= ws
         y .= r
         phases,vx,vy = (:liquid,:vapour),vws,vr
@@ -412,7 +431,7 @@ function michelsen_split_start!(x,y,model,p,T,z,w0,phase_z,phase_w,vz,non_inw,eq
     w_in_x && !liquid_r && (vy = volume(model,p,T,y,phase = :vapour))
     isfinite(vx) || (vx = volume(model,p,T,x,phase = phases[1]))
     isfinite(vy) || (vy = volume(model,p,T,y,phase = phases[2]))
-    return phases,(vx,vy),split.data.g
+    return phases,(vx,vy),dg
 end
 
 #=
