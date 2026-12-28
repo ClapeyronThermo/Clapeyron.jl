@@ -113,7 +113,11 @@ function michelsen_optimization_obj(model,p,T,z,caches)
 end
 
 
-#updates lnK, returns lnK,volx,voly, gibbs if β !== nothing
+#=
+updates lnK, returns lnK,volx,voly,gibbs (if β !== nothing),lnf_err. lnf_err is the largest difference of ln fᵢ between
+the phases x and y, |lnKᵢ - ln(yᵢ/xᵢ)| with the updated lnK, over the components present in both phases and allowed in
+both.
+=#
 function update_K!(lnK,model,p,T,x,y,z,β,vols,phases,non_inw,dlnϕ_cache = nothing)
     volx,voly = vols
     phasex,phasey = phases
@@ -144,7 +148,14 @@ function update_K!(lnK,model,p,T,x,y,z,β,vols,phases,non_inw,dlnϕ_cache = noth
         gibbs = gibbs/gibbs
     end
 
-    return lnK,volx,voly,gibbs
+    lnf_err = zero(eltype(lnK))
+    for i in eachindex(lnK)
+        xi,yi = x[i],y[i]
+        if xi > 0 && yi > 0 && !non_inx[i] && !non_iny[i]
+            lnf_err = max(lnf_err,abs(lnK[i] - log(yi/xi)))
+        end
+    end
+    return lnK,volx,voly,gibbs,lnf_err
 end
 
 #updates x,y after a sucessful rachford rice procedure

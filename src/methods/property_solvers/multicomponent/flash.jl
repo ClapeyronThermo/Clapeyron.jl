@@ -154,6 +154,16 @@ function FlashResult(x::FlashResult,g = nothing;sort = true,vapour_phase_index =
     return FlashResult(data.p,data.T,comps,β,volumes,_g;sort,vapour_phase_index,solid_phase_index)
 end
 
+#=
+The result in the number type TT: compositions Vector{Vector{TT}}, fractions and volumes Vector{TT}, FlashData{TT}. A
+flash whose volumes or Gibbs energy are not inferred gets a concrete return type this way.
+=#
+function typed_flash_result(::Type{TT},r::FlashResult) where TT
+    d = r.data
+    comps = Vector{TT}[xi for xi in r.compositions]
+    return FlashResult(comps,collect(TT,r.fractions),collect(TT,r.volumes),FlashData{TT}(d.p,d.T,d.g,d.vapour_idx,d.solid_idx))
+end
+
 #constructor for single phase
 function FlashResult(model::EoSModel,p::Number,T::Number,z;phase = :unknown)
     ∑z = sum(z)
