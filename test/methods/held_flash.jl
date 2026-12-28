@@ -21,6 +21,27 @@
 
     pr = PR(["methane","butane"])
 
+    @testset "derivatives of the objectives" begin
+        #the search can cross zero in the amount variables αᵢ = 2√Wᵢ
+        function check_derivatives(fgh!,u)
+            n,h = length(u),1e-5
+            e(i) = h .* (1:n .== i)
+            grad(v) = (g = zeros(n); fgh!(g,zeros(n,n),v); g)
+            g,H = zeros(n),zeros(n,n)
+            @test fgh!(g,H,u) ≈ fgh!(nothing,nothing,u)
+            @test g ≈ [(fgh!(nothing,nothing,u + e(i)) - fgh!(nothing,nothing,u - e(i)))/2h for i in 1:n] rtol = 1e-6
+            @test H ≈ reduce(hcat,[(grad(u + e(i)) - grad(u - e(i))) ./ 2h for i in 1:n]) rtol = 1e-6
+        end
+        prob = Clapeyron.HELDProblem(pr,20e5,300.0,[0.5,0.5],HELDTPFlash())
+        inner! = Clapeyron.held_inner(prob,[-1.0,-2.0])
+        total!,_,vars = Clapeyron.held_total(prob,[0.05 0.45; 0.4 0.1],[2,1])
+        @test vars == [(1,1),(2,2)]
+        for s1 in (-1,1), s2 in (-1,1)
+            check_derivatives(inner!,[1.1*s1,0.9*s2,log(2e-3)])
+            check_derivatives(total!,[0.45*s1,0.63*s2,log(6e-5),log(6e-4)])
+        end
+    end
+
     @testset "binary VLE, single phases" begin
         res = held_check(pr,20e5,300.0,[0.5,0.5],2)
         @test res.compositions[1] ≈ [0.09523568475308579,0.9047643152469143] rtol = 1e-6

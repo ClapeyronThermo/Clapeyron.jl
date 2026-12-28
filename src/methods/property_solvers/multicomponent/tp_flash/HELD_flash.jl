@@ -169,6 +169,8 @@ Inner problem at the multipliers μ: with W the amounts and S = ΣW,
     F(α,ln V) = Φ(W,V) - μ⋅W + S ln S - S + 1,  αᵢ = 2√Wᵢ
 
 At a stationary point, the distance of the phase to the plane μ is D = -ln S, and F = 1 - S.
+F is even in α and the search can cross α = 0: dW/dα = α/2 has the sign of α. The floor of W does not need its own
+derivative, α/2 is about 1e-100 there.
 =#
 function held_inner(prob::HELDProblem,μ)
     N = length(μ)
@@ -184,13 +186,13 @@ function held_inner(prob::HELDProblem,μ)
             g[i] += log(S) - μ[i]
         end
         for j in 1:N, i in 1:N
-            H[i,j] = sqrt(W[i])*sqrt(W[j])*(H[i,j] + 1/S)
+            H[i,j] = u[i]*u[j]/4*(H[i,j] + 1/S)
         end
         for i in 1:N
             H[i,i] += g[i]/2
-            H[i,N+1] *= sqrt(W[i])
+            H[i,N+1] *= u[i]/2
             H[N+1,i] = H[i,N+1]
-            g[i] *= sqrt(W[i])
+            g[i] *= u[i]/2
         end
         return F
     end
@@ -319,8 +321,58 @@ end
 
 #=
 Total Gibbs energy of the phases in the amounts and volumes, with the mole balance eliminated in the phase M[i] that
-holds most of each component. Variables: αᵢₖ = 2√yᵢₖ, k ≠ M[i], and ln Vₖ.
+holds most of each component. Variables: αᵢₖ = 2√yᵢₖ, k ≠ M[i] (the pairs in vars), and ln Vₖ.
 =#
+function held_total(prob::HELDProblem,Y0,M)
+    N,F = size(Y0)
+    vars = [(i,k) for i in 1:N for k in 1:F if k != M[i]]
+    nv = length(vars)
+    Y = copy(Y0)
+    gk,Hk = [zeros(N+1) for _ in 1:F],[zeros(N+1,N+1) for _ in 1:F]
+    function amounts!(u)
+        for (a,(i,k)) in pairs(vars)
+            Y[i,k] = max(u[a]*u[a]/4,HELD_WMIN)
+        end
+        for i in 1:N
+            Y[i,M[i]] = prob.y[i] - sum(Y[i,k] for k in 1:F if k != M[i];init = 0.0)
+        end
+        return Y
+    end
+    function fgh!(g,H,u)
+        amounts!(u)
+        all(>(0),Y) || return NaN
+        G = 0.0
+        for k in 1:F
+            G += held_energy!(g === nothing ? nothing : gk[k],Hk[k],prob,@view(Y[:,k]),u[nv+k])
+        end
+        (g === nothing || !isfinite(G)) && return G
+        H .= 0
+        for (a,(i,k)) in pairs(vars)
+            m,da = M[i],u[a]/2 #da: dYᵢₖ/dαᵢₖ, with the sign of α
+            di = gk[k][i] - gk[m][i]
+            g[a] = da*di
+            for (b,(j,l)) in pairs(vars)
+                mj,h = M[j],0.0
+                k == l && (h += Hk[k][i,j])
+                k == mj && (h -= Hk[k][i,j])
+                m == l && (h -= Hk[m][i,j])
+                m == mj && (h += Hk[m][i,j])
+                H[a,b] = da*u[b]/2*h
+            end
+            H[a,a] += di/2
+            H[a,nv+k] += da*Hk[k][i,N+1]
+            H[a,nv+m] -= da*Hk[m][i,N+1]
+            H[nv+k,a],H[nv+m,a] = H[a,nv+k],H[a,nv+m]
+        end
+        for k in 1:F
+            g[nv+k] = gk[k][N+1]
+            H[nv+k,nv+k] = Hk[k][N+1,N+1]
+        end
+        return G
+    end
+    return fgh!,amounts!,vars
+end
+
 function held_minimize_total(prob::HELDProblem,phases,β)
     N,F = length(prob.y),length(phases)
     Y = reduce(hcat,[max.(β[k] .* phases[k].y,HELD_WMIN) for k in 1:F])
@@ -328,58 +380,14 @@ function held_minimize_total(prob::HELDProblem,phases,β)
         Y[i,:] .*= prob.y[i]/sum(@view(Y[i,:]))
     end
     lnV = [log(phases[k].v*sum(@view(Y[:,k]))) for k in 1:F]
-    gk,Hk = [zeros(N+1) for _ in 1:F],[zeros(N+1,N+1) for _ in 1:F]
     for _ in 1:5
         M = [argmax(@view(Y[i,:])) for i in 1:N]
-        vars = [(i,k) for i in 1:N for k in 1:F if k != M[i]]
-        nv = length(vars)
-        Yt = copy(Y)
-        function amounts!(u)
-            for (a,(i,k)) in pairs(vars)
-                Yt[i,k] = max(u[a]*u[a]/4,HELD_WMIN)
-            end
-            for i in 1:N
-                Yt[i,M[i]] = prob.y[i] - sum(Yt[i,k] for k in 1:F if k != M[i];init = 0.0)
-            end
-            return Yt
-        end
-        function fgh!(g,H,u)
-            amounts!(u)
-            all(>(0),Yt) || return NaN
-            G = 0.0
-            for k in 1:F
-                G += held_energy!(g === nothing ? nothing : gk[k],Hk[k],prob,@view(Yt[:,k]),u[nv+k])
-            end
-            (g === nothing || !isfinite(G)) && return G
-            H .= 0
-            for (a,(i,k)) in pairs(vars)
-                m,sa = M[i],sqrt(Yt[i,k])
-                di = gk[k][i] - gk[m][i]
-                g[a] = sa*di
-                for (b,(j,l)) in pairs(vars)
-                    mj,h = M[j],0.0
-                    k == l && (h += Hk[k][i,j])
-                    k == mj && (h -= Hk[k][i,j])
-                    m == l && (h -= Hk[m][i,j])
-                    m == mj && (h += Hk[m][i,j])
-                    H[a,b] = sa*sqrt(Yt[j,l])*h
-                end
-                H[a,a] += di/2
-                H[a,nv+k] += sa*Hk[k][i,N+1]
-                H[a,nv+m] -= sa*Hk[m][i,N+1]
-                H[nv+k,a],H[nv+m,a] = H[a,nv+k],H[a,nv+m]
-            end
-            for k in 1:F
-                g[nv+k] = gk[k][N+1]
-                H[nv+k,nv+k] = Hk[k][N+1,N+1]
-            end
-            return G
-        end
+        fgh!,amounts!,vars = held_total(prob,Y,M)
         u = vcat([2*sqrt(Y[i,k]) for (i,k) in vars],lnV)
         res = Solvers.tr_minimize!(fgh!,u;gtol = prob.tol,maxiter = prob.maxiter)
         isfinite(res.f) || return nothing
         Y .= amounts!(u)
-        lnV .= @view(u[nv+1:end])
+        lnV .= @view(u[length(vars)+1:end])
         #a different phase can now hold most of a component: the balance is closed again
         [argmax(@view(Y[i,:])) for i in 1:N] == M && break
     end
