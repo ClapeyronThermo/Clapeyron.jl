@@ -1,4 +1,7 @@
-function tp_flash_michelsen(model_full::ESElectrolyteModel, p, T, z_full, method = MichelsenTPFlash(),reduced = false, equilibrium = method.equilibrium)
+#explicit-solvent electrolytes keep their own procedure, which solves the split together with the electrostatic potential
+tp_flash_impl(model::ESElectrolyteModel,p,T,z,method::MichelsenTPFlash) = tp_flash_impl_michelsen(model,p,T,z,method)
+
+function tp_flash_michelsen(model_full::ESElectrolyteModel, p, T, z_full, method = MichelsenTPFlash(),reduced = false, equilibrium = method.equilibrium, cache = nothing)
 
     K0 = method.K0
     x0 = method.x0
@@ -66,7 +69,7 @@ function tp_flash_michelsen(model_full::ESElectrolyteModel, p, T, z_full, method
     K̄,lnK̄ = similar(x),similar(x)
     #RR holds a reference to K̄, z, non_inx and non_iny. K̄ must always be updated in-place.
     RR = RachfordRice.RachfordRiceResidual(K̄,z,non_inx,non_iny)
-    dlnϕ_cache = ∂lnϕ_cache(model, p, T, x, Val{false}())
+    dlnϕ_cache = cache === nothing ? ∂lnϕ_cache(model, p, T, x, Val{false}()) : cache
     _0,_1 = zero(TT),one(TT)
     if !isnothing(K0)
         #K0 should be the same size as the input model

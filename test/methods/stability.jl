@@ -122,4 +122,15 @@
         lnφ = log.(fugacity_coefficient(model, pb, Tb, wt[1]; phase = phase_w[1]))
         @test maximum(abs.(log.(wt[1]) .+ lnφ .- d .- tt[1])) < 1e-20
     end
+
+    @testset "tpd: stationary point in TPDData" begin
+        srk3 = SRK(["methane", "carbon dioxide", "hydrogen sulfide"])
+        Clapeyron.set_k!(srk3, [0 0.0933 0.0823; 0.0933 0 0.0989; 0.0823 0.0989 0])
+        t = Clapeyron.tpd2(srk3, 5877e3, 294.0, [0.5, 0.1, 0.4])
+        @test t.data.stationary !== t.data.z_bulk && t.data.stationary_phase == :liquid
+        @test eltype(t.data.stationary) == eltype(t.data.z_bulk)
+        t0 = Clapeyron.tpd2(PR(["methane", "ethane", "propane"]), 100e5, 700.0, [0.3, 0.4, 0.3])
+        @test t0.data.stationary === t0.data.z_bulk
+        @test fieldnames(typeof(t0)) == (:compositions, :tpd, :volumes, :phases, :data)
+    end
 end
