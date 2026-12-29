@@ -11,6 +11,8 @@
 
 ## Bug fixes
 
+- `GCMSABorn` (`SAFTgammaEMie`): the MSA and Born terms count all the charged groups of a component. Before, a group present more than once in a component was counted once.
+- `LS`: the bead densities are summed over all components (before, only the last component was used), and the charge-induced chain term uses the number of bonds with neutral beads.
 - `MichelsenTPFlash`: where the Wilson K-values are a poor start (liquid-liquid splits of hydrocarbon/water and acid-gas mixtures, near-critical states), the stability test finds splits that were returned as one phase, as an unstable split or as `NaN`.
 - `MichelsenTPFlash`, `RRTPFlash`: the volume of the incipient phase of a single-phase result is its molar volume at its normalized composition (#722).
 - Database: fixed wrong entries in `critical.csv`, `molarmass.csv`, `ReidIdeal.csv`, `PSRK_unlike.csv`, `CPA_like.csv`, `WalkerIdeal.csv`, `tcRK_single.csv`, `tcPR_single.csv` and several SAFT files. `tcRK` no longer uses the placeholder `-123` as volume shift for 121 components. The `tcPR` parameters of 3-nonanone and hexatriacontane were swapped.

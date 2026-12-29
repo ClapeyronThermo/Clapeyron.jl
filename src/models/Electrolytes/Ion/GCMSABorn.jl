@@ -128,6 +128,7 @@ function a_res(model::GCMSABornModel, V, T, z, iondata)
 end
 
 function a_msa(model::GCMSABornModel, V, T, z, iondata)
+    ng = model.groups.n_flattenedgroups #number of groups of each type in each component
     _,_, ϵ_r = iondata
     σ = model.params.gc_sigma.values
     Z = model.params.charge.values
@@ -143,7 +144,7 @@ function a_msa(model::GCMSABornModel, V, T, z, iondata)
         for k ∈ @groups(i)
             Zk = Z[k]
             if !iszero(Zk)
-                σk,zi = σ[k],z[i]
+                σk,zi = σ[k],z[i]*ng[i][k]
                 Γσp1 = Γ*σk+1
                 σk3 = σk*σk*σk
                 ∑1 += zi*σk3 #sum(zg[i]*σ[i]^3 for i ∈ iions)
@@ -162,6 +163,7 @@ function a_msa(model::GCMSABornModel, V, T, z, iondata)
 end
 
 function screening_length(model::GCMSABornModel, V, T, z, iondata)
+    ng = model.groups.n_flattenedgroups #number of groups of each type in each component
     _, _, ϵ_r = iondata
     ∑z = sum(z)
     Z = model.params.charge.values
@@ -173,7 +175,7 @@ function screening_length(model::GCMSABornModel, V, T, z, iondata)
         for k ∈ @groups(i)
             Zk = Z[k]
             if !iszero(Zk)
-                σk,zi = σ[k],z[i]
+                σk,zi = σ[k],z[i]*ng[i][k]
                 σk3 = σk*σk*σk
                 ∑1 += zi*σk3 #sum(zg[i]*σ[i]^3 for i ∈ iions)
                 ∑2 += zi*Zk*Zk #sum(zg[i]*Z[i]^2 for i ∈ iions)
@@ -191,7 +193,7 @@ function screening_length(model::GCMSABornModel, V, T, z, iondata)
             for k ∈ @groups(i)
                 Zk = Z[k]
                 if !iszero(Zk)
-                    σk,zi = σ[k],z[i]
+                    σk,zi = σ[k],z[i]*ng[i][k]
                     σΓold_p1 = σk*Γold+1
                     σk3 = σk*σk*σk
                     ∑3 += zi*σk3/σΓold_p1 #sum(zg[i]*σ[i]^3/(1+Γold*σ[i]) for i ∈ iions)
@@ -211,7 +213,7 @@ function screening_length(model::GCMSABornModel, V, T, z, iondata)
                 if Zk != 0
                     σk = σ[k]
                     Qk = (Zk-σk*σk*Pn*(π/(2Δ)))/(1+Γold*σk)
-                    ∑Q2x += z[i]*Qk*Qk
+                    ∑Q2x += z[i]*ng[i][k]*Qk*Qk
                 end
             end
         end
@@ -224,7 +226,7 @@ function screening_length(model::GCMSABornModel, V, T, z, iondata)
 end
 
 function a_born(model::GCMSABornModel, V, T, z, iondata) 
-    v = model.groups.n_flattenedgroups
+    ng = model.groups.n_flattenedgroups #number of groups of each type in each component
     ∑z = sum(z)
     _, σ, ϵ_r = iondata
     σ_born = model.params.gc_sigma_born.values
@@ -236,7 +238,7 @@ function a_born(model::GCMSABornModel, V, T, z, iondata)
         for k ∈ @groups(i)
         Zk = Z[k]
             if !iszero(Zk)
-                σk,zi = σ_born[k],z[i]
+                σk,zi = σ_born[k],z[i]*ng[i][k]
                 _∑1 += zi*Zk^2/σk
             end
         end
@@ -248,6 +250,8 @@ function a_born(model::GCMSABornModel, V, T, z, iondata)
 end
 
 function debye_length(model::GCMSABornModel, V, T, z, ϵ_r = dielectric_constant(model,V,T,z))
+    ng = model.groups.n_flattenedgroups #number of groups of each type in each component
+    Z = model.params.charge.values
     ∑z = sum(z)
     ρ = N_A*∑z/V
     ∑1 = zero(Base.promote_eltype(model,V,T,z))
@@ -255,8 +259,7 @@ function debye_length(model::GCMSABornModel, V, T, z, ϵ_r = dielectric_constant
         for k ∈ @groups(i)
             Zk = Z[k]
             if !iszero(Zk)
-                σk,zi = σ[k],z[i]
-                σk3 = σk*σk*σk
+                zi = z[i]*ng[i][k]
                 ∑1 += zi*Zk*Zk #sum(zg[i]*Z[i]^2 for i ∈ iions)
             end
         end

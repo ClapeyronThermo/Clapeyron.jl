@@ -102,12 +102,34 @@
         
         model = SAFTgammaEMie(["water"],["calcium","chloride"]) #issue 349
         @test model isa EoSModel
+
+        #each charged group counts: one ion with two charged groups is equivalent to two ions with one
+        ion1 = GCMSABorn([("water",["H2O"=>1])],[("ion1",["CH2"=>1,"COO-"=>1]),("sodium",["Na+"=>1])])
+        ion2 = GCMSABorn([("water",["H2O"=>1])],[("ion2",["CH2"=>2,"COO-"=>2]),("sodium",["Na+"=>1])])
+        z1,z2 = [0.9,0.02,0.02],[0.9,0.01,0.02]
+        iondata = (nothing,nothing,78.0)
+        for f in (Clapeyron.a_msa,Clapeyron.a_born)
+            @test f(ion2,1.8e-5,T,z2,iondata)*sum(z2) ≈ f(ion1,1.8e-5,T,z1,iondata)*sum(z1) rtol = 1e-10
+        end
+        @test Clapeyron.debye_length(ion2,1.8e-5,T,z2,78.0) ≈ Clapeyron.debye_length(1.8e-5,T,z1,78.0,[0,-1,1]) rtol = 1e-10
     end
 
     @testset "Liquid State Theory" begin
         model = LS([("polymer", ["+"=>10, "-"=>10], [("+","-")=>1, ("+","+")=>4, ("-","-")=>4]),
                    ("counterion", ["-"=>1], [])])
-        @test Clapeyron.a_res(model,0.03,300.0,[0.5,0.5]) ≈ -1.5683657474962023 rtol = 1e-6
+        @test Clapeyron.a_res(model,0.03,300.0,[0.5,0.5]) ≈ -8.153928607875386 rtol = 1e-6
+
+        #the order of the components does not matter
+        chain,cation,anion = ("chain",["-"=>10],[("-","-")=>9]),("cation",["+"=>1],[]),("anion",["-"=>1],[])
+        @test Clapeyron.a_res(LS([chain,cation,anion]),1e-3,T,[0.01,0.15,0.05]) ≈ Clapeyron.a_res(LS([anion,cation,chain]),1e-3,T,[0.05,0.15,0.01]) rtol = 1e-10
+
+        #without bonds between charged beads, the bonds do not contribute to the ion term
+        alternating = LSIon([("chain",["-"=>5,"0"=>5],[("-","0")=>9]),cation])
+        blocky = LSIon([("chain",["-"=>5,"0"=>5],[("-","-")=>4,("0","0")=>4,("-","0")=>1]),cation])
+        a_alternating = Clapeyron.a_res(alternating,1e-3,T,[0.01,0.05])*0.06
+        a_free = Clapeyron.a_res(LSIon([anion,cation]),1e-3,T,[0.05,0.05])*0.1
+        @test a_alternating ≈ a_free rtol = 1e-10
+        @test Clapeyron.a_res(blocky,1e-3,T,[0.01,0.05])*0.06 < a_alternating
     end
 
     @printline

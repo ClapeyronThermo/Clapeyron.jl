@@ -158,13 +158,13 @@ Reduced per-group number densities `ρ★[k] = N_A Σ_c z[c] n_flattenedgroups[c
 """
 function ls_group_densities(groups::GroupParam, V, z)
     TT = Base.promote_eltype(groups,V,z)
-    ρ = similar(z,TT,length(groups.n_flattenedgroups[1]))
+    ρ = fill!(similar(z,TT,length(groups.n_flattenedgroups[1])),zero(TT))
     η = N_A * LS_SIGMA^3 / V
     for c in 1:length(z)
         zc = z[c]
         nc = groups.n_flattenedgroups[c]
         for k in 1:length(ρ)
-            ρ[k] = zc * nc[k] * η
+            ρ[k] += zc * nc[k] * η
         end
     end
     return ρ
@@ -288,7 +288,7 @@ function a_res(model::LSIon, V, T, z, ρ★ = @f(data))
     Z = model.params.Z.values
     N = model.params.N.values
     Npm = model.params.Npm.values
-    Nnc = model.params.Npm.values
+    Nnc = model.params.Nnc.values
 
     ϵr = dielectric_constant(model.RSPmodel, 1.0, T, z)
     lB = e_c^2 / (4π * ϵ_0 * ϵr * LS_SIGMA * k_B * T)

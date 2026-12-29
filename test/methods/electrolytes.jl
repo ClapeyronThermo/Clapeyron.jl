@@ -32,7 +32,7 @@ kappa_649(z) = Clapeyron.debye_length(1.8e-5, 298.15, z, eps_r_649(z), [0.0, 1.0
     @testset "critical points" begin
         model = LS([("polymer", ["+"=>10, "-"=>10], [("+","-")=>1, ("+","+")=>4, ("-","-")=>4]),
                    ("counterion", ["-"=>1], [])])
-        @test Clapeyron.mechanical_critical_point(model,[0.11,0.89])[1] ≈ 200.5532703978757 rtol = 1e-6
+        @test Clapeyron.mechanical_critical_point(model,[0.11,0.89])[1] ≈ 277.96641597876305 rtol = 1e-6
         
     end
 
