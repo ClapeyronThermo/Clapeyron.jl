@@ -174,6 +174,36 @@ end
         end
     end
 
+    @testset "trust region with bounds" begin
+        function rosenbrock!(g,H,x)
+            a,b = x
+            if g !== nothing
+                g .= (-2*(1 - a) - 400*a*(b - a^2),200*(b - a^2))
+                H .= [2 - 400*(b - 3*a^2) -400*a; -400*a 200]
+            end
+            return (1 - a)^2 + 100*(b - a^2)^2
+        end
+        res = Clapeyron.Solvers.tr_minimize!(rosenbrock!,[-1.2,1.0];gtol = 1e-10)
+        @test res.converged
+        @test res.x ≈ [1.0,1.0]
+        #a minimum on a bound
+        res = Clapeyron.Solvers.tr_minimize!(rosenbrock!,[-1.2,1.0],[-2.0,-2.0],[0.5,2.0];gtol = 1e-10)
+        @test res.converged
+        @test res.x ≈ [0.5,0.25]
+        #saddle point next to the start, and a domain that is not a box
+        function double_well!(g,H,x)
+            x[1] > 2 && return NaN
+            if g !== nothing
+                g .= (x[1]^3 - x[1],x[2])
+                H .= [3*x[1]^2 - 1 0; 0 1]
+            end
+            return x[1]^4/4 - x[1]^2/2 + x[2]^2/2
+        end
+        res = Clapeyron.Solvers.tr_minimize!(double_well!,[1e-3,1.0];gtol = 1e-10,Δ0 = 5.0)
+        @test res.converged
+        @test abs(res.x[1]) ≈ 1.0
+    end
+
     @testset "optimize" begin
         xs = [1/3,1/9] #solution
         x1 = opt_test(3.0)
