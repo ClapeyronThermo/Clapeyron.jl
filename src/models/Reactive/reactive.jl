@@ -22,6 +22,8 @@ Reactive system, where the equilibrium constants are calculated from ideal gas f
 - `Hf`: Single Parameter (`Float64`) - Ideal gas enthalpy of formation at 298.15 K, 1 bar `[J·mol⁻¹]`
 - `Sf`: Single Parameter (`Float64`) - Ideal gas absolute entropy at 298.15 K, 1 bar `[J·mol⁻¹·K⁻¹]`
 
+The formation properties are only required for species that take part in a reaction.
+
 ## Description
 Each reaction is a list of `species => coefficient` pairs, with negative coefficients for the reactants.
 `model` has to have the same components as the reactive model, in the same order.
@@ -42,7 +44,8 @@ function ReactiveModel(_components, reactions::Vector;
                        verbose=false)
     components = format_components(_components)
     ν = reaction_stoichiometry(components,reactions,model)
-    params = getparams(components, ["properties/formation.csv"]; userlocations = userlocations, verbose = verbose)
+    params = getparams(components, ["properties/formation.csv"]; userlocations = userlocations, ignore_missing_singleparams = ["Hf","Sf"], verbose = verbose)
+    check_formation_params(params,("Hf","Sf"),components,ν)
     packagedparams = ReactiveParams{Float64}(params["Hf"],params["Sf"])
     return ReactiveModel(components,reactions,packagedparams,model,ν)
 end
@@ -87,6 +90,16 @@ function reaction_stoichiometry(components,reactions,eosmodel)
     end
     rank(ν) == length(reactions) || throw(ArgumentError("the reactions are not linearly independent."))
     return ν
+end
+
+#the formation properties are only needed for the species that react.
+function check_formation_params(params,names,components,ν)
+    for name in names, i in eachindex(components)
+        all(iszero,@view ν[i,:]) && continue
+        if !haskey(params,name) || params[name].ismissingvalues[i]
+            throw(ArgumentError("missing formation property \"$name\" for \"$(components[i])\", that takes part in a reaction."))
+        end
+    end
 end
 
 function show_reactions(io::IO,model::ReactiveEoSModel)

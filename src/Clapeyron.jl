@@ -329,6 +329,7 @@ include("models/Reactive/reactive_aq.jl")
 include("methods/property_solvers/reactive/standard_state.jl")
 include("methods/property_solvers/reactive/solver.jl")
 include("methods/property_solvers/reactive/reactive.jl")
+include("methods/property_solvers/reactive/reactive_multiphase.jl")
 include("methods/property_solvers/reactive/reactive_flash.jl")
 
 include("estimation/estimation.jl")

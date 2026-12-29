@@ -121,6 +121,12 @@ function update_phase!(prob::ReactiveProblem,ph::ReactivePhase,frozen = false)
         end
         vol0 = isfinite(ph.v) && ph.v > 0 ? ph.v*∑n : nothing
         lnϕ,∂lnϕ,_,v = ∂lnϕ∂n∂P(prob.model,prob.p,prob.T,ph.n,ph.cache;phase = ph.phase,vol0 = vol0)
+        if !isfinite(v) && vol0 !== nothing
+            #the composition can change a lot in one step, and then the previous volume is a bad initial point.
+            is_dense = ph.v < 0.5*Rgas(prob.model)*prob.T/prob.p
+            phase = ph.phase === :unknown && is_dense ? :liquid : ph.phase
+            lnϕ,∂lnϕ,_,v = ∂lnϕ∂n∂P(prob.model,prob.p,prob.T,ph.n,ph.cache;phase = phase)
+        end
         ph.lnϕ .= lnϕ
         ph.∂lnϕ .= ∂lnϕ
         ph.v = v/∑n

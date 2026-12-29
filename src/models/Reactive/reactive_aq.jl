@@ -22,6 +22,8 @@ Reactive system in water, where the equilibrium constants are calculated from aq
 - `Gf`: Single Parameter (`Float64`) - Aqueous Gibbs energy of formation at 298.15 K, 1 bar `[J·mol⁻¹]`
 - `Hf`: Single Parameter (`Float64`) - Aqueous enthalpy of formation at 298.15 K, 1 bar `[J·mol⁻¹]`
 
+The formation properties are only required for species that take part in a reaction.
+
 ## Description
 Each reaction is a list of `species => coefficient` pairs, with negative coefficients for the reactants.
 `model` has to have the same components as the reactive model, in the same order.
@@ -43,7 +45,8 @@ function ReactiveAqModel(_components, reactions::Vector;
     components = format_components(_components)
     "water" in components || throw(ArgumentError("ReactiveAqModel requires water as a component."))
     ν = reaction_stoichiometry(components,reactions,model)
-    params = getparams(components, ["properties/formation_aqueous.csv"]; userlocations = userlocations, verbose = verbose)
+    params = getparams(components, ["properties/formation_aqueous.csv"]; userlocations = userlocations, ignore_missing_singleparams = ["Gf","Hf"], verbose = verbose)
+    check_formation_params(params,("Gf","Hf"),components,ν)
     packagedparams = ReactiveAqParams{Float64}(params["Gf"],params["Hf"])
     return ReactiveAqModel(components,reactions,packagedparams,model,ν)
 end

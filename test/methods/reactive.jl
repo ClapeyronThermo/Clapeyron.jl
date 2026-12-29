@@ -85,6 +85,80 @@
         @test_throws ArgumentError Clapeyron.tp_flash2(carbonated,p,T,[0.9,0.1,0.01,0.0,0.0])
     end
 
+    @testset "carbonates" begin
+        comps = ["water","carbon dioxide","hydronium","hydroxide","bicarbonate","carbonate","sodium"]
+        reactions = [autoionization,
+                    ("carbon dioxide"=>-1,"water"=>-2,"bicarbonate"=>1,"hydronium"=>1),
+                    ("bicarbonate"=>-1,"water"=>-1,"carbonate"=>1,"hydronium"=>1)]
+        carbonates = ReactiveAqModel(comps,reactions;model = SAFTVREMie(comps[1:2],comps[3:end]))
+        #pKa of carbonic acid: 6.35, 10.33
+        @test -log10.(Clapeyron.ideal_Keq(carbonates,T)) ≈ [13.995,6.366,10.329] atol = 0.01
+        #2 NaOH per CO2: carbonate is the main species
+        n = equilibrate(carbonates,p,T,[55.508,0.01,0.0,0.02,0.0,0.0,0.02];phase = :liquid)
+        @test reaction_error(carbonates,p,T,n;phase = :liquid) < 1e-6
+        @test n[2] + n[5] + n[6] ≈ 0.01
+        @test n[6] > 0.8*0.01
+        #flash with dilute and concentrated electrolytes
+        for (p,NaOH) in ((1e5,1.0),(2e6,0.01),(4e6,0.01),(6e6,1.0))
+            result = Clapeyron.tp_flash2(carbonates,p,T,[55.508,5.0,0.0,NaOH,0.0,0.0,NaOH])
+            @test Clapeyron.numphases(result,true) == 2
+            @test reaction_error(carbonates,p,T,result.compositions[1];phase = :liquid) < 1e-6
+            n = sum(result.compositions .* result.fractions)
+            @test n[2] + n[5] + n[6] ≈ 5.0
+            @test n[3] + n[7] ≈ n[4] + n[5] + 2*n[6]
+        end
+    end
+
+    @testset "multiphase electrolytes" begin
+        solvents,ions = ["water","hexane","carbon dioxide"],["hydronium","hydroxide","bicarbonate","carbonate"]
+        reactions = [autoionization,
+                    ("carbon dioxide"=>-1,"water"=>-2,"bicarbonate"=>1,"hydronium"=>1),
+                    ("bicarbonate"=>-1,"water"=>-1,"carbonate"=>1,"hydronium"=>1)]
+        eosmodel = SAFTVREMie(solvents,ions;RSPmodel = ConstRSP)
+        #hexane does not react, so its formation properties are not needed
+        oil = ReactiveAqModel([solvents;ions],reactions;model = eosmodel)
+        #but they are needed for the species that react
+        @test_throws ArgumentError ReactiveAqModel([solvents;ions],[("hexane"=>-1,"carbon dioxide"=>1)];model = eosmodel)
+
+        Z = Clapeyron.component_charges(eosmodel)
+        #number of phases found without initial guesses: VLLE, LLE
+        for (p,CO2,np) in ((1e6,0.3,3),(3e6,0.3,3),(5e6,0.3,2),(1e6,0.01,2))
+            n0 = [0.8,0.2,CO2,0.0,0.0,0.0,0.0]
+            result = Clapeyron.tp_flash2(oil,p,T,n0)
+            @test Clapeyron.numphases(result,true) == np
+            @test issorted(result.volumes)
+            @test (result.data.vapour_idx > 0) == (np == 3)
+            lnf = map(result.compositions,result.volumes) do x,v
+                first(Clapeyron.lnϕ(eosmodel,p,T,x;vol = v)) .+ log.(x)
+            end
+            for (x,lnfx) in zip(result.compositions,lnf)
+                @test abs(dot(Z,x)) < 1e-12
+                #equal electrochemical potentials
+                Δ = lnfx .- lnf[1]
+                ψ = dot(Z,Δ)/dot(Z,Z)
+                @test maximum(abs,Δ .- ψ .* Z) < 1e-6
+            end
+            @test reaction_error(oil,p,T,result.compositions[1];phase = :liquid) < 1e-6
+            n = sum(result.compositions .* result.fractions)
+            @test n[3] + n[6] + n[7] ≈ CO2
+            @test n[2] ≈ 0.2
+        end
+
+        #the two phase methods can still be used, and only consider the phases requested.
+        result = Clapeyron.tp_flash2(oil,1e6,T,[0.8,0.2,0.01,0.0,0.0,0.0,0.0],MichelsenTPFlash(equilibrium = :lle))
+        @test Clapeyron.numphases(result,true) == 2
+        carbonated = ReactiveAqModel([solvents[[1,3]];ions],reactions;model = SAFTVREMie(solvents[[1,3]],ions))
+        n0 = [0.9,0.1,0.0,0.0,0.0,0.0]
+        result = Clapeyron.tp_flash2(carbonated,1e6,T,n0)
+        result2 = Clapeyron.tp_flash2(carbonated,1e6,T,n0,MichelsenTPFlash(equilibrium = :vle))
+        @test result.compositions[1] ≈ result2.compositions[1] rtol = 1e-6
+        @test result.fractions ≈ result2.fractions rtol = 1e-6
+        #only vapour
+        result = Clapeyron.tp_flash2(carbonated,p,420.0,n0)
+        @test Clapeyron.numphases(result,true) == 1
+        @test result.data.vapour_idx == 1
+    end
+
     @testset "reactive flash" begin
         for T in (298.15,346.0) #LLE, VLE
             result = Clapeyron.tp_flash2(pcsaft,p,T,reactants)

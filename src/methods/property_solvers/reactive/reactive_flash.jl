@@ -1,5 +1,5 @@
 #=
-Reactive flash. Two steps are repeated until the phases do not change:
+Reactive flash, for a phase split method that does not consider reactions. Two steps are repeated until the phases do not change:
 1. a (non-reactive) flash of the current amounts, to find which phases are stable.
 2. a Newton solver for the reaction and phase equilibrium of those phases, at the same time.
 
@@ -9,8 +9,7 @@ At constant p and T, the Gibbs energy after a flash is a convex function of the 
 function init_preferred_method(method::typeof(tp_flash),model::ReactiveEoSModel,kwargs)
     eosmodel = model.eosmodel
     if length(kwargs) == 0
-        is_electrolyte(eosmodel) && return MichelsenTPFlash(equilibrium = :vle)
-        has_a_res(eosmodel) && return MultiPhaseTPFlash()
+        (is_electrolyte(eosmodel) || has_a_res(eosmodel)) && return MultiPhaseTPFlash()
     end
     return init_preferred_method(tp_flash,eosmodel,kwargs)
 end
@@ -61,6 +60,8 @@ reactive_inner_flash(model,p,T,n,method) = tp_flash2(model,p,T,n,method)
 #=
 The default K-values of the electrolyte flash are not defined for ions.
 Without an initial guess, we start from a liquid in equilibrium with an ideal gas: K = ϕ(liquid)
+The solver for the Donnan potential is not reliable if the vapour has almost no ions, so the ions are kept in the liquid here.
+The reactive solver calculates their amounts in the vapour afterwards.
 =#
 function reactive_inner_flash(model::ElectrolyteModel,p,T,n,method::MichelsenTPFlash)
     has_guess = !(method.K0 === nothing && method.x0 === nothing && method.y0 === nothing)
@@ -69,10 +70,12 @@ function reactive_inner_flash(model::ElectrolyteModel,p,T,n,method::MichelsenTPF
     K = exp.(lnϕl)
     #there is no vapour that can be formed from this liquid.
     dot(K,n) <= sum(n) && return FlashResult(model,p,T,n;phase = :liquid)
+    ions = component_list(model)[component_charges(model) .!= 0]
+    nonvolatiles = method.nonvolatiles === nothing ? ions : union(ions,method.nonvolatiles)
     guess = MichelsenTPFlash(;equilibrium = :vle,K0 = K,
                             K_tol = method.K_tol,ss_iters = method.ss_iters,nacc = method.nacc,
                             second_order = method.second_order,noncondensables = method.noncondensables,
-                            nonvolatiles = method.nonvolatiles,verbose = method.verbose)
+                            nonvolatiles = nonvolatiles,verbose = method.verbose)
     return tp_flash2(model,p,T,n,guess)
 end
 
@@ -83,7 +86,11 @@ function tp_flash2(model::ReactiveEoSModel,_p,_T,_n0,method::FlashMethod)
     if !isempty(prob.Z) && abs(dot(prob.Z,n0[prob.active])) > 1e-8*sum(n0)
         throw(ArgumentError("the feed of a reactive flash has to be electrically neutral."))
     end
-    n = reactive_total(prob,(reactive_single_phase(prob,default_reactive_phase(model,prob.model)),))
+    phase = default_reactive_phase(model,prob.model)
+    if is_electrolyte(eosmodel) && method isa MultiPhaseTPFlash
+        return reactive_multiphase_result(prob,eosmodel,reactive_multiphase(prob,phase,method))
+    end
+    n = reactive_total(prob,(reactive_single_phase(prob,phase),))
     for _ in 1:30
         result = reactive_inner_flash(eosmodel,p,T,n,method)
         phases,idx = reactive_flash_phases(prob,result)
