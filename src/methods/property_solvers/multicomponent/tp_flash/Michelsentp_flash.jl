@@ -361,14 +361,43 @@ function michelsen_admissible(phase_z,phase_w,equilibrium)
 end
 
 #=
+The minimum of the Gibbs energy of βw + (1-β)r, r = (z - βw)/(1-β) the remainder, over the fraction β of a trial phase w
+(phase phase_w, volume vw) of the feed z (phase phase_z, volume vz). The remainder is on its volume root phase_r, with
+:unknown the one of lowest Gibbs energy at each β. Returns r, its volume, and the Gibbs energy relative to the feed.
+The function of split_phase_tpd, whose search can stop before the minimum.
+=#
+function michelsen_split_line(model,p,T,z,w,phase_z,phase_w,vz,vw,phase_r)
+    gw,_ = modified_gibbs(model,p,T,w,phase_w,vw)
+    gz,_ = modified_gibbs(model,p,T,z,phase_z,vz)
+    r = similar(w)
+    βmax = one(eltype(w))
+    for i in eachindex(z,w)
+        w[i] > 0 && (βmax = min(βmax,z[i]/w[i]))
+    end
+    vr = Ref(vz*one(gw))
+    function dg(β)
+        #at βmax a component runs out: its amount is 0, not the rounding error of zᵢ - βwᵢ, whose logarithm can be NaN
+        r .= max.(z .- β .* w,zero(eltype(r))) ./ (1 - β)
+        gr,vr[] = modified_gibbs(model,p,T,r,phase_r)
+        g = β*gw + (1 - β)*gr - gz
+        return isnan(g) ? oftype(g,Inf) : g
+    end
+    β = Solvers.x_sol(Solvers.optimize(dg,(zero(βmax),βmax),NLSolvers.BrentMin()))
+    dg_min = dg(β) #sets r and its volume
+    return r,vr[],dg_min
+end
+
+#=
 The start of a split of the feed z (phase phase_z, volume vz) from a stationary point w0 of its stability test: the
-remainder of z and w on the line between them with the lowest Gibbs energy (split_phase_tpd). The liquid is phase x (the
+remainder of z and w on the line between them with the lowest Gibbs energy (michelsen_split_line). The liquid is phase x (the
 remainder, if both are liquids); the components kept out of a phase are zero in it. The remainder of a vapour feed and a
-liquid trial phase is the phase of its stable volume root, as in split_phase_tpd: a vapour feed whose single phase is
+liquid trial phase is the phase of its stable volume root: a vapour feed whose single phase is
 more stable on its vapour root than on its liquid root can split into two liquids (not with equilibrium = :vle). The
-remainder of a liquid feed and a liquid trial phase is a vapour if its stable root is (with :unknown): a liquid feed can
-split into a liquid and a vapour that tpd finds only as the remainder. Sets x and y, returns their phases and volumes,
-and the Gibbs energy of the start relative to the feed.
+remainder of a liquid feed and a liquid trial phase is on the volume root of lowest Gibbs energy (Michelsen, 1982a) along
+the whole line (with :unknown): a liquid feed can split into a liquid and a vapour that tpd finds only as the remainder.
+Sets x and y, returns their phases and volumes, and the Gibbs energy of the start relative to the feed.
+The stationary point as the start of a split is Michelsen's (1982b); the minimum along the line, and its use to order
+several starts, are not.
 =#
 function michelsen_split_start!(x,y,model,p,T,z,w0,phase_z,phase_w,vz,non_inw,equilibrium)
     non_inx,non_iny = non_inw
@@ -380,31 +409,21 @@ function michelsen_split_start!(x,y,model,p,T,z,w0,phase_z,phase_w,vz,non_inw,eq
         w ./= sum(w)
     end
     vw = volume(model,p,T,w,phase = phase_w)
-    split = split_phase_tpd(model,p,T,z,w,phase_z,phase_w,vz,vw)
-    (r,ws),(vr,vws) = split.compositions,split.volumes
-    dg = split.data.g
-    #liquid_r: the remainder of a vapour feed and a liquid trial phase is a liquid; vapour_r: the remainder of a liquid
-    #feed and a liquid trial phase is a vapour (split_phase_tpd evaluated it on its liquid root, not with :lle)
-    liquid_r,vapour_r = false,false
     #(not with constraints: the components kept out of a phase are chosen by the slot of w, x for a liquid trial)
-    if !(model isa PTFlashWrapper) && !any(non_inx) && !any(non_iny)
-        if w_in_x && !is_vle(equilibrium)
-            vr0 = volume(model,p,T,r)
-            if isfinite(vr0) && is_liquid(identify_phase(model,p,T,r,vol = vr0))
-                liquid_r,vr = true,vr0
-            end
-        elseif is_liquid(phase_z) && is_liquid(phase_w) && is_unknown(equilibrium)
-            #only if the vapour root is a different root, identified as a vapour, with a lower Gibbs energy: a remainder
-            #with a single volume root (a hydrocarbon close to its critical point) or two liquid-like roots stays a liquid
-            vr0 = volume(model,p,T,r,phase = :vapour)
-            if isfinite(vr0) && is_vapour(identify_phase(model,p,T,r,vol = vr0))
-                g_l,_ = modified_gibbs(model,p,T,r,:liquid,vr)
-                g_v,_ = modified_gibbs(model,p,T,r,:vapour,vr0)
-                if g_v < g_l - sqrt(eps(one(g_l)))*(1 + abs(g_l))
-                    vapour_r,vr = true,vr0
-                    dg += split.fractions[1]*(g_v - g_l)
-                end
-            end
+    free_r = !(model isa PTFlashWrapper) && !any(non_inx) && !any(non_iny)
+    #two liquids: the remainder is on its volume root of lowest Gibbs energy, a liquid or a vapour (not with :lle)
+    stable_r = free_r && is_liquid(phase_z) && is_liquid(phase_w) && is_unknown(equilibrium)
+    #otherwise a liquid, or for a liquid trial phase of a vapour its stable root
+    phase_r = stable_r || w_in_x ? :unknown : :liquid
+    r,vr,dg = michelsen_split_line(model,p,T,z,w,phase_z,phase_w,vz,vw,phase_r)
+    ws,vws = w,vw
+    vapour_r = stable_r && isfinite(vr) && is_vapour(identify_phase(model,p,T,r,vol = vr))
+    #the remainder of a vapour feed and a liquid trial phase is a liquid
+    liquid_r = false
+    if free_r && w_in_x && !is_vle(equilibrium)
+        vr0 = volume(model,p,T,r)
+        if isfinite(vr0) && is_liquid(identify_phase(model,p,T,r,vol = vr0))
+            liquid_r,vr = true,vr0
         end
     end
     if liquid_r
@@ -426,7 +445,7 @@ function michelsen_split_start!(x,y,model,p,T,z,w0,phase_z,phase_w,vz,non_inw,eq
     end
     x ./= sum(x)
     y ./= sum(y)
-    #(the volume of the remainder is the one of the last evaluation in split_phase_tpd: a start for the volume solver)
+    #(the volume of the remainder is the one at the minimum of michelsen_split_line: a start for the volume solver)
     #(the remainder of a vapour feed was evaluated on its stable root: as a vapour, it starts on its vapour root)
     w_in_x && !liquid_r && (vy = volume(model,p,T,y,phase = :vapour))
     isfinite(vx) || (vx = volume(model,p,T,x,phase = phases[1]))
@@ -465,7 +484,7 @@ end
 #=
 The stability test of the feed z and the starts of a split from it: the stationary points with tm < -K_tol that form an
 admissible split with the feed. With more than one, they are ordered by the Gibbs energy of their start from
-split_phase_tpd (michelsen_split_start!). x and y are set to the first start. Returns the test, the phase and volume of
+michelsen_split_line (michelsen_split_start!). x and y are set to the first start. Returns the test, the phase and volume of
 z, whether the test decides (a feed with a volume root; with :lle, a liquid feed), the order, and the phases and
 volumes of the first start.
 =#
@@ -563,7 +582,7 @@ end
 #=
 The phase split of z: start K-values (initial values, or those of tp_flash_K0!), and, with the stability test
 (michelsen_stability), Michelsen's quick test or else one stability test of the feed, whose admissible stationary point
-with the lowest tm starts the split (split_phase_tpd) or which decides a single phase. Returns x, y, β, (vx, vy), lle,
+with the lowest tm starts the split (michelsen_split_start!) or which decides a single phase. Returns x, y, β, (vx, vy), lle,
 and
 - code: :ok; :not_converged (a two-phase result with max |Δln f| = lnf_err above K_tol, β outside (0, 1) or the
   material balance not closed); :no_split (Rachford-Rice failure, β = NaN); :unstable_feed (the stability test of the
@@ -793,7 +812,7 @@ function tp_flash_michelsen(model_full::EoSModel, p, T, z_full, method = Michels
     end
     if full_tpd && stability && !constrained && !single && final_status == RREq && converged
         #full_tpd: verification of the two-phase result. Phase x is tested against its tangent plane, shared by y; a
-        #trial phase with tm < -K_tol restarts the split with split_phase_tpd along it. At most two tests.
+        #trial phase with tm < -K_tol restarts the split with michelsen_split_start! along it. At most two tests.
         x2 === x && ((x2,y2) = (similar(x),similar(y)))
         if tested
             phase_zv,vzv = phase_z,vz
