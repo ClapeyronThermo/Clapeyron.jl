@@ -69,6 +69,10 @@ end
 
 SAFT-VR with Mie potential
 
+### Association parameters for alcohols
+
+Use association parameters that were fitted with the association expression implemented by this model. In particular, the alcohol parameter sets in Table III of Lafitte et al. (2013) use a hard-sphere association reference and a site geometry specified by the cutoff and site-position distances; the cutoff is not interchangeable with the `bondvol` parameter. As discussed in [issue #282](https://github.com/ClapeyronThermo/Clapeyron.jl/issues/282), the bundled ethanol parameters should not be assumed to reproduce the original Lafitte vapor-pressure curve. Check 1-propanol and 1-butanol for the same compatibility concern. When using literature parameters, verify the association expression, units, and a saturation-property reproduction before using them in mixtures.
+
 ## References
 1. Lafitte, T., Apostolakou, A., Avendaño, C., Galindo, A., Adjiman, C. S., Müller, E. A., & Jackson, G. (2013). Accurate statistical associating fluid theory for chain molecules formed from Mie segments. The Journal of Chemical Physics, 139(15), 154504. [doi:10.1063/1.4819786](https://doi.org/10.1063/1.4819786)
 2. Dufal, S., Lafitte, T., Haslam, A. J., Galindo, A., Clark, G. N. I., Vega, C., & Jackson, G. (2015). The A in SAFT: developing the contribution of association to the Helmholtz free energy within a Wertheim TPT1 treatment of generic Mie fluids. Molecular Physics, 113(9–10), 948–984. [doi:10.1080/00268976.2015.1029027](https://doi.org/10.1080/00268976.2015.1029027)
