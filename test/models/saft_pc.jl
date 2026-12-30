@@ -47,6 +47,14 @@
         #https://github.com/ClapeyronThermo/Clapeyron.jl/issues/534#issuecomment-3799847630
         system3 = HomogcPCPSAFT(["acetone"])
         @test Clapeyron.a_res(system3,1e-4,298.15,Clapeyron.SA[1.0]) ≈ -5.1148700128668105 rtol = 1e-6
+
+        # Single-group water chain and polar-group normalization (issue #727).
+        water_hetero = HeterogcPCPSAFT("water")
+        water_pcp = PCPSAFT("water")
+        @test Clapeyron.a_hc(water_hetero, 1e-4, 373.124, z1) ≈ Clapeyron.a_hc(water_pcp, 1e-4, 373.124, z1) rtol = 1e-6
+        @test saturation_pressure(water_hetero, 373.124)[1] ≈ saturation_pressure(water_pcp, 373.124)[1] rtol = 1e-3
+        acetone_hetero = HeterogcPCPSAFT("acetone")
+        @test saturation_pressure(acetone_hetero, 329.22)[1] ≈ 122422 rtol = 1e-3
         GC.gc()
     end
     @printline
