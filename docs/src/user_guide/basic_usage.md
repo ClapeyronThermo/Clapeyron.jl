@@ -234,6 +234,8 @@ We support the following methods:
 
 Note that not all these methods will be compatible with all species as they require the critical volume of the species.
 
+The bundled `database/properties/critical.csv` supplies critical properties used by several models. A populated critical-volume entry should not be assumed to be an independently measured value: some entries may be estimates, and the original source or estimation method is not always specified. In particular, when critical volume affects a volume translation or cubic EOS parameterization, verify the value against an appropriate independent reference and supply your own critical-property data through the custom database mechanism where supported. Use consistent units (critical molar volume in m³/mol), and record the provenance of any replacement values.
+
 ## Using an Activity coefficient model
 
 Activity coefficient models are primarily designed to obtain accurate estimate of mixture VLE properties *below* the critical point of all species.
