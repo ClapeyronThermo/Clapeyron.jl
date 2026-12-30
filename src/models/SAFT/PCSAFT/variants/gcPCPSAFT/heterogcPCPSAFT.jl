@@ -70,7 +70,7 @@ function transform_params(::Type{HeterogcPCPSAFT},params,groups)
         SingleParam("dipole",components)
     end
     
-    gc_μ2 = SingleParam("Dipole squared",groups.flattenedgroups, gc_μ.^2 ./ gc_segment ./ k_B*1e-36*(1e-10*1e-3))
+    gc_μ2 = SingleParam("Dipole squared",groups.flattenedgroups, gc_μ.^2 ./ k_B*1e-36*(1e-10*1e-3))
     dipole2 = group_sum(groups,gc_μ2)
     dipole2 = SingleParam("Dipole squared",components, dipole2 ./ segment)
     dipole = SingleParam("Dipole",components, sqrt.(dipole2 .* k_B ./ 1e-36 ./ (1e-10*1e-3)))
@@ -207,6 +207,14 @@ function a_hc(model::gcPCPSAFTModel, V, T, z,_data=@f(data))
     res = zero(V+T+first(z))
     n = model.groups.n_intergroups
     for i ∈ @comps
+        # A single H2O group represents a homosegmented chain with m - 1
+        # internal bonds. The database specifies zero intergroup bonds.
+        if length(model.groups.groups[i]) == 1 && only(model.groups.groups[i]) == "H2O" && only(model.groups.n_groups[i]) == 1
+            k_water = findfirst(==("H2O"), model.groups.flattenedgroups)
+            if iszero(n[i][k_water,k_water])
+                res += z[i]*(m[k_water]-1)*log(g_hs[k_water,k_water])
+            end
+        end
         for k ∈ @groups
             for l ∈ 1:k
                 res+=z[i]*n[i][k,l]*log(g_hs[k,l])
