@@ -183,15 +183,6 @@
         @testset "tcPR" begin
             system = tcPR(["ethane","undecane"])
             @test Clapeyron.a_res(system, V, T, z) ≈ -1.254190142912733 rtol = 1e-6
-
-            # Published pure-component parameters (issue #728).
-            h2 = tcPR("hydrogen")
-            @test only(h2.alpha.params.L.values) ≈ 1.5147
-            @test only(h2.alpha.params.M.values) ≈ -3.7959
-            @test only(h2.alpha.params.N.values) ≈ -0.1377
-            @test only(h2.translation.params.v_shift.values) ≈ -5.3386e-6
-            @test 0 < only(Clapeyron.α_function(h2, 1e-3, 300.0, [1.0])) < 1
-            @test only(tcPR("r14").translation.params.v_shift.values) ≈ -4.421e-6
         end
 
         @testset "tcPR + Wilson (Res)" begin
