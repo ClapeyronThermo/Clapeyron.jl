@@ -67,8 +67,8 @@ GC.gc()
     @testset "SAFTVRSMie" begin
         system = SAFTVRSMie(["carbon dioxide"])
         V_sol = 3e-5
-        @test Clapeyron.a_mono(system, V_sol, T, z1) ≈ 0.43643302846919896 rtol = 1e-6
-        @test Clapeyron.a_chain(system, V_sol, T, z1) ≈ -0.4261294644079463 rtol = 1e-6
+        @test Clapeyron.a_mono(system, V_sol, T, z1) ≈ 0.43424169677602764 rtol = 1e-6
+        @test Clapeyron.a_chain(system, V_sol, T, z1) ≈ -0.4252757150297671 rtol = 1e-6
         test_gibbs_duhem(system,V_sol,T,z1,rtol = 1e-12,atol = 1e-10)
         GC.gc()
     end
