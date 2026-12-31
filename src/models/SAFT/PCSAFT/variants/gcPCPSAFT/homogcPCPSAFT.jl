@@ -194,10 +194,7 @@ function recombine_impl!(model::HomogcPCPSAFTModel)
     epsilon_LorentzBerthelot!(gc.epsilon)
 
     gc.dipole2 .= gc.dipole.^2 ./ k_B*1e-36*(1e-10*1e-3)
-    group_sum!(params.dipole2,groups,gc.dipole2)
-    params.dipole2.values ./= params.segment 
-    params.dipole .= sqrt.(params.dipole2 .* k_B ./ 1e-36 ./ (1e-10*1e-3))
- 
+
     #recombine inner PCP model
     mw = group_sum!(params.Mw,groups,gc.Mw)
     update_mw!(model.idealmodel,params.Mw.values)
@@ -216,7 +213,9 @@ function recombine_impl!(model::HomogcPCPSAFTModel)
     diagvalues(epsilon.values) ./= segment.values
     epsilon_LorentzBerthelot!(epsilon,k)
 
-    group_sum!(params.dipole2,groups,gc.dipole2 ./ gc.segment)
+    #same normalization as the constructor: ∑μ² divided by the (updated) molecular segment
+    group_sum!(params.dipole2,groups,gc.dipole2)
+    params.dipole2.values ./= segment.values
     params.dipole .= sqrt.(params.dipole2 .* k_B ./ 1e-36 ./ (1e-10*1e-3))
 
     gc_to_comp_sites!(comp_sites,sites,groups)

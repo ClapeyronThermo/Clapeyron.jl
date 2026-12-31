@@ -144,6 +144,41 @@ HeterogcPCPSAFT
 
 export HeterogcPCPSAFT
 
+function recombine_impl!(model::HeterogcPCPSAFT)
+    groups = model.groups
+    params = model.params
+    segment = params.segment
+    comp_segment = params.comp_segment
+
+    #group-group parameters
+    sigma_LorentzBerthelot!(params.sigma)
+    epsilon_LorentzBerthelot!(params.epsilon)
+
+    #the group dipoles are not stored: params.dipole is a component parameter, already normalized
+    #by comp_segment. recover ∑μ² with the old comp_segment before updating it.
+    sum_dipole2 = params.dipole.^2 .* comp_segment ./ k_B*1e-36*(1e-10*1e-3)
+    group_sum!(comp_segment,groups,segment)
+    params.dipole2 .= sum_dipole2 ./ comp_segment
+    params.dipole .= sqrt.(params.dipole2 .* k_B ./ 1e-36 ./ (1e-10*1e-3))
+
+    #component parameters, used in the polar term
+    comp_epsilon = params.comp_epsilon
+    group_sum!(comp_epsilon,groups,diagvalues(params.epsilon.values) .* segment.values)
+    diagvalues(comp_epsilon.values) ./= comp_segment.values
+    epsilon_LorentzBerthelot!(comp_epsilon)
+
+    comp_sigma = params.comp_sigma
+    comp_sigma_diag = diagvalues(comp_sigma.values)
+    group_sum!(comp_sigma,groups,diagvalues(params.sigma.values) .^ 3 .* segment.values)
+    comp_sigma_diag ./= comp_segment.values
+    comp_sigma_diag .= cbrt.(comp_sigma_diag)
+    sigma_LorentzBerthelot!(comp_sigma)
+
+    #association parameters are indexed by component
+    recombine_assoc!(model,comp_sigma)
+    return model
+end
+
 function lb_volume(model::gcPCPSAFTModel, T, z)
     vk  = model.groups.n_flattenedgroups
     m = model.params.segment.values
@@ -206,14 +241,13 @@ function a_hc(model::gcPCPSAFTModel, V, T, z,_data=@f(data))
     
     res = zero(V+T+first(z))
     n = model.groups.n_intergroups
+    nk = model.groups.n_flattenedgroups
     for i ∈ @comps
-        # A single H2O group represents a homosegmented chain with m - 1
-        # internal bonds. The database specifies zero intergroup bonds.
-        if length(model.groups.groups[i]) == 1 && only(model.groups.groups[i]) == "H2O" && only(model.groups.n_groups[i]) == 1
-            k_water = findfirst(==("H2O"), model.groups.flattenedgroups)
-            if iszero(n[i][k_water,k_water])
-                res += z[i]*(m[k_water]-1)*log(g_hs[k_water,k_water])
-            end
+        #a molecule represented by one single group has no bonds between groups.
+        #it is a homosegmented chain, with m - 1 bonds inside the group.
+        if isone(sum(nk[i])) && iszero(n[i])
+            k = findfirst(!iszero,nk[i])::Int
+            res += z[i]*(m[k] - 1)*log(g_hs[k,k])
         end
         for k ∈ @groups
             for l ∈ 1:k

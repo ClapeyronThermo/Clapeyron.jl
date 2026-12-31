@@ -55,6 +55,34 @@
         @test saturation_pressure(water_hetero, 373.124)[1] ≈ saturation_pressure(water_pcp, 373.124)[1] rtol = 1e-3
         acetone_hetero = HeterogcPCPSAFT("acetone")
         @test saturation_pressure(acetone_hetero, 329.22)[1] ≈ 122422 rtol = 1e-3
+
+        # The chain term of single-group molecules must not depend on the group or on the other components:
+        # it has to match explicitly setting m - 1 bonds.
+        ethanol_gc = ("ethanol",["CH3"=>1,"CH2"=>1,"OH"=>1],[("CH3","CH2")=>1,("OH","CH2")=>1])
+        for group in ("H2O","NH2")
+            single_group = (group,[group=>1],[(group,group)=>0])
+            mix = HeterogcPCPSAFT([single_group,ethanol_gc])
+            mix_bonds = Clapeyron.promote_model(Float64,mix)
+            k = findfirst(==(group),mix_bonds.groups.flattenedgroups)
+            mix_bonds.groups.n_intergroups[1][k,k] = mix_bonds.params.segment.values[k] - 1
+            @test Clapeyron.a_hc(mix, V, T, z) ≈ Clapeyron.a_hc(mix_bonds, V, T, z) rtol = 1e-10
+        end
+
+        # recombine! without changes must not modify the parameters (issue #727).
+        test_recombine(HomogcPCPSAFT(["acetone", "ethane"]),[:pcpmodel])
+        test_recombine(system2)
+        test_recombine(acetone_hetero)
+
+        # recombine! after changing the group segments: the dipole moment of the molecule is constant.
+        for (acetone,inner_params,segment_name) in ((HomogcPCPSAFT(["acetone"]),m -> m.pcpmodel.params,:segment),
+                                                    (HeterogcPCPSAFT(["acetone"]),m -> m.params,:comp_segment))
+            p = inner_params(acetone)
+            m_old,dipole2_old = getfield(p,segment_name)[1],p.dipole2[1]
+            acetone.params.segment.values .*= 1.1
+            Clapeyron.recombine!(acetone)
+            @test getfield(p,segment_name)[1] ≈ 1.1*m_old
+            @test p.dipole2[1] ≈ dipole2_old/1.1
+        end
         GC.gc()
     end
     @printline
