@@ -6,7 +6,7 @@ Interface function used in cubic models. It should return a vector of αᵢ(T).
 ## Example:
 
 ```julia
-function α_function(model::CubicModel,V,T,z,alpha_model::RKAlphaModel)
+function α_function(model::CubicModel, V, T, z, alpha_model::RKAlphaModel)
     return 1 ./ sqrt.(T ./ Tc)
 end
 ```
@@ -25,7 +25,7 @@ Interface function used in cubic models. It should return the value of α(T) for
 ## Example:
 
 ```julia
-function alpha_function_i(model::CubicModel,V,T,z,alpha_model::RKAlphaModel,i)
+function alpha_function_i(model::CubicModel, V, T, z, alpha_model::RKAlphaModel, i)
     return 1 / sqrt(T / Tc[i])
 end
 ```
@@ -33,45 +33,45 @@ end
 function alpha_function_i end
 const α_function_i = alpha_function_i
 
-α_function(model,V,T,z) = α_function(model,V,T,z,model.alpha)
+α_function(model, V, T, z) = α_function(model, V, T, z, model.alpha)
 
-function α_function(model,V,T,z,alpha)
+function α_function(model, V, T, z, alpha)
     if z isa SingleComp || z isa Number
-        return alpha_function_i(model,V,T,z,alpha,1)
+        return alpha_function_i(model, V, T, z, alpha, 1)
     end
 
-    TT = Base.promote_eltype(model,alpha,T)
+    TT = Base.promote_eltype(model, alpha, T)
     nc = length(model)
-    α = similar(z,TT)
+    α = similar(z, TT)
 
     for i in 1:nc
-        α[i] = alpha_function_i(model,V,T,z,alpha,i)
+        α[i] = alpha_function_i(model, V, T, z, alpha, i)
     end
     return α
 end
 
-function α_function_static(val::Val{N},model,V,T,z,alpha) where N
-    α = ntuple(i -> alpha_function_i(model,V,T,z,alpha,i),val)
+function α_function_static(val::Val{N}, model, V, T, z, alpha) where N
+    α = ntuple(i -> alpha_function_i(model, V, T, z, alpha, i), val)
     return SVector(α)
 end
 
 #all alphas at the moment don't have any need for recombine!
 recombine_impl!(model::AlphaModel) = model
-recombine_alpha!(model::CubicModel,alpha::AlphaModel) = recombine!(alpha)
+recombine_alpha!(model::CubicModel, alpha::AlphaModel) = recombine!(alpha)
 
 struct CPAAlphaParam <: EoSParam
     c1::SingleParam{Float64}
 end
 
-function fast_build_alpha(T,params)
-    if hasfield(T,:params)
-        P = fieldtype(T,:params)
+function fast_build_alpha(T, params)
+    if hasfield(T, :params)
+        P = fieldtype(T, :params)
         if P == SimpleAlphaParam
-            haskey(params,"acentricfactor") || return false
+            haskey(params, "acentricfactor") || return false
             w = params["acentricfactor"]
             return !any(w.ismissingvalues)
         elseif P == CPAAlphaParam
-            haskey(params,"c1") || return false
+            haskey(params, "c1") || return false
             c1 = params["c1"]
             return !any(c1.ismissingvalues)
         end
@@ -79,19 +79,19 @@ function fast_build_alpha(T,params)
     return false
 end
 
-function init_alphamodel(alpha,components,params,userlocations = String[],verbose = [])
+function init_alphamodel(alpha, components, params, userlocations = String[], verbose = [])
     #Base.Callable = Union{Type,Function}
     if alpha isa Base.Callable && alpha <: AlphaModel
         _comps = format_components(components)
-        if fast_build_alpha(alpha,params) && isempty(userlocations)
-            PARAM = fieldtype(alpha,:params)
-            out_params = transform_params(PARAM,params,_comps)
-            param = build_eosparam(PARAM,out_params)
-            return alpha(_comps,param,default_references(typeof(alpha)))
+        if fast_build_alpha(alpha, params) && isempty(userlocations)
+            PARAM = fieldtype(alpha, :params)
+            out_params = transform_params(PARAM, params, _comps)
+            param = build_eosparam(PARAM, out_params)
+            return alpha(_comps, param, default_references(typeof(alpha)))
         end
     end
-    return init_model(alpha,components,userlocations,verbose)
-end 
+    return init_model(alpha, components, userlocations, verbose)
+end
 
 include("NoAlpha.jl")
 include("ClausiusAlpha.jl")

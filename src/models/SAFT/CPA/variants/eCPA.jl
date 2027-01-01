@@ -1,22 +1,21 @@
 function neutral_eCPA(components;
-            idealmodel = BasicIdeal,
-            radial_dist = :KG,
-            cubicmodel = RK,
-            alpha = eCPAAlpha,
-            mixing = vdW1fRule,
-            activity = eCPANRTL,
-            translation = NoTranslation,
-            userlocations = String[],
-            ideal_userlocations = String[],
-            alpha_userlocations = String[],
-            activity_userlocations = String[],
-            mixing_userlocations = String[],
-            translation_userlocations = String[],
-            reference_state = nothing,
-            verbose = false,
-            assoc_options = AssocOptions())
-
-        radial_dist = Symbol(radial_dist)
+    idealmodel = BasicIdeal,
+    radial_dist = :KG,
+    cubicmodel = RK,
+    alpha = eCPAAlpha,
+    mixing = vdW1fRule,
+    activity = eCPANRTL,
+    translation = NoTranslation,
+    userlocations = String[],
+    ideal_userlocations = String[],
+    alpha_userlocations = String[],
+    activity_userlocations = String[],
+    mixing_userlocations = String[],
+    translation_userlocations = String[],
+    reference_state = nothing,
+    verbose = false,
+    assoc_options = AssocOptions())
+    radial_dist = Symbol(radial_dist)
 
     return CPA(components;
         idealmodel = idealmodel,

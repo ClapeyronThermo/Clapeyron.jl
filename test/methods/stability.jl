@@ -1,5 +1,8 @@
 @testset verbose = true "Stability: tpd, isstable, chemical_stability" begin
-    symk(n, pairs) = (k = zeros(n, n); for ((i, j), v) in pairs; k[i, j] = v; k[j, i] = v; end; k)
+    symk(n, pairs) = (k = zeros(n, n); for ((i, j), v) in pairs
+        k[i, j] = v
+        k[j, i] = v
+    end; k)
     #reduced tangent plane distance at w, with ln φ at the root of the given phases
     function tpd_at(model, p, T, z, phase_z, w, phase_w)
         d = log.(z) .+ log.(fugacity_coefficient(model, p, T, z; phase = phase_z))
@@ -8,15 +11,15 @@
     lnratio2(w, x) = sum(abs2, log.(w ./ x))
 
     pr4 = PR(["methane", "carbon dioxide", "butane", "water"])
-    Clapeyron.set_k!(pr4, symk(4, [(1,2)=>0.10, (1,3)=>0.022, (1,4)=>0.50, (2,3)=>0.12, (2,4)=>0.19, (3,4)=>0.48]))
+    Clapeyron.set_k!(pr4, symk(4, [(1, 2)=>0.10, (1, 3)=>0.022, (1, 4)=>0.50, (2, 3)=>0.12, (2, 4)=>0.19, (3, 4)=>0.48]))
     pr3 = PR(["carbon dioxide", "water", "methane"])
-    Clapeyron.set_k!(pr3, symk(3, [(1,2)=>0.19, (1,3)=>0.10, (2,3)=>0.50]))
+    Clapeyron.set_k!(pr3, symk(3, [(1, 2)=>0.19, (1, 3)=>0.10, (2, 3)=>0.50]))
     #Stateva & Tsvetkov (1994)
     srk3 = SRK(["methane", "carbon dioxide", "hydrogen sulfide"])
-    Clapeyron.set_k!(srk3, symk(3, [(1,2)=>0.0933, (1,3)=>0.0823, (2,3)=>0.0989]))
+    Clapeyron.set_k!(srk3, symk(3, [(1, 2)=>0.0933, (1, 3)=>0.0823, (2, 3)=>0.0989]))
     #Michelsen (1982b), nitrogen-rich natural gas
     srk6 = SRK(["methane", "ethane", "propane", "butane", "pentane", "nitrogen"])
-    Clapeyron.set_k!(srk6, symk(6, [(1,6)=>0.0278, (2,6)=>0.0407, (3,6)=>0.0763, (4,6)=>0.08, (5,6)=>0.0878]))
+    Clapeyron.set_k!(srk6, symk(6, [(1, 6)=>0.0278, (2, 6)=>0.0407, (3, 6)=>0.0763, (4, 6)=>0.08, (5, 6)=>0.0878]))
     z4 = [0.30, 0.10, 0.20, 0.40]
     z6 = [0.5479, 0.0708, 0.0367, 0.0208, 0.0198, 0.3040]
 

@@ -8,9 +8,9 @@
         @test props.volume === V
         @test props.temperature === T
         for f in (:pressure, :helmholtz_energy, :entropy, :internal_energy,
-                  :enthalpy, :gibbs_energy, :isochoric_heat_capacity,
-                  :isobaric_heat_capacity, :isothermal_compressibility,
-                  :isobaric_expansivity)
+            :enthalpy, :gibbs_energy, :isochoric_heat_capacity,
+            :isobaric_heat_capacity, :isothermal_compressibility,
+            :isobaric_expansivity)
             @test getproperty(props, f) ≈ getproperty(Clapeyron.VT0, f)(model, V, T, z)
         end
     end

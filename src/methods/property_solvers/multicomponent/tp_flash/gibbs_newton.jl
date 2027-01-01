@@ -16,9 +16,10 @@ component between two phases at the returned state, `converged` is `lnf_err ≤ 
 Newton steps taken. An invalid start returns `converged = false` and `lnf_err = NaN`, and leaves the inputs unchanged.
 
 ## Keyword Arguments
-- `g_abstol`: tolerance on `lnf_err`. By default `sqrt(eps(T))`, with `T` the number type of the inputs.
-- `maxiter = 100`: maximum number of Newton steps.
-- `verbose = false`: if `true`, prints the Gibbs energy and `lnf_err` after each step.
+
+  - `g_abstol`: tolerance on `lnf_err`. By default `sqrt(eps(T))`, with `T` the number type of the inputs.
+  - `maxiter = 100`: maximum number of Newton steps.
+  - `verbose = false`: if `true`, prints the Gibbs energy and `lnf_err` after each step.
 
 # Extended help
 
@@ -41,11 +42,12 @@ the decrease of a step is below the rounding level of `G`, a full step is accept
 raise `G` above that level.
 
 ## References
-1. Michelsen, M.L. (1982). The isothermal flash problem. Part II. Phase-split calculation. Fluid Phase Equilibria, 9(1), 21-40. [doi:10.1016/0378-3812(82)85002-4](https://doi.org/10.1016/0378-3812(82)85002-4)
-2. Michelsen, M.L., & Mollerup, J.M. (2007). Thermodynamic Models: Fundamentals & Computational Aspects (2nd ed.), chapter 11. Tie-Line Publications.
-3. Hammer, M. (2025). Thermodynamic equilibrium algorithms - Reimplemented in a new framework. Thermopack memo. <https://github.com/thermotools/thermopack/blob/main/docs/memo/flash/flash.pdf>
-4. Holy, T. PositiveFactorizations.jl. <https://github.com/timholy/PositiveFactorizations.jl>
-5. Nocedal, J., & Wright, S.J. (2006). Numerical Optimization (2nd ed.). Springer. [doi:10.1007/978-0-387-40065-5](https://doi.org/10.1007/978-0-387-40065-5)
+
+ 1. Michelsen, M.L. (1982). The isothermal flash problem. Part II. Phase-split calculation. Fluid Phase Equilibria, 9(1), 21-40. [doi:10.1016/0378-3812(82)85002-4](https://doi.org/10.1016/0378-3812(82)85002-4)
+ 2. Michelsen, M.L., & Mollerup, J.M. (2007). Thermodynamic Models: Fundamentals & Computational Aspects (2nd ed.), chapter 11. Tie-Line Publications.
+ 3. Hammer, M. (2025). Thermodynamic equilibrium algorithms - Reimplemented in a new framework. Thermopack memo. [https://github.com/thermotools/thermopack/blob/main/docs/memo/flash/flash.pdf](https://github.com/thermotools/thermopack/blob/main/docs/memo/flash/flash.pdf)
+ 4. Holy, T. PositiveFactorizations.jl. [https://github.com/timholy/PositiveFactorizations.jl](https://github.com/timholy/PositiveFactorizations.jl)
+ 5. Nocedal, J., & Wright, S.J. (2006). Numerical Optimization (2nd ed.). Springer. [doi:10.1007/978-0-387-40065-5](https://doi.org/10.1007/978-0-387-40065-5)
 """
 function multiphase_newton!(model, p, T, z, comps, β, vols, phases; g_abstol = nothing, maxiter = 100, verbose = false)
     nc, F = length(z), length(β)
@@ -56,7 +58,7 @@ function multiphase_newton!(model, p, T, z, comps, β, vols, phases; g_abstol = 
     S = sum(z)
     n = Matrix{TT}(undef, nc, F)
     for k in 1:F, i in 1:nc
-        n[i,k] = β[k]*comps[k][i]
+        n[i, k] = β[k]*comps[k][i]
     end
     M = [argmax(view(n, i, :)) for i in 1:nc]
     multiphase_close_balance!(n, z, M)
@@ -70,7 +72,7 @@ function multiphase_newton!(model, p, T, z, comps, β, vols, phases; g_abstol = 
         return (converged = false, lnf_err = nan, iters = 0)
     end
     n_t, lnf_t, vols_t = similar(n), similar(lnf), similar(vols_cur)
-    J = Array{TT,3}(undef, nc, nc, F)
+    J = Array{TT, 3}(undef, nc, nc, F)
     #rounding level of G relative to its size (about 1e-12 for PC-SAFT in Float64)
     ϵ = 4096*eps(TT)
     #below this lnf_err, a line search that finds no decrease of G is attributed to rounding (G flat near the solution)
@@ -92,16 +94,16 @@ function multiphase_newton!(model, p, T, z, comps, β, vols, phases; g_abstol = 
         nv = length(vars)
         g, d, s, H = Vector{TT}(undef, nv), Vector{TT}(undef, nv), Vector{TT}(undef, nv), Matrix{TT}(undef, nv, nv)
         for (a, (i, k)) in enumerate(vars)
-            g[a] = z[i]*(lnf[i,k] - lnf[i,M[i]])
+            g[a] = z[i]*(lnf[i, k] - lnf[i, M[i]])
         end
         for (b, (j, m)) in enumerate(vars), (a, (i, k)) in enumerate(vars)
             Mi, Mj = M[i], M[j]
             h = zero(TT)
-            k == m && (h += J[i,j,k])
-            k == Mj && (h -= J[i,j,k])
-            Mi == Mj && (h += J[i,j,Mi])
-            Mi == m && (h -= J[i,j,Mi])
-            H[a,b] = z[i]*z[j]*h
+            k == m && (h += J[i, j, k])
+            k == Mj && (h -= J[i, j, k])
+            Mi == Mj && (h += J[i, j, Mi])
+            Mi == m && (h -= J[i, j, Mi])
+            H[a, b] = z[i]*z[j]*h
         end
         if !(all(isfinite, g) && all(isfinite, H))
             verbose && @info "multiphase_newton!: non-finite gradient or Hessian"
@@ -109,7 +111,7 @@ function multiphase_newton!(model, p, T, z, comps, β, vols, phases; g_abstol = 
         end
         #Newton step on the scaled system, modified Cholesky factorization
         for (a, (i, k)) in enumerate(vars)
-            s[a] = min(one(TT), sqrt(Kcap/(z[i]*(1/n[i,k] + 1/n[i,M[i]]))))/sqrt(z[i])
+            s[a] = min(one(TT), sqrt(Kcap/(z[i]*(1/n[i, k] + 1/n[i, M[i]]))))/sqrt(z[i])
         end
         H .= s .* H .* transpose(s)
         d .= .-s .* g
@@ -124,11 +126,11 @@ function multiphase_newton!(model, p, T, z, comps, β, vols, phases; g_abstol = 
         αmax = one(TT)
         Δ = zeros(TT, nc)
         for (a, (i, k)) in enumerate(vars)
-            d[a] < 0 && (αmax = min(αmax, 0.99*n[i,k]/(-z[i]*d[a])))
+            d[a] < 0 && (αmax = min(αmax, 0.99*n[i, k]/(-z[i]*d[a])))
             Δ[i] += d[a]
         end
         for i in 1:nc
-            Δ[i] > 0 && (αmax = min(αmax, 0.99*n[i,M[i]]/(z[i]*Δ[i])))
+            Δ[i] > 0 && (αmax = min(αmax, 0.99*n[i, M[i]]/(z[i]*Δ[i])))
         end
         #Armijo backtracking on G over the steps whose predicted decrease is above the rounding level of G. A full step
         #whose predicted decrease is below it, and up to 3 full steps after a line search that found no decrease with
@@ -139,7 +141,7 @@ function multiphase_newton!(model, p, T, z, comps, β, vols, phases; g_abstol = 
         while !(kind == :polish && polish >= 3)
             copyto!(n_t, n)
             for (a, (i, k)) in enumerate(vars)
-                n_t[i,k] += α*z[i]*d[a]
+                n_t[i, k] += α*z[i]*d[a]
             end
             multiphase_close_balance!(n_t, z, M)
             G_t = all(>(0), n_t) ? multiphase_gibbs!(lnf_t, nothing, vols_t, x, model, p, T, n_t, vols_cur, phases, cache) : nan
@@ -183,9 +185,9 @@ function multiphase_close_balance!(n, z, M)
     for i in axes(n, 1)
         s = zero(eltype(n))
         for k in axes(n, 2)
-            k == M[i] || (s += n[i,k])
+            k == M[i] || (s += n[i, k])
         end
-        n[i,M[i]] = z[i] - s
+        n[i, M[i]] = z[i] - s
     end
     return n
 end
@@ -219,14 +221,14 @@ function multiphase_gibbs!(lnf, J, vols_new, x, model, p, T, n, vols, phases, ca
                 lnϕ, ∂lnϕ∂n, v = modified_∂lnϕ∂n(model, p, T, x, cache; phase = phases[k])
             end
             for j in eachindex(x), i in 1:j
-                Jij = (∂lnϕ∂n[i,j] + ∂lnϕ∂n[j,i])/2 - 1
+                Jij = (∂lnϕ∂n[i, j] + ∂lnϕ∂n[j, i])/2 - 1
                 i == j && (Jij += 1/x[i])
-                J[i,j,k] = J[j,i,k] = Jij/Nk
+                J[i, j, k] = J[j, i, k] = Jij/Nk
             end
         end
         for i in eachindex(x)
-            lnf[i,k] = log(x[i]) + lnϕ[i]
-            G += n[i,k]*lnf[i,k]
+            lnf[i, k] = log(x[i]) + lnϕ[i]
+            G += n[i, k]*lnf[i, k]
         end
         vols_new[k] = v
     end

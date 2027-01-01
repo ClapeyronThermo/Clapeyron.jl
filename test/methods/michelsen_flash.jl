@@ -1,10 +1,13 @@
 @testset verbose = true "MichelsenTPFlash: stability-based flash" begin
-    symk(n, pairs) = (k = zeros(n, n); for ((i, j), v) in pairs; k[i, j] = v; k[j, i] = v; end; k)
+    symk(n, pairs) = (k = zeros(n, n); for ((i, j), v) in pairs
+        k[i, j] = v
+        k[j, i] = v
+    end; k)
     #database constants, with the given kᵢⱼ (zero otherwise)
     db(M, comps, kij = []) = (m = M(comps); Clapeyron.set_k!(m, symk(length(comps), kij)); m)
     #constants as given in the source of the state, kᵢⱼ = 0
     given(M, comps, Tc, Pc, ω, Mw) = M(comps; userlocations = (; Tc, Pc, Mw, acentricfactor = ω, k = zeros(length(comps), length(comps))),
-                                       alpha_userlocations = (; acentricfactor = ω))
+        alpha_userlocations = (; acentricfactor = ω))
     #largest difference of ln fᵢ between the phases of a two-phase result, at its volumes
     function lnf_spread(model, p, T, r)
         lnf = [log.(x) .+ log.(Clapeyron.VT_fugacity_coefficient(model, v, T, x, p)) for (x, v) in zip(r.compositions, r.volumes)]
@@ -19,24 +22,24 @@
         #(model, p, T, z, number of phases, vapour index, Gibbs energy). Before, the flash returned one
         #phase, an unstable vapour-liquid split, or NaN.
         heavy = given(PR, ["water", "C2-C11", "C12-C16", "C17-C21", "C22-C27", "C28-C35", "C36-C49", "C50+"],
-                      [647.37, 635.64, 701.24, 772.05, 826.3, 879.55, 936.97, 1260.0], [22.12e6, 2.411e6, 1.925e6, 1.51e6, 1.229e6, 0.994e6, 0.779e6, 0.6e6],
-                      [0.344, 0.4645, 0.6087, 0.788, 0.9467, 1.1042, 1.273, 1.65], [18.02, 143.66, 193.82, 263.4, 336.29, 430.48, 573.05, 1033.96])
+            [647.37, 635.64, 701.24, 772.05, 826.3, 879.55, 936.97, 1260.0], [22.12e6, 2.411e6, 1.925e6, 1.51e6, 1.229e6, 0.994e6, 0.779e6, 0.6e6],
+            [0.344, 0.4645, 0.6087, 0.788, 0.9467, 1.1042, 1.273, 1.65], [18.02, 143.66, 193.82, 263.4, 336.29, 430.48, 573.05, 1033.96])
         states = [
             #liquid-liquid splits of hydrocarbon/water mixtures (Lapène et al., 2010)
             (db(PR, ["methane", "nonane", "water"]), 240e5, 310.0, [0.4, 0.2, 0.4], 2, -1, -4.70909874887),
             (db(PR, ["ethane", "water"]), 3412200.0, 288.33, [0.5, 0.5], 2, -1, -5.2900880283),
             (db(PR, ["hexane", "water"]), 502800.0, 353.15, [0.5, 0.5], 2, -1, -5.56153523777),
             (given(PR, ["nitrogen", "C10", "C20", "water"], [126.2, 622.0, 782.0, 647.0], [3.4e6, 2.53e6, 1.46e6, 22.05e6],
-                   [0.04, 0.443, 0.816, 0.344], [28.0, 134.0, 275.0, 18.0]), 200e5, 450.0, [0.1, 0.1, 0.25, 0.55], 2, -1, -5.07246050423),
+                [0.04, 0.443, 0.816, 0.344], [28.0, 134.0, 275.0, 18.0]), 200e5, 450.0, [0.1, 0.1, 0.25, 0.55], 2, -1, -5.07246050423),
             #a vapour-liquid split of a heavy oil with steam (Lapène et al., 2010)
             (heavy, 7e5, 438.45, [0.983415, 0.000325, 0.003012, 0.00257, 0.002252, 0.001912, 0.001676, 0.004838], 2, 2, -4.20149809589),
             #Michelsen (1982b), table 1, point I: a natural gas close to its critical point
             (db(SRK, ["methane", "ethane", "propane", "butane", "pentane", "hexane", "nitrogen"]), 7092750.0, 213.0,
-             [0.943, 0.027, 0.0074, 0.0049, 0.0027, 0.001, 0.014], 2, -1, -0.549463576074),
+                [0.943, 0.027, 0.0074, 0.0049, 0.0027, 0.001, 0.014], 2, -1, -0.549463576074),
             #Michelsen & Mollerup (2007): methane/H₂S and methane/CO₂/H₂S, two liquids; a single gas
             (db(SRK, ["methane", "hydrogen sulfide"], [(1, 2) => 0.08]), 4052000.0, 190.0, [0.5, 0.5], 2, -1, -2.71243718614),
             (db(SRK, ["methane", "carbon dioxide", "hydrogen sulfide"], [(1, 2) => 0.12, (2, 3) => 0.12, (1, 3) => 0.08]), 1950000.0, 170.0,
-             [0.03, 0.5, 0.47], 2, -1, -5.3551832361),
+                [0.03, 0.5, 0.47], 2, -1, -5.3551832361),
             (db(SRK, ["nitrogen", "methane", "ethane", "propane", "butane", "pentane"]), 60e5, 330.0, [0.304, 0.5479, 0.0708, 0.0367, 0.0208, 0.0198], 1, 2, -2.24647936327),
             #a single liquid near the critical point of ethane/heptane
             (given(PR, ["ethane", "heptane"], [305.4, 540.3], [4.82e6, 2.74e6], [0.098, 0.305], [30.07, 100.2]), 60e5, 480.0, [0.2654, 0.7346], 1, 2, -3.55720938418),
@@ -62,9 +65,9 @@
         pr4 = db(PR, ["methane", "carbon dioxide", "butane", "water"], [(1, 2) => 0.10, (1, 3) => 0.022, (1, 4) => 0.50, (2, 3) => 0.12, (2, 4) => 0.19, (3, 4) => 0.48])
         mh = UNIFAC(["methanol", "hexane"])
         cases = [(wbt, 101325.0, 343.0, [0.01, 0.70, 0.29], -5.9399544602530305),
-                 (wc6, 1e5, 300.0, [0.5, 0.5], -7.381931824865933),
-                 (pr4, 20e5, 300.0, [0.30, 0.10, 0.20, 0.40], -5.167808132852674),
-                 (mh, 1e5, 290.0, [0.5, 0.5], -0.04524186270571544)]
+            (wc6, 1e5, 300.0, [0.5, 0.5], -7.381931824865933),
+            (pr4, 20e5, 300.0, [0.30, 0.10, 0.20, 0.40], -5.167808132852674),
+            (mh, 1e5, 290.0, [0.5, 0.5], -0.04524186270571544)]
         for (model, p, T, z, g_master) in cases
             r = Clapeyron.tp_flash2(model, p, T, z)
             #(the activities of the two liquids of mh: testset "activity models")
@@ -187,7 +190,7 @@
         r = Clapeyron.tp_flash2(cubic, 50e5, 250.0, [0.5, 0.5], MichelsenTPFlash())
         x, y = r.compositions
         out = Clapeyron.update_K!(similar(x), cubic, 50e5, 250.0, x, y, [0.5, 0.5], r.fractions[2], (r.volumes[1], r.volumes[2]),
-                                  (:liquid, :vapour), (falses(2), falses(2)))
+            (:liquid, :vapour), (falses(2), falses(2)))
         @test length(out) == 5
         @test out[5] ≈ lnf_spread(cubic, 50e5, 250.0, r) atol = 1e-12
         @test Clapeyron.typed_flash_result(BigFloat, r).fractions isa Vector{BigFloat}

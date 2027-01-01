@@ -4,20 +4,19 @@ using StaticArrays
 using Clapeyron.StaticForwardDiffTags: maketagtype, WithContext
 using Clapeyron.StaticForwardDiffTags: ForwardDiff
 
-const ForwardDiffStatic = Base.get_extension(ForwardDiff,:ForwardDiffStaticArraysExt)
+const ForwardDiffStatic = Base.get_extension(ForwardDiff, :ForwardDiffStaticArraysExt)
 
 using ForwardDiff.DiffResults
 using ForwardDiff: Dual,
-                   gradient, hessian, jacobian, gradient!, hessian!, jacobian!,
-                   extract_gradient!, extract_jacobian!, extract_value!,
-                   vector_mode_gradient, vector_mode_gradient!,
-                   vector_mode_jacobian, vector_mode_jacobian!, value
+    gradient, hessian, jacobian, gradient!, hessian!, jacobian!,
+    extract_gradient!, extract_jacobian!, extract_value!,
+    vector_mode_gradient, vector_mode_gradient!,
+    vector_mode_jacobian, vector_mode_jacobian!, value
 using DiffResults: DiffResult, ImmutableDiffResult, MutableDiffResult
 
 const dualize = ForwardDiffStatic.dualize
 const extract_gradient = ForwardDiffStatic.extract_gradient
 const extract_jacobian = ForwardDiffStatic.extract_jacobian
-
 
 # Gradient
 @inline function ForwardDiff.vector_mode_gradient(f::F, x::StaticArray) where {F <: WithContext}
@@ -58,9 +57,9 @@ function ForwardDiff.hessian!(result::ImmutableDiffResult, f::F, x::StaticArray)
     d1 = dualize(T, x)
     d2 = dualize(T, d1)
     fd2 = f(d2)
-    val = value(T,value(T,fd2))
-    grad = extract_gradient(T,value(T,fd2), x)
-    hess = extract_jacobian(T,partials(T,fd2), x)
+    val = value(T, value(T, fd2))
+    grad = extract_gradient(T, value(T, fd2), x)
+    hess = extract_jacobian(T, partials(T, fd2), x)
     result = DiffResults.hessian!(result, hess)
     result = DiffResults.gradient!(result, grad)
     result = DiffResults.value!(result, val)

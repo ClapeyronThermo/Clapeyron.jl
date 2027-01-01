@@ -20,9 +20,8 @@ function softSAFT2016(components;
     reference_state = nothing,
     verbose = false,
     assoc_options = AssocOptions())
-
     ljmodel = Thol2016LJ()
-    return softSAFT(components;idealmodel,ljmodel,userlocations,ideal_userlocations,reference_state,verbose,assoc_options)
+    return softSAFT(components; idealmodel, ljmodel, userlocations, ideal_userlocations, reference_state, verbose, assoc_options)
 end
 
 export softSAFT2016

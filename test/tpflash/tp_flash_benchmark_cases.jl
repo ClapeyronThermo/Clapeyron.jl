@@ -21,24 +21,27 @@ struct TPFlashBenchmarkCase
     equilibrium::Symbol            # :auto, :vle, :lle
     numphases::Int                 # optimization assumes a fixed phase count
     logspace::Bool
-    g⁺::Union{Float64,Nothing}
-    x⁺::Union{Matrix{Float64},Nothing} # (numphases, numspecies)
-    β⁺::Union{Vector{Float64},Nothing} # length numphases, normalized
+    g⁺::Union{Float64, Nothing}
+    x⁺::Union{Matrix{Float64}, Nothing} # (numphases, numspecies)
+    β⁺::Union{Vector{Float64}, Nothing} # length numphases, normalized
 end
 
 function tpflash_benchmark_cases()
     cases = TPFlashBenchmarkCase[]
 
     # --- VLLE (3 phases) ---
-    push!(cases, TPFlashBenchmarkCase(
-        "1. vlle_pcsaft_water_cyclohexane_propane_298K_1bar",
-        "PCSAFT VLLE (water/cyclohexane/propane), T=298.15K, p=1e5 Pa, z=[0.333,0.333,0.334]",
-        () -> PCSAFT(["water", "cyclohexane", "propane"]),
-        1e5, 298.15, [0.333, 0.333, 0.334], :auto, 3, false,
-        -6.759674475175065,
-        [0.9995906526599977 0.00035088514239387127 5.846219760841157e-5; 0.009137394634064861 0.8993697164173008 0.09149288894863436; 0.03333672845431636 0.1224659977187177 0.844197273826966],
-        [0.31816821946014534, 0.3210013599067329, 0.36083042063312176],
-    ))
+    push!(
+        cases,
+        TPFlashBenchmarkCase(
+            "1. vlle_pcsaft_water_cyclohexane_propane_298K_1bar",
+            "PCSAFT VLLE (water/cyclohexane/propane), T=298.15K, p=1e5 Pa, z=[0.333,0.333,0.334]",
+            () -> PCSAFT(["water", "cyclohexane", "propane"]),
+            1e5, 298.15, [0.333, 0.333, 0.334], :auto, 3, false,
+            -6.759674475175065,
+            [0.9995906526599977 0.00035088514239387127 5.846219760841157e-5; 0.009137394634064861 0.8993697164173008 0.09149288894863436; 0.03333672845431636 0.1224659977187177 0.844197273826966],
+            [0.31816821946014534, 0.3210013599067329, 0.36083042063312176],
+        ),
+    )
 
     # --- VLE (2 phases) ---
     # NOTE: near single-phase / subcooled degeneracy (from `test/test_methods_api_flash.jl` discussion).
@@ -54,15 +57,18 @@ function tpflash_benchmark_cases()
     ))
 
     # NOTE: near bubble/dew boundary: β₂ is small (≈8.9e-4), so the objective can be weakly sensitive to β.
-    push!(cases, TPFlashBenchmarkCase(
-        "3. vle_pr_isobutane_nbutane_npenthane_nhexane_282p3K_1bar",
-        "PR VLE (IsoButane/n-Butane/n-Pentane/n-Hexane), T=282.3K, p=1e5 Pa, z=[0.25,0.25,0.25,0.25]",
-        () -> PR(["IsoButane", "n-Butane", "n-Pentane", "n-Hexane"]),
-        1e5, 282.3, [0.25, 0.25, 0.25, 0.25], :vle, 2, false,
-        -6.676497175578501,
-        [0.24975531522095692 0.2499062625107542 0.25013856689858643 0.2501998553697024; 0.524185521175406 0.3550390728963639 0.09472660107766169 0.02604880485056853],
-        [0.9991083897700253, 0.0008916102299747113],
-    ))
+    push!(
+        cases,
+        TPFlashBenchmarkCase(
+            "3. vle_pr_isobutane_nbutane_npenthane_nhexane_282p3K_1bar",
+            "PR VLE (IsoButane/n-Butane/n-Pentane/n-Hexane), T=282.3K, p=1e5 Pa, z=[0.25,0.25,0.25,0.25]",
+            () -> PR(["IsoButane", "n-Butane", "n-Pentane", "n-Hexane"]),
+            1e5, 282.3, [0.25, 0.25, 0.25, 0.25], :vle, 2, false,
+            -6.676497175578501,
+            [0.24975531522095692 0.2499062625107542 0.25013856689858643 0.2501998553697024; 0.524185521175406 0.3550390728963639 0.09472660107766169 0.02604880485056853],
+            [0.9991083897700253, 0.0008916102299747113],
+        ),
+    )
 
     # NOTE: near single-phase / saturated-vapor degeneracy (see `test/test_methods_api_flash.jl` logic).
     # Reference has x₁≈x₂≈z and β₁≈0, so g can be near-optimal even when β drifts.
@@ -76,15 +82,18 @@ function tpflash_benchmark_cases()
         [0.0, 1.0],
     ))
 
-    push!(cases, TPFlashBenchmarkCase(
-        "5. vle_pr_isobutane_nbutane_npenthane_nhexane_284p4K_1bar",
-        "PR VLE (IsoButane/n-Butane/n-Pentane/n-Hexane), T=284.4K, p=1e5 Pa, z=[0.25,0.25,0.25,0.25]",
-        () -> PR(["IsoButane", "n-Butane", "n-Pentane", "n-Hexane"]),
-        1e5, 284.4, [0.25, 0.25, 0.25, 0.25], :auto, 2, false,
-        -6.618441125949686,
-        [0.2220766508414057 0.23741130084574857 0.26585578041936375 0.2746562678934819; 0.49736658311503984 0.36152041533284096 0.10953725669926688 0.03157574485285239],
-        [0.8985674887273434, 0.10143251127265665],
-    ))
+    push!(
+        cases,
+        TPFlashBenchmarkCase(
+            "5. vle_pr_isobutane_nbutane_npenthane_nhexane_284p4K_1bar",
+            "PR VLE (IsoButane/n-Butane/n-Pentane/n-Hexane), T=284.4K, p=1e5 Pa, z=[0.25,0.25,0.25,0.25]",
+            () -> PR(["IsoButane", "n-Butane", "n-Pentane", "n-Hexane"]),
+            1e5, 284.4, [0.25, 0.25, 0.25, 0.25], :auto, 2, false,
+            -6.618441125949686,
+            [0.2220766508414057 0.23741130084574857 0.26585578041936375 0.2746562678934819; 0.49736658311503984 0.36152041533284096 0.10953725669926688 0.03157574485285239],
+            [0.8985674887273434, 0.10143251127265665],
+        ),
+    )
 
     # --- LLE (2 phases) ---
     push!(cases, TPFlashBenchmarkCase(
@@ -145,19 +154,19 @@ function tpflash_benchmark_cases()
     # --- Stress / regression cases from #454 (tp_flash2) ---
     function model_454()
         return PR(["n-butane", "n-pentane", "n-hexane", "n-heptane"];
-            idealmodel=AlyLeeIdeal,
-            userlocations=(;
-                Tc=[425.12, 469.7, 507.6, 540.2],
-                Pc=[37.96e5, 33.7e5, 30.25e5, 27.4e5],
-                Mw=[58.1234, 72.15028, 86.17716, 100.20404],
-                acentricfactor=[0.200164, 0.251506, 0.301261, 0.349469],
-                k=[
+            idealmodel = AlyLeeIdeal,
+            userlocations = (;
+                Tc = [425.12, 469.7, 507.6, 540.2],
+                Pc = [37.96e5, 33.7e5, 30.25e5, 27.4e5],
+                Mw = [58.1234, 72.15028, 86.17716, 100.20404],
+                acentricfactor = [0.200164, 0.251506, 0.301261, 0.349469],
+                k = [
                     0.0 0.0174 -0.0056 0.0033
                     0.0174 0.0 -0.00071726 0.0074
                     -0.0056 -0.00071726 0.0 -0.0078
                     0.0033 0.0074 -0.0078 0.0
                 ],
-                l=zeros(4, 4),
+                l = zeros(4, 4),
             ),
         )
     end
@@ -185,15 +194,18 @@ function tpflash_benchmark_cases()
 
     # NOTE: near single-phase degeneracy (from the #454 block in `test/test_methods_api_flash.jl`):
     # it asserts one phase fraction is exactly zero; under fixed numphases=2 the objective can be flat in β.
-    push!(cases, TPFlashBenchmarkCase(
-        "12. vle_454_case3_rr",
-        "#454 case 3 (RR): p=1.98555e6 Pa, T=416.663K, n=[55.4614,0.092649,7.265e-9,8.855e-14]",
-        model_454,
-        1.985550610608908e6, 416.6628781711617, [55.461373286206445, 0.09264900343401582, 7.265116936961075e-9, 8.855321114218425e-14], :vle, 2, false,
-        87.73279400794794,
-        [0.9983322717803571 0.0016677280888656072 1.3077571409920644e-10 1.5940017928659797e-15; 0.9983322717803571 0.0016677280888656072 1.3077571409920644e-10 1.5940017928659797e-15],
-        [0.0, 1.0],
-    ))
+    push!(
+        cases,
+        TPFlashBenchmarkCase(
+            "12. vle_454_case3_rr",
+            "#454 case 3 (RR): p=1.98555e6 Pa, T=416.663K, n=[55.4614,0.092649,7.265e-9,8.855e-14]",
+            model_454,
+            1.985550610608908e6, 416.6628781711617, [55.461373286206445, 0.09264900343401582, 7.265116936961075e-9, 8.855321114218425e-14], :vle, 2, false,
+            87.73279400794794,
+            [0.9983322717803571 0.0016677280888656072 1.3077571409920644e-10 1.5940017928659797e-15; 0.9983322717803571 0.0016677280888656072 1.3077571409920644e-10 1.5940017928659797e-15],
+            [0.0, 1.0],
+        ),
+    )
 
     # NOTE: near single-phase degeneracy (see `test/test_methods_api_flash.jl` #454 block).
     push!(cases, TPFlashBenchmarkCase(
@@ -218,15 +230,18 @@ function tpflash_benchmark_cases()
     ))
 
     # NOTE: near single-phase degeneracy (see `test/test_methods_api_flash.jl` #454 block).
-    push!(cases, TPFlashBenchmarkCase(
-        "15. vle_454_case6_michelsen",
-        "#454 case 6 (Michelsen): p=2.20996e6 Pa, T=464.637K, n=[2.756e-6,55.9642,12.8601,1.0820]",
-        model_454,
-        2.2099578494144413e6, 464.63699168781847, [2.7561794126981888e-6, 55.964211412167195, 12.860133735598001, 1.0819681996211576], :vle, 2, false,
-        84.77315106035215,
-        [3.9426758071687345e-8 0.8005601572432535 0.18396240071563483 0.015477402614353594; 3.9426758071687345e-8 0.8005601572432535 0.18396240071563483 0.015477402614353594],
-        [0.0, 1.0],
-    ))
+    push!(
+        cases,
+        TPFlashBenchmarkCase(
+            "15. vle_454_case6_michelsen",
+            "#454 case 6 (Michelsen): p=2.20996e6 Pa, T=464.637K, n=[2.756e-6,55.9642,12.8601,1.0820]",
+            model_454,
+            2.2099578494144413e6, 464.63699168781847, [2.7561794126981888e-6, 55.964211412167195, 12.860133735598001, 1.0819681996211576], :vle, 2, false,
+            84.77315106035215,
+            [3.9426758071687345e-8 0.8005601572432535 0.18396240071563483 0.015477402614353594; 3.9426758071687345e-8 0.8005601572432535 0.18396240071563483 0.015477402614353594],
+            [0.0, 1.0],
+        ),
+    )
 
     # NOTE: near single-phase degeneracy (see `test/test_methods_api_flash.jl` #454 block).
     push!(cases, TPFlashBenchmarkCase(
