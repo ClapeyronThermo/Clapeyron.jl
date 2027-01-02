@@ -365,7 +365,11 @@ The minimum of the Gibbs energy of βw + (1-β)r, r = (z - βw)/(1-β) the remai
 (phase phase_w, volume vw) of the feed z (phase phase_z, volume vz). The remainder is on its volume root phase_r, with
 :unknown the one of lowest Gibbs energy at each β. Returns r, its volume, and the Gibbs energy relative to the feed.
 The function of split_phase_tpd, whose search can stop before the minimum.
+The result is only a start, but its Gibbs energy also orders several starts, which can differ by 1e-5 RT
+(methane/hydrogen sulfide). The tolerance in β, relative to its upper bound, keeps the error well below that.
 =#
+const MICHELSEN_SPLIT_LINE_TOL = 1e-5
+
 function michelsen_split_line(model,p,T,z,w,phase_z,phase_w,vz,vw,phase_r)
     gw,_ = modified_gibbs(model,p,T,w,phase_w,vw)
     gz,_ = modified_gibbs(model,p,T,z,phase_z,vz)
@@ -382,7 +386,11 @@ function michelsen_split_line(model,p,T,z,w,phase_z,phase_w,vz,vw,phase_r)
         g = β*gw + (1 - β)*gr - gz
         return isnan(g) ? oftype(g,Inf) : g
     end
-    β = Solvers.x_sol(Solvers.optimize(dg,(zero(βmax),βmax),NLSolvers.BrentMin()))
+    #BrentMin has a fixed absolute tolerance of 1e-8 (it does not use the options): in t = tmax*β/βmax it is a tolerance of
+    #MICHELSEN_SPLIT_LINE_TOL*βmax in β
+    tmax = oftype(βmax,1e-8/MICHELSEN_SPLIT_LINE_TOL)
+    t = Solvers.x_sol(Solvers.optimize(t -> dg(βmax*(t/tmax)),(zero(tmax),tmax),NLSolvers.BrentMin()))
+    β = βmax*(t/tmax)
     dg_min = dg(β) #sets r and its volume
     return r,vr[],dg_min
 end
