@@ -200,3 +200,4 @@ cCHOH~|~cCHOHn,H,COO-,e1,1743.6,8.2755e-29,
 cNH~|~cNH_5,H,COO-,e1,1511.6,4.38255e-29,
 aCNH2,H,COO-,e1,3160.69,5.016e-32,
 CHOH~|~CH2OH~|~CH3OH,H,COO-,e1,2097.9,3.11545e-29,# K_bond = K_a/2 and epsilon_assoc = epsilon_assoc_a
+H3O+,H,SO42-,e1,2266.0,43.700e-30,
