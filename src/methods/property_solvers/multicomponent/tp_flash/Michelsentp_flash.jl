@@ -388,9 +388,10 @@ function michelsen_split_line(model,p,T,z,w,phase_z,phase_w,vz,vw,phase_r)
     end
     #BrentMin has a fixed absolute tolerance of 1e-8 (it does not use the options): in t = tmax*β/βmax it is a tolerance of
     #MICHELSEN_SPLIT_LINE_TOL*βmax in β
-    tmax = oftype(βmax,1e-8/MICHELSEN_SPLIT_LINE_TOL)
-    t = Solvers.x_sol(Solvers.optimize(t -> dg(βmax*(t/tmax)),(zero(tmax),tmax),NLSolvers.BrentMin()))
-    β = βmax*(t/tmax)
+    βm = βmax #(not reassigned: a closure over βmax is type-unstable)
+    tmax = oftype(βm,1e-8/MICHELSEN_SPLIT_LINE_TOL)
+    t = Solvers.x_sol(Solvers.optimize(t -> dg(βm*(t/tmax)),(zero(tmax),tmax),NLSolvers.BrentMin()))
+    β = βm*(t/tmax)
     dg_min = dg(β) #sets r and its volume
     return r,vr[],dg_min
 end
