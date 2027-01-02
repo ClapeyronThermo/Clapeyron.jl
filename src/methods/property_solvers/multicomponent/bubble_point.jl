@@ -450,6 +450,7 @@ function bubble_pressure(model::EoSModel, _T, _x::AbstractVector, method::Thermo
     UNIT_TYPE = unit_system(_T,_x,output,output)
     T = ustrip(_T,temperature)
     x = uzstrip(model,_x)
+    method = _select_volume_pressure_method(method, model, T, x)
     moles_positivity(x)
     x = x/sum(x)
     T = float(T)
