@@ -82,6 +82,52 @@
         @test nphases(Clapeyron.tp_flash2(srk_ll, 1950000.0, 170.0, [0.03, 0.5, 0.47], MichelsenTPFlash(equilibrium = :vle, strict = true))) == 1
     end
 
+    @testset "the remainder of a split start on its stable root" begin
+        #butane/water with kᵢⱼ = 2.0 at 1 bar, 300 K: the stability test labels the feed a liquid and finds a liquid trial
+        #phase rich in water; the remainder, almost pure butane, is a vapour on its stable root (as HELDTPFlash finds).
+        #Before, it stayed on its liquid root: two liquids, with a vapour trial phase at tm ≈ -0.9 against them
+        bw2 = db(PR, ["butane", "water"], [(1, 2) => 2.0])
+        p, T, z = 1e5, 300.0, [0.5, 0.5]
+        for method in (nothing, MichelsenTPFlash(), MichelsenTPFlash(full_tpd = true, strict = true))
+            r = method === nothing ? Clapeyron.tp_flash2(bw2, p, T, z) : Clapeyron.tp_flash2(bw2, p, T, z, method)
+            @test nphases(r) == 2 && r.data.vapour_idx == 2
+            #each phase on its stable volume root
+            @test all(k -> isapprox(r.volumes[k], volume(bw2, p, T, r.compositions[k]), rtol = 1e-6), 1:2)
+            @test lnf_spread(bw2, p, T, r) < LNF_TOL
+        end
+        #ethane/water at 46.1 bar, 303.3 K (Aksenov et al., 2025), near the three-phase line: the remainder of the feed and
+        #the water-rich trial phase is pure ethane with a single volume root. It stays a liquid, and the split ends at the
+        #stable two liquids; as a vapour, it ends at a vapour-liquid split that is not stable
+        c2w = db(PR, ["ethane", "water"])
+        r = Clapeyron.tp_flash2(c2w, 4.6146e6, 303.30, [0.5, 0.5])
+        @test nphases(r) == 2 && r.data.vapour_idx == -1
+        @test lnf_spread(c2w, 4.6146e6, 303.30, r) < LNF_TOL
+    end
+
+    @testset "the start of a split is the minimum along the trial phase" begin
+        #SRK methane/hydrogen sulfide, 190 K, 40.52 bar, z = [0.5, 0.5]: two liquids (Michelsen & Mollerup, 2007, p. 294);
+        #a vapour-liquid split, 2.4e-3 RT higher, also satisfies equal fugacities
+        c1s = db(SRK, ["methane", "hydrogen sulfide"], [(1, 2) => 0.08])
+        p, T = 40.52e5, 190.0
+        gred(r) = sum(r.fractions[k] * sum(r.compositions[k] .* (log.(r.compositions[k]) .+
+                      log.(Clapeyron.VT_fugacity_coefficient(c1s, r.volumes[k], T, r.compositions[k])))) for k in 1:2)
+        gref = gred(Clapeyron.tp_flash2(c1s, p, T, [0.5, 0.5], HELDTPFlash()))
+        #feeds that differ by rounding: the upper bound of the split's fraction is hit exactly, or missed by one ulp
+        for i in -10:10
+            z = [0.5 + i * 1e-13, 0.5 - i * 1e-13]
+            test = Clapeyron.tpd2(c1s, p, T, z)
+            w, phase_w = test.compositions[1], test.phases[1]
+            vz, vw = volume(c1s, p, T, z, phase = test.data.phase), volume(c1s, p, T, w, phase = phase_w)
+            _, _, dg = Clapeyron.michelsen_split_line(c1s, p, T, z, w, test.data.phase, phase_w, vz, vw, :unknown)
+            line(β) = (x = (z .- β .* w) ./ (1 - β); β * Clapeyron.modified_gibbs(c1s, p, T, w, phase_w)[1] +
+                       (1 - β) * Clapeyron.modified_gibbs(c1s, p, T, x, :liquid)[1] - Clapeyron.modified_gibbs(c1s, p, T, z, test.data.phase)[1])
+            @test dg <= minimum(line, range(0, 0.999 * minimum(z ./ w), length = 50)) + 1e-10
+            r = Clapeyron.tp_flash2(c1s, p, T, z)
+            @test lnf_spread(c1s, p, T, r) < LNF_TOL
+            @test gred(r) ≈ gref atol = 1e-8
+        end
+    end
+
     @testset "full_tpd: more starts and verification" begin
         #toluene/benzene/water (Lapène et al., 2010), 343 K, 1 atm: two liquids, stable
         ω = [0.262, 0.212, 0.344]
